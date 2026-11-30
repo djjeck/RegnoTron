@@ -2,7 +2,7 @@ import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { historySchema } from '@regnotron/game-bots/history.ts';
 import { describe, expect, it } from 'vitest';
 import { optionOf } from './cli.ts';
-import { historyOf, usernamesOf, withChats } from './history.ts';
+import { historyOf, peopleOf, usernamesOf, withChats, withIds } from './history.ts';
 
 import { replayLore } from '#tools/lore-check/run.ts';
 
@@ -70,6 +70,65 @@ describe('a history from exports', () => {
       { version: '0.60.0', made: 'now' }
     );
     expect(h.events.map((e) => e.type)).toContain('loregame.sent');
+  });
+
+  it('names each person by their id too, as the live account’s directory would', () => {
+    const people = peopleOf([
+      msg('1', 'Il Lobby', T + MIN, { senderUsername: 'Bob', senderId: '2001' }),
+      // Earlier: the latest id of a username wins.
+      msg('2', 'Il Lobby', T, { senderUsername: 'bob', senderId: '2000' }),
+      msg('3', 'Il Lobby', T, { own: true, senderId: '1000' }),
+      msg('4', 'Il Lobby', T, { senderUsername: 'carol' }),
+    ]);
+    expect(people).toEqual({
+      byName: new Map([
+        ['bob', '2001'],
+        ['alice', '1000'],
+      ]),
+      owner: '1000',
+    });
+    const e = (o: Record<string, unknown>) => ({ type: 'loregame.gift', t: T, ...o }) as BusEvent;
+    expect(
+      withIds(
+        e({
+          playerName: 'BOB',
+          playerId: null,
+          toName: 'alice',
+          toId: null,
+          toOwner: true,
+          leaderName: 'carol',
+          members: [{ playerName: 'bob' }, { playerName: 'x', playerId: '9' }],
+        }),
+        people
+      )
+    ).toEqual(
+      e({
+        playerName: 'BOB',
+        playerId: '2001',
+        toName: 'alice',
+        toId: '1000',
+        toOwner: true,
+        leaderName: 'carol',
+        // Not heard: none, as live.
+        leaderId: null,
+        members: [
+          { playerName: 'bob', playerId: '2001' },
+          { playerName: 'x', playerId: '9' },
+        ],
+      })
+    );
+    // An id the parser gave is kept; the owner's own, theirs; nothing named, nothing given.
+    expect(withIds(e({ playerName: 'bob', playerId: '7' }), people)).toMatchObject({
+      playerId: '7',
+    });
+    expect(withIds(e({ playerName: 'zed', owner: true }), people)).toMatchObject({
+      playerId: '1000',
+    });
+    expect(
+      withIds(e({ playerName: 'zed', owner: true }), { byName: new Map(), owner: null })
+    ).toMatchObject({ playerId: null });
+    expect(withIds(e({ playerName: '' }), people)).toMatchObject({ playerId: null });
+    expect(withIds(e({ chat: 'x' }), people)).toEqual(e({ chat: 'x' }));
   });
 
   it('names players as the live state does, by their id', () => {

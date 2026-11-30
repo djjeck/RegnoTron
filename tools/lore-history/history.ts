@@ -2,6 +2,12 @@
  * The game's history from Telegram Desktop exports (#21, docs/game-bots.md §6.5), as
  * `loregame-state` takes it to rebuild itself: every event the replayed parser published, and each
  * exported chat's span. Pure: the replay's events and the messages they came from.
+ *
+ * **Each person by their id, as live:** the live account keeps a people directory (MegaBotTron1999's
+ * D167), so the parser names each player it publishes by their id too; the replay's account keeps
+ * none, so its events name players by username alone. Each is given the id the messages give the
+ * sender of that username (the latest heard, in any case), as the directory would: the owner's, their
+ * own messages'. An id the parser gave is kept.
  */
 import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { type History, HISTORY_FORMAT } from '@regnotron/game-bots/history.ts';
@@ -20,6 +26,7 @@ export function historyOf(
   o: { since?: number; version: string; made: string }
 ): History {
   const kept = (t: number): boolean => o.since === undefined || t >= o.since;
+  const ids = peopleOf(inbounds);
   const chats: History['chats'] = {};
   for (const m of inbounds) {
     if (!kept(m.time)) continue;
@@ -37,7 +44,7 @@ export function historyOf(
     chats,
     events: events
       .filter((e) => PARSER.test(e.type) && kept(e.t))
-      .map(({ instance: _, ...e }) => e as BusEvent),
+      .map(({ instance: _, ...e }) => withIds(e as BusEvent, ids)),
   };
 }
 
@@ -66,4 +73,49 @@ export function withChats(
   return inbounds.map((m) =>
     Object.hasOwn(chats, m.chat) ? { ...m, chat: chats[m.chat] as string } : m
   );
+}
+
+/** The people the messages name: each sender's id by their username (lower case), and the owner's. */
+export interface People {
+  byName: ReadonlyMap<string, string>;
+  owner: string | null;
+}
+
+/** The people of `inbounds`, in time order: a username's latest id wins. */
+export function peopleOf(inbounds: readonly Inbound[]): People {
+  const byName = new Map<string, string>();
+  let owner: string | null = null;
+  for (const m of [...inbounds].sort((a, b) => a.time - b.time)) {
+    if (m.senderId === undefined) continue;
+    if (m.own === true) owner ??= m.senderId;
+    if (m.senderUsername !== undefined) byName.set(m.senderUsername.toLowerCase(), m.senderId);
+  }
+  return { byName, owner };
+}
+
+/**
+ * `e` with each person it names by username named by id as well, where the parser gave none (as the
+ * live parser's `withIds`): a player, a gift's receiver, a company's leader and members.
+ */
+export function withIds(e: BusEvent, people: People): BusEvent {
+  const id = (name: unknown, mine: unknown, given: unknown): unknown => {
+    if (typeof given === 'string') return given;
+    if (mine === true) return people.owner ?? given ?? null;
+    return typeof name === 'string' && name !== ''
+      ? (people.byName.get(name.toLowerCase()) ?? given ?? null)
+      : (given ?? null);
+  };
+  const out: Record<string, unknown> = { ...e };
+  for (const [name, key, mine] of [
+    ['playerName', 'playerId', 'owner'],
+    ['toName', 'toId', 'toOwner'],
+    ['leaderName', 'leaderId', ''],
+  ] as const)
+    if (name in e) out[key] = id(e[name], mine === '' ? false : e[mine], e[key]);
+  if (Array.isArray(e['members']))
+    out['members'] = (e['members'] as Record<string, unknown>[]).map((m) => ({
+      ...m,
+      playerId: id(m['playerName'], false, m['playerId']),
+    }));
+  return out as BusEvent;
 }
