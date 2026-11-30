@@ -4,12 +4,13 @@
  *
  * - **A history** is every parser event a replay of Telegram Desktop exports gave
  *   (tools/lore-history), with each exported chat's span: its first and last message's times.
- * - **The merge** (`mergeHistory`): the log's facts win, the history adds what the log lacks. A
- *   fact the log holds for a message (its type, chat and message) is the log's, which saw each edit
- *   and named people by the live account's ids; the history only fills ids it lacks. Within an
- *   exported chat's span, the history gives the facts of messages the log holds none of (a gap, the
- *   instance down; or one not read live), and the events of no message; a chat no export holds is
- *   the log's alone, and an event of no exported chat the history's only before the log's first.
+ * - **The merge** (`mergeHistory`): per fact (a message's event of a type). One the log saw edited
+ *   (more than one event of it) is the log's, the history filling the ids it lacks; one both read
+ *   once is the history's, read by the parser of the day, with the live account's people where the
+ *   log names them by id. Within an exported chat's span, the history adds the facts of messages the
+ *   log holds none of (a gap, the instance down; or one not read live), and the events of no message;
+ *   a chat no export holds is the log's alone, and an event of no exported chat the history's only
+ *   before the log's first.
  * - **Kept across a rebuild** (`keptAcross`): what no message tells, from the state before it: each
  *   amended author, every amendment again in order (a creation an amendment added, added again by
  *   its first author; by the creation's kind and name, or story text,
@@ -82,14 +83,29 @@ function withIdsOf<T extends { [k: string]: unknown }>(logged: T, told: BusEvent
   return (out ?? logged) as T;
 }
 
+/** A history's event naming each person as the logged one of the same fact does, where it gives their id. */
+function withPeopleOf(told: BusEvent, logged: { [k: string]: unknown }): BusEvent {
+  let out: Record<string, unknown> | undefined;
+  for (const [name, id] of PEOPLE)
+    if (typeof logged[id] === 'string' && logged[id] !== told[id]) {
+      out ??= { ...told };
+      out[id] = logged[id];
+      out[name] = logged[name];
+    }
+  return (out ?? told) as BusEvent;
+}
+
 /**
  * The log's `entries` (of `types`, if given) and `h`'s events merged, in time order.
  *
- * - **The log's facts win:** an event the log holds for a message (the same type, chat and message)
- *   is the log's, however the export tells it: the live account saw each edit of the message (an
- *   inventory's pages, a shop's listing), where an export holds its last version alone, and named
- *   each person by the id its directory gave. A history's event of the same fact only gives it the
- *   ids it lacks (`withIdsOf`).
+ * - **A fact the log saw edited is the log's:** the log holds more than one event for it (the same
+ *   type, chat and message: an inventory's pages turned, a shop's listing), where an export holds the
+ *   message's last version alone. A history's event of the same fact only gives the logged ones the
+ *   ids they lack (`withIdsOf`).
+ * - **A fact both read once is the history's,** read by the parser of the day (one that pairs a
+ *   creation with its player, where an older one did not), naming each person as the log does
+ *   where the log gives their id (`withPeopleOf`): the live account's directory is the truth of who
+ *   sent what.
  * - **The history adds what the log lacks:** within an exported chat's span, a message the log
  *   holds no event of that type for (said while the instance was down, or not read live); and,
  *   outside any span, an event of no exported chat before the log's first event.
@@ -110,26 +126,40 @@ export function mergeHistory<E extends Entry>(
     return e.t >= span.from && e.t <= span.until;
   };
   const logStart = entries.reduce((a, e) => Math.min(a, e.entry.t), Infinity);
-  // The facts the log holds of an exported chat within its span.
-  const logged = new Set<string>();
+  // The facts the log holds of an exported chat within its span, each with its events.
+  const logged = new Map<string, E['entry'][]>();
   for (const e of entries) {
     const key = factKeyOf(e.entry);
-    if (key !== undefined && covered(e.entry) === true) logged.add(key);
+    if (key === undefined || covered(e.entry) !== true) continue;
+    const list = logged.get(key);
+    if (list === undefined) logged.set(key, [e.entry]);
+    else list.push(e.entry);
   }
+  const edited = (key: string): boolean => (logged.get(key)?.length ?? 0) > 1;
+  /** Each fact the log saw edited: the history's event of it, for its ids. */
   const told = new Map<string, BusEvent>();
+  /** Each fact both read once: the history's, taken. */
+  const taken = new Set<string>();
   const fromHistory: { entry: BusEvent; at: undefined }[] = [];
   for (const e of h.events) {
     if (types !== undefined && !types.includes(e.type)) continue;
     const key = factKeyOf(e);
-    if (key !== undefined && logged.has(key)) told.set(key, e as BusEvent);
-    else if (covered(e) ?? e.t < logStart)
+    const once = key === undefined ? undefined : logged.get(key);
+    if (key !== undefined && edited(key)) told.set(key, e as BusEvent);
+    else if (key !== undefined && once !== undefined) {
+      taken.add(key);
+      fromHistory.push({
+        entry: withPeopleOf(e as BusEvent, once[0] as E['entry']),
+        at: undefined,
+      });
+    } else if (covered(e) ?? e.t < logStart)
       fromHistory.push({ entry: e as BusEvent, at: undefined });
   }
   const fromLog = entries.flatMap((e): E[] => {
     if (covered(e.entry) !== true) return [e];
     const key = factKeyOf(e.entry);
-    // Of no message: the export's, within its span.
-    if (key === undefined) return [];
+    // Of no message, or read once by both: the export's, within its span.
+    if (key === undefined || taken.has(key)) return [];
     const t = told.get(key);
     return [t === undefined ? e : { ...e, entry: withIdsOf(e.entry, t) }];
   });

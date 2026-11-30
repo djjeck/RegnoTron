@@ -1319,20 +1319,24 @@ that reads more reaches the past too.
   as `state-before-history`, the state starts empty, and its catch-up reads the history with the
   whole log, merged in time order. The history's events take no place in the log: the cursor stays
   the log's.
-- **The log's facts win** (since 0.60.1): a fact the log holds for a message (its type, chat and
-  message: the bot's answer it was read from, else the message itself) is the log's, however the
-  export tells it. The live account saw each edit of a message (an inventory's pages turned, a
-  shop's listing), where an export holds its last version alone; and it named each person by the id
-  its directory gave, where a dry run found an export crediting a handful of commands to senders the
-  account never heard. A history's event of the same fact only gives the logged one the ids it lacks
-  (an event logged before ids, #17), where both name the person alike.
+- **Per fact** (since 0.60.2), a fact being a message's event of a type (its type, chat and message:
+  the bot's answer it was read from, else the message itself):
+  - **one the log saw edited is the log's:** the log holds more than one event of it (an inventory's
+    pages turned, a shop's listing), where an export holds the message's last version alone. The
+    history's event of it only gives the logged ones the ids they lack (logged before ids, #17),
+    where both name the person alike;
+  - **one both read once is the history's,** read by the parser of the day (one that pairs a
+    creation with its player, where the live one did not yet), naming each person as the log does
+    where the log gives their id: a dry run found an export crediting a handful of commands to
+    senders the account never heard, and the live account's directory is the truth of who sent what.
+  - 0.60.0 took an exported chat from the export alone within its span, so a rebuild with the
+    private chat's export lost the owner's inventory listed whole; 0.60.1 took every fact the log
+    held from the log, so it lost three creations the live parser had not paired with their player.
 - **The history adds what the log lacks:** within an exported chat's span (its first and last
   message), the facts of messages the log holds none of (said while the instance was down, or not
   read live: a parser that reads more), and the events of no message; a chat no export holds is the
   log's alone; an event of no exported chat (a rename, the bot's health) is the history's before the
   log's first event, and the log's after. So a gap in the log is filled, and nothing counts twice.
-  0.60.0 took an exported chat from the export alone within its span: a rebuild with the private
-  chat's export lost the owner's inventory listed whole, its pages turned live.
 - **Kept across it**, from the state before, what no message tells: every amendment of a creation's
   author, in order, each at its own time (a creation an amendment added, added again by its first
   author; each found by its kind and name or story text, the id the rebuild gives it being the

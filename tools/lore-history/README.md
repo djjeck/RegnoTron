@@ -5,9 +5,9 @@ event** the real `loregame` parser publishes over Telegram Desktop exports, with
 chat's span. Put in the node's store, it is taken at the next start: the state starts empty and
 reduces the history and its own event log together, so that it reaches back before the live log,
 fills a gap in it the exports cover, and adds what the parser of the day reads that the live one did
-not. A fact the log holds for a message stays the log's (since game-bots 0.60.1): it saw each edit
-of the message, where an export holds its last version alone, and the live ids. Run it again, on
-fresh exports, whenever there is more to backfill.
+not. A message the live log saw edited stays the log's (since game-bots 0.60.2: an export holds its
+last version alone), and who sent a message is the live account's where the log knows their id. Run
+it again, on fresh exports, whenever there is more to backfill.
 
 ```sh
 npm run lore-history -- <export folder>… --owner "<your display name>" --username <your username> \
@@ -39,7 +39,7 @@ npm run lore-history -- <export folder>… --owner "<your display name>" --usern
 - **The time zone** (`--time-zone`, the one a macOS export was made in) decides each message's time,
   so each event's, and so where it falls among the log's.
 - **What it prints:** the events by type, and each chat's span: its first and last message's times.
-  Within that span, the node takes from the history the messages its log holds no fact of, and the
+  Within that span, the node takes from the history every fact but those its log saw edited, and the
   events of no message; outside it, the log alone.
 - **Loading it:** put the file in the node's store on the instance's volume, as `history.json`
   (`/data/instances/<the loregame-state node>/history.json`, owned by the instance's user), and

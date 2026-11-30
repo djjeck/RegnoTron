@@ -43,7 +43,7 @@ describe('a history merged with the log', () => {
     ]);
   });
 
-  it('keeps the log’s fact of a message it holds, the history only filling ids it lacks', () => {
+  it('takes a fact both read once from the history, with the live account’s people', () => {
     const turn = (o: Record<string, unknown>) => ({
       type: 'loregame.playerTurn',
       t: 12 * DAY,
@@ -53,52 +53,48 @@ describe('a history merged with the log', () => {
       ...o,
     });
     const h = history([
-      // Told by the log too, which named its player by id: the log's.
+      // The log named its player by id: the history's reading, the log's player.
       turn({ playerName: 'Bob B.', playerId: '2999' }),
-      // Told by the log too, logged before ids (#17): the log's, with the history's ids.
-      turn({ answer: '10', playerName: 'carol', playerId: '3000', toName: 'Dave', toId: '4000' }),
+      // Logged before ids (#17), or unread then: the history's, its own ids.
+      turn({ answer: '10', playerName: 'carol', playerId: '3000' }),
       // A message the log holds none of (the instance down): the history's.
       turn({ answer: '11', playerName: 'erin', playerId: '5000' }),
     ]);
     const at = (end: number) => ({ day: 'd', end });
     const log = [
       { entry: turn({ playerName: 'bob', playerId: '2000', outcome: 'old' }), at: at(1) },
-      // Its names alike in any case: its ids filled; one named otherwise, not.
-      {
-        entry: turn({ answer: '10', playerName: 'Carol', toName: 'dave x', outcome: 'old' }),
-        at: at(2),
-      },
+      { entry: turn({ answer: '10', playerName: null, outcome: 'unpaired' }), at: at(2) },
     ];
     expect(mergeHistory(h, log)).toEqual([
+      { entry: turn({ playerName: 'bob', playerId: '2000' }), at: undefined },
+      { entry: turn({ answer: '10', playerName: 'carol', playerId: '3000' }), at: undefined },
       { entry: turn({ answer: '11', playerName: 'erin', playerId: '5000' }), at: undefined },
-      { entry: turn({ playerName: 'bob', playerId: '2000', outcome: 'old' }), at: at(1) },
-      {
-        entry: turn({
-          answer: '10',
-          playerName: 'Carol',
-          playerId: '3000',
-          toName: 'dave x',
-          outcome: 'old',
-        }),
-        at: at(2),
-      },
     ]);
   });
 
-  it('keeps each edit of a message the log saw, where an export holds its last version alone', () => {
-    const page = (t: number, page: number) => ({
+  it('keeps each edit of a message the log saw, the history filling the ids it lacks', () => {
+    const page = (t: number, page: number, o: Record<string, unknown> = {}) => ({
       type: 'loregame.inventory',
       t,
       chat: DM,
       message: '77',
       page,
+      ...o,
     });
     const h: History = {
-      ...history([page(12 * DAY, 3)]),
+      ...history([
+        page(12 * DAY, 3, { playerName: 'alice', playerId: '1000', toName: 'x', toId: '9' }),
+      ]),
       chats: { [DM]: { from: 10 * DAY, until: 20 * DAY } },
     };
-    const log = [1, 2, 3].map((p) => ({ entry: page(12 * DAY + p, p), at: { day: 'd', end: p } }));
-    expect(mergeHistory(h, log).map((e) => e.entry)).toEqual(log.map((e) => e.entry));
+    const log = [1, 2, 3].map((p) => ({
+      entry: page(12 * DAY + p, p, { playerName: 'Alice', toName: 'y' }),
+      at: { day: 'd', end: p },
+    }));
+    expect(mergeHistory(h, log).map((e) => e.entry)).toEqual(
+      // Named alike, its id given; named otherwise, not.
+      log.map((e) => ({ ...e.entry, playerId: '1000' }))
+    );
   });
 
   it('takes an event of no chat from the history before the log’s first, the log’s after', () => {
