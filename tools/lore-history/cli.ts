@@ -60,7 +60,7 @@ async function main(args: readonly string[]): Promise<number> {
   const history = historyOf(
     run.steps.map((s) => s.event),
     mapped,
-    { since: a.since, version, made: new Date().toISOString() }
+    { since: a.since, version, made: new Date().toISOString(), usernames }
   );
   writeFileSync(out.value, JSON.stringify(history));
   const kinds = new Map<string, number>();

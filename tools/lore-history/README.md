@@ -26,8 +26,9 @@ npm run lore-history -- <export folder>… --owner "<your display name>" --usern
   `people.json`, MegaBotTron1999's D167), each sender it knows is named by their current username;
   with `--state` (a copy of the node's `state.json`), each player the live state knows by their id,
   by the username it knows (the directory's first); the others by their display name. A player the
-  bot names by a username no message gives an id of is kept by that name, as live. The state keys
-  players by id (§6.3), so a display name is only what it shows until a username is heard.
+  bot names by a username no message of the exports gives an id of takes the id those usernames give
+  it; one none gives is kept by that name, as live. The state keys players by id (§6.3), so a
+  display name is only what it shows until a username is heard.
 - **Each person by their id, as live:** the live account keeps a people directory (MegaBotTron1999's
   D167), so the live parser names each player by their id too. The replay's account keeps none, so
   the tool gives each event's players (and a gift's receiver, a company's leader and members) the id

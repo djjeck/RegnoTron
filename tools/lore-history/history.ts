@@ -6,8 +6,9 @@
  * **Each person by their id, as live:** the live account keeps a people directory (MegaBotTron1999's
  * D167), so the parser names each player it publishes by their id too; the replay's account keeps
  * none, so its events name players by username alone. Each is given the id the messages give the
- * sender of that username (the latest heard, in any case), as the directory would: the owner's, their
- * own messages'. An id the parser gave is kept.
+ * sender of that username (the latest heard, in any case), as the directory would, else the id the
+ * usernames known (`--people`, `--state`) give it: the owner's, their own messages'. An id the
+ * parser gave is kept.
  */
 import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { type History, HISTORY_FORMAT } from '@regnotron/game-bots/history.ts';
@@ -23,10 +24,16 @@ const PARSER = /^loregame\./u;
 export function historyOf(
   events: readonly BusEvent[],
   inbounds: readonly Inbound[],
-  o: { since?: number; version: string; made: string }
+  o: {
+    since?: number;
+    version: string;
+    made: string;
+    /** The usernames known, by id: for a player no message of the exports gives an id of. */
+    usernames?: Readonly<Record<string, string>>;
+  }
 ): History {
   const kept = (t: number): boolean => o.since === undefined || t >= o.since;
-  const ids = peopleOf(inbounds);
+  const ids = peopleOf(inbounds, o.usernames);
   const chats: History['chats'] = {};
   for (const m of inbounds) {
     if (!kept(m.time)) continue;
@@ -95,8 +102,14 @@ export interface People {
   owner: string | null;
 }
 
-/** The people of `inbounds`, in time order: a username's latest id wins. */
-export function peopleOf(inbounds: readonly Inbound[]): People {
+/**
+ * The people of `inbounds`, in time order: a username's latest id wins; then `known`'s (usernames
+ * by id), for those no message gives.
+ */
+export function peopleOf(
+  inbounds: readonly Inbound[],
+  known: Readonly<Record<string, string>> = {}
+): People {
   const byName = new Map<string, string>();
   let owner: string | null = null;
   for (const m of [...inbounds].sort((a, b) => a.time - b.time)) {
@@ -104,6 +117,8 @@ export function peopleOf(inbounds: readonly Inbound[]): People {
     if (m.own === true) owner ??= m.senderId;
     if (m.senderUsername !== undefined) byName.set(m.senderUsername.toLowerCase(), m.senderId);
   }
+  for (const [id, username] of Object.entries(known))
+    if (!byName.has(username.toLowerCase())) byName.set(username.toLowerCase(), id);
   return { byName, owner };
 }
 

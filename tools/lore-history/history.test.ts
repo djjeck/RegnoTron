@@ -136,6 +136,17 @@ describe('a history from exports', () => {
     ).toMatchObject({ playerId: null });
     expect(withIds(e({ playerName: '' }), people)).toMatchObject({ playerId: null });
     expect(withIds(e({ chat: 'x' }), people)).toEqual(e({ chat: 'x' }));
+    // A username no message gives an id of: the known one's; a message's wins.
+    const known = peopleOf([msg('1', 'Il Lobby', T, { senderUsername: 'bob', senderId: '2000' })], {
+      '2999': 'bob',
+      '5000': 'Dave',
+    });
+    expect(known.byName).toEqual(
+      new Map([
+        ['bob', '2000'],
+        ['dave', '5000'],
+      ])
+    );
   });
 
   it('names players as the live state does, by their id', () => {
