@@ -1322,6 +1322,11 @@ fix reaches the past too.
   rename, the bot's health) is the history's before the log's first event, and the log's after. So a
   gap in the log (the instance down) that an export covers is filled, and a message both hold counts
   once. The history's events take no place in the log: the cursor stays the log's.
+- **Who sent what is the live account's:** a history's event the log holds too (the same type, chat,
+  message and time) names each person (a player, a gift's receiver, a company's leader) as the log
+  does where the log gives their id; the rest of it is the history's, read by the parser of the day.
+  A dry run on a live state found an export crediting a handful of commands to senders the live
+  account never heard: the live account's directory is the truth of who sent what.
 - **Kept across it**, from the state before, what no message tells: every amendment of a creation's
   author, in order, each at its own time (a creation an amendment added, added again by its first
   author; each found by its kind and name or story text, the id the rebuild gives it being the

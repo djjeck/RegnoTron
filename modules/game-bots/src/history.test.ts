@@ -43,6 +43,48 @@ describe('a history merged with the log', () => {
     ]);
   });
 
+  it('names each person of a message the log holds too as the live account did', () => {
+    const turn = (o: Record<string, unknown>) => ({
+      type: 'loregame.playerTurn',
+      t: 12 * DAY,
+      chat: GROUP,
+      answer: '9',
+      outcome: 'read today',
+      ...o,
+    });
+    const h = history([
+      turn({ playerName: 'Bob B.', playerId: '2999', toName: 'x', toId: '1' }),
+      // Another message: the history's people.
+      turn({ answer: '10', playerName: 'Carol', playerId: '3000' }),
+      // A message of no id: as the history has it.
+      { type: 'loregame.playerTurn', t: 12 * DAY, chat: GROUP, playerId: '3000' },
+    ]);
+    const log = [
+      {
+        entry: turn({
+          playerName: 'bob',
+          playerId: '2000',
+          toName: 'y',
+          toId: null,
+          outcome: 'old',
+        }),
+        at: { day: 'd', end: 1 },
+      },
+      // Out of the span, by the same message: not the history's.
+      {
+        entry: turn({ t: 30 * DAY, playerName: 'dave', playerId: '4000' }),
+        at: { day: 'd', end: 2 },
+      },
+    ];
+    expect(mergeHistory(h, log).map((e) => e.entry)).toEqual([
+      // The log's ids where it gives them, the history's reading.
+      turn({ playerName: 'bob', playerId: '2000', toName: 'x', toId: '1' }),
+      turn({ answer: '10', playerName: 'Carol', playerId: '3000' }),
+      { type: 'loregame.playerTurn', t: 12 * DAY, chat: GROUP, playerId: '3000' },
+      turn({ t: 30 * DAY, playerName: 'dave', playerId: '4000' }),
+    ]);
+  });
+
   it('takes an event of no chat from the history before the log’s first, the log’s after', () => {
     const h = history([
       { type: 'loregame.health', t: 2 * DAY },

@@ -44,10 +44,31 @@ export interface Entry {
   at: unknown;
 }
 
+/** The people an event names, by name and id: a player, a gift's receiver, a company's leader. */
+const PEOPLE = [
+  ['playerName', 'playerId'],
+  ['toName', 'toId'],
+  ['leaderName', 'leaderId'],
+] as const;
+
+/** An event's message, the same in the log and a history: its type, chat, message and time. */
+const messageKeyOf = (e: { type: string; t: number; [k: string]: unknown }): string | undefined => {
+  const m = e['answer'] ?? e['message'];
+  return typeof m === 'string'
+    ? `${e.type}
+${String(e['chat'])}
+${m}
+${e.t}`
+    : undefined;
+};
+
 /**
  * The log's `entries` (of `types`, if given) and `h`'s events merged, in time order: each chat the
  * history's within its span, the log's outside it; an event of no chat the history's before the
- * log's first event.
+ * log's first event. **The live account's people win:** a history's event the log holds too (the
+ * same type, chat, message and time) names each person as the log does where the log gives their id,
+ * the live account's directory being the truth of who sent what; the rest of it is the history's,
+ * read by the parser of the day.
  */
 export function mergeHistory<E extends Entry>(
   h: History,
@@ -62,10 +83,27 @@ export function mergeHistory<E extends Entry>(
   };
   const logStart = entries.reduce((a, e) => Math.min(a, e.entry.t), Infinity);
   const fromLog = entries.filter((e) => covered(e.entry) !== true);
+  const live = new Map<string, E['entry']>();
+  for (const e of entries) {
+    const key = messageKeyOf(e.entry);
+    if (key !== undefined && covered(e.entry) === true) live.set(key, e.entry);
+  }
+  const withLive = (e: BusEvent): BusEvent => {
+    const key = messageKeyOf(e);
+    const l = key === undefined ? undefined : live.get(key);
+    if (l === undefined) return e;
+    const out: Record<string, unknown> = { ...e };
+    for (const [name, id] of PEOPLE)
+      if (typeof l[id] === 'string') {
+        out[id] = l[id];
+        out[name] = l[name];
+      }
+    return out as BusEvent;
+  };
   const fromHistory = h.events
     .filter((e) => types === undefined || types.includes(e.type))
     .filter((e) => covered(e) ?? e.t < logStart)
-    .map((e) => ({ entry: e as BusEvent, at: undefined }));
+    .map((e) => ({ entry: withLive(e as BusEvent), at: undefined }));
   // Stable: the history's first at the same time, each in its own order.
   return [...fromHistory, ...fromLog]
     .map((e, i) => ({ e, i }))
