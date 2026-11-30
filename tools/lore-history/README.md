@@ -11,7 +11,7 @@ again, on fresh exports, whenever there is more to backfill or a parser fix to a
 npm run lore-history -- <export folder>… --owner "<your display name>" --username <your username> \
   --bot "<the bot's display name>" --since <the season's start> --out history.json \
   [--time-zone Europe/Rome] [--chat "<a group's title>=<its chat id>"]… \
-  [--state <a copy of the node's state.json>]
+  [--state <a copy of the node's state.json>] [--people <a copy of the account's people.json>]
 ```
 
 - **The arguments** are lore-check's, and `--out`, the file written. `--since` is the season's
@@ -22,9 +22,12 @@ npm run lore-history -- <export folder>… --owner "<your display name>" --usern
   are kept under the title, a chat the live log never names, and the log's events of it are kept
   too. The private chat with the bot is `@LoreGameBot`, as live.
 - **Players, as the live state names them:** an export gives each sender's id and display name,
-  never a username. With `--state` (a copy of the node's `state.json`), each player the live state
-  knows by their id is named by the username it knows; the others by their display name. The state
-  keys players by id (§6.3), so a display name is only what it shows until a username is heard.
+  never a username. With `--people` (a copy of the account's people directory, `telegram-user`'s
+  `people.json`, MegaBotTron1999's D167), each sender it knows is named by their current username;
+  with `--state` (a copy of the node's `state.json`), each player the live state knows by their id,
+  by the username it knows (the directory's first); the others by their display name. A player the
+  bot names by a username no message gives an id of is kept by that name, as live. The state keys
+  players by id (§6.3), so a display name is only what it shows until a username is heard.
 - **Each person by their id, as live:** the live account keeps a people directory (MegaBotTron1999's
   D167), so the live parser names each player by their id too. The replay's account keeps none, so
   the tool gives each event's players (and a gift's receiver, a company's leader and members) the id

@@ -65,6 +65,20 @@ export function usernamesOf(state: unknown): Record<string, string> {
   return out;
 }
 
+/**
+ * The usernames the live account's people directory knows, by Telegram id (`telegram-user`'s
+ * `people.json`, MegaBotTron1999's D167: everyone its messages came from, each with their current
+ * username): so that the history names each sender as live. None of a list it cannot read.
+ */
+export function usernamesOfPeople(people: unknown): Record<string, string> {
+  if (!Array.isArray(people)) return {};
+  const out: Record<string, string> = {};
+  for (const p of people as { id?: unknown; username?: unknown }[])
+    if (typeof p?.id === 'string' && typeof p.username === 'string' && p.username !== '')
+      out[p.id] = p.username;
+  return out;
+}
+
 /** The history's chats mapped to the ids the account names them by live (`--chat`). */
 export function withChats(
   inbounds: readonly Inbound[],

@@ -2,7 +2,14 @@ import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { historySchema } from '@regnotron/game-bots/history.ts';
 import { describe, expect, it } from 'vitest';
 import { optionOf } from './cli.ts';
-import { historyOf, peopleOf, usernamesOf, withChats, withIds } from './history.ts';
+import {
+  historyOf,
+  peopleOf,
+  usernamesOf,
+  usernamesOfPeople,
+  withChats,
+  withIds,
+} from './history.ts';
 
 import { replayLore } from '#tools/lore-check/run.ts';
 
@@ -146,6 +153,16 @@ describe('a history from exports', () => {
       })
     ).toEqual({ '2000': 'bob' });
     expect(usernamesOf(undefined)).toEqual({});
+    // The account's directory: each person with a username, by id.
+    expect(
+      usernamesOfPeople([
+        { id: '2000', username: 'bob', name: 'Bob', bot: false, seen: 1 },
+        { id: '3000', username: null, name: 'Carol' },
+        { id: '4000', username: '' },
+        null,
+      ])
+    ).toEqual({ '2000': 'bob' });
+    expect(usernamesOfPeople({ people: [] })).toEqual({});
     expect(usernamesOf({ state: { players: 'no' } })).toEqual({});
   });
 
