@@ -1308,7 +1308,7 @@ content, each piece credited to the player who made it.
 Since game-bots 0.60.0 (#21), the state can be **rebuilt** from Telegram Desktop exports and its own
 event log, as many times as needed, instead of a seed per kind of fact (the market's, the pictures',
 the sightings', the creations'): every kind at once, read by the parser of the day, so that a parser
-fix reaches the past too.
+that reads more reaches the past too.
 
 - **The history** (tools/lore-history, `src/history.ts`): every event the real `loregame` parser
   published over the exports, from the season's start, with each exported chat's span (its first and
@@ -1317,16 +1317,22 @@ fix reaches the past too.
   copy of the live state knows by their ids.
 - **Taken at the next start,** when the node's store holds one (`history`): the state before is kept
   as `state-before-history`, the state starts empty, and its catch-up reads the history with the
-  whole log, merged in time order. **Per chat:** a chat an export holds is the export's within its
-  span, and the log's outside it; a chat no export holds is the log's alone; an event of no chat (a
-  rename, the bot's health) is the history's before the log's first event, and the log's after. So a
-  gap in the log (the instance down) that an export covers is filled, and a message both hold counts
-  once. The history's events take no place in the log: the cursor stays the log's.
-- **Who sent what is the live account's:** a history's event the log holds too (the same type, chat,
-  message and time) names each person (a player, a gift's receiver, a company's leader) as the log
-  does where the log gives their id; the rest of it is the history's, read by the parser of the day.
-  A dry run on a live state found an export crediting a handful of commands to senders the live
-  account never heard: the live account's directory is the truth of who sent what.
+  whole log, merged in time order. The history's events take no place in the log: the cursor stays
+  the log's.
+- **The log's facts win** (since 0.60.1): a fact the log holds for a message (its type, chat and
+  message: the bot's answer it was read from, else the message itself) is the log's, however the
+  export tells it. The live account saw each edit of a message (an inventory's pages turned, a
+  shop's listing), where an export holds its last version alone; and it named each person by the id
+  its directory gave, where a dry run found an export crediting a handful of commands to senders the
+  account never heard. A history's event of the same fact only gives the logged one the ids it lacks
+  (an event logged before ids, #17), where both name the person alike.
+- **The history adds what the log lacks:** within an exported chat's span (its first and last
+  message), the facts of messages the log holds none of (said while the instance was down, or not
+  read live: a parser that reads more), and the events of no message; a chat no export holds is the
+  log's alone; an event of no exported chat (a rename, the bot's health) is the history's before the
+  log's first event, and the log's after. So a gap in the log is filled, and nothing counts twice.
+  0.60.0 took an exported chat from the export alone within its span: a rebuild with the private
+  chat's export lost the owner's inventory listed whole, its pages turned live.
 - **Kept across it**, from the state before, what no message tells: every amendment of a creation's
   author, in order, each at its own time (a creation an amendment added, added again by its first
   author; each found by its kind and name or story text, the id the rebuild gives it being the

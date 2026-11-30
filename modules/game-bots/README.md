@@ -319,10 +319,12 @@ live news, and `loregame-state.creationAmended` each amendment. A seed of the ex
 It can be **rebuilt from the exports** (docs/game-bots.md §6.5, since 0.60.0): a history in its
 store (`history.json`, tools/lore-history: every event the parser reads in the exports, with each
 chat's span) is taken at the next start. The state before is kept as `state-before-history`, the
-state starts empty, and its catch-up reads the history with its whole log, an exported chat the
-export's within its span and the log's outside it; every amendment of an author and the places'
-pictures' entries of the state before are given back to it, and nothing is announced. Run it again
-on fresh exports whenever there is more to backfill, or a parser fix to apply to the past.
+state starts empty, and its catch-up reads the history with its whole log: a fact the log holds for
+a message is the log's (since 0.60.1: it saw each edit, and the live ids), the history adding what
+the log lacks (a gap, a message not read live, what came before the log); every amendment of an
+author and the places' pictures' entries of the state before are given back to it, and nothing is
+announced. Run it again on fresh exports whenever there is more to backfill, or a parser that reads
+more.
 
 It survives restarts, resumes from its cursor in the event log, so each turn is applied once (those
 the parser published while it was down included), and announces each change as
