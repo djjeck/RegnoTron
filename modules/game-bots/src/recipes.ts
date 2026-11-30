@@ -50,11 +50,13 @@ export interface RecipeNeeds {
   held: Listed[];
 }
 
-/** A recipe made: whose, what it took, what it gave. */
+/** A recipe made: whose, what it took, what it gave, and its story. */
 export interface RecipeMade {
   player: string;
   used: Listed[];
   made: Listed;
+  /** The bot's story of it, between what it took and what it gave (`e …`), as written; none if none. */
+  story: string | null;
 }
 
 const LIST = /^@(\w+), ecco le ricette a tua disposizione:$/u;
@@ -115,7 +117,7 @@ export function parseRecipeNeeds(raw: string): RecipeNeeds | undefined {
   return { player: head[1] as string, name: head[2] as string, lacking, held };
 }
 
-/** The recipe made `raw` tells, if one: whose, what it took and gave. */
+/** The recipe made `raw` tells, if one: whose, what it took and gave, and its story. */
 export function parseRecipeMade(raw: string): RecipeMade | undefined {
   const paras = raw
     .normalize('NFC')
@@ -128,5 +130,6 @@ export function parseRecipeMade(raw: string): RecipeMade | undefined {
   const used = itemsOf(rest);
   const made = listedOf([`${got[2] as string} x${got[1] ?? '1'}`]);
   if (used === undefined || used.length === 0 || made === undefined) return undefined;
-  return { player: head[1] as string, used, made };
+  const story = paras.slice(1, -1).join('\n\n').trim();
+  return { player: head[1] as string, used, made, story: story === '' ? null : story };
 }

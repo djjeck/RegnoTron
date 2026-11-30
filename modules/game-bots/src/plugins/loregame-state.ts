@@ -76,6 +76,12 @@
  *   kept, never overridden by a seed or a replay); `loregame-state.created` and `creationAmended`
  *   announce them. A seed of the exports' (tools/creations-seed, `creations-seed` in its store) is
  *   taken at the next start. Added, empty, by the migration to 0.59.0.
+ * - **Who discovered what** (#22, docs/game-bots.md §6.6, src/discoveries.ts): `discoveries`, the
+ *   season's: each item's first drop for anyone, first sighting in an inventory, or first craft, and
+ *   each recipe's first craft (the item it gave, its story), with who and when.
+ *   `state.discoveries({ kind?, since?, player? })` and `state.discovery({ kind, name })` read them;
+ *   `loregame-state.discovery` announces each, from live news alone. Added, empty, by the migration
+ *   to 0.61.0: a rebuild from the exports fills it.
  * - **A rebuild from exports** (#21, docs/game-bots.md §6.5, src/history.ts): a history in its store
  *   (`history`, tools/lore-history: every parser event a replay of the exports gave) is taken at
  *   the next start: the state starts empty and reduces the history and its own log together, each
@@ -110,6 +116,7 @@ import { z } from 'zod';
 import { ACCUMULO } from '#src/accumulo.ts';
 import { companiesFromNames, type CompanyPage, type Gone, idOf, purged } from '#src/companies.ts';
 import { CREATION_KINDS, creationSchema } from '#src/creations.ts';
+import { itemDiscoverySchema, recipeDiscoverySchema } from '#src/discoveries.ts';
 import {
   BEFORE_HISTORY,
   HISTORY,
@@ -129,6 +136,8 @@ import {
   creationOf,
   CREATIONS_EVENT,
   creationsOf,
+  discoveriesView,
+  discoveryOf,
   foldReadiness,
   freshness,
   held,
@@ -297,6 +306,19 @@ const base = statePlugin<Kept>({
         new: z.array(z.string()).describe('Those never seen on sale before'),
       })
       .describe("The shop sells other items: a new day's, or the day's told otherwise"),
+    discovery: itemDiscoverySchema
+      .extend({
+        kind: z.enum(['item', 'recipe']),
+        name: z.string().describe("The item's exact name, or the recipe's (else its item's)"),
+        via: itemDiscoverySchema.shape.via.optional().describe("An item's: how"),
+        ...recipeDiscoverySchema
+          .pick({ recipe: true, item: true, rarity: true, story: true })
+          .partial()
+          .describe("A recipe's: the recipe, the item it gave, its story").shape,
+      })
+      .describe(
+        "A thing first turned up in the game (#22): an item's first drop, inventory sighting or craft; a recipe's first craft"
+      ),
     created: creationSchema
       .omit({ author: true })
       .extend({
@@ -898,8 +920,37 @@ const base = statePlugin<Kept>({
         state: { ...kept.state, creations: kept.state['creations'] ?? {} },
       });
     },
+    // 0.61.0 keeps who discovered what (#22): the section is added, empty (a rebuild from the
+    // exports fills it).
+    (store: Store) => {
+      const kept = store.read<{ state?: Record<string, unknown> }>('state');
+      if (kept?.state === undefined) return;
+      store.write('state', {
+        ...kept,
+        state: {
+          ...kept.state,
+          discoveries: kept.state['discoveries'] ?? { items: {}, recipes: {} },
+        },
+      });
+    },
   ],
   queries: {
+    discoveries: {
+      help: "Who discovered what this season (#22), the earliest first: each item's first drop for anyone, first sighting in an inventory, or first craft; each recipe's first craft, the item it gave and its story; of a kind, at or after a time, by a discoverer (username or id)",
+      input: z.object({
+        kind: z.enum(['item', 'recipe']).optional(),
+        since: z.string().optional().describe('At or after (ISO)'),
+        player: z.string().optional().describe('The discoverer: their id, or username in any case'),
+      }),
+      output: z.array(z.looseObject({ kind: z.string(), name: z.string(), at: z.string() })),
+      run: (s, input: Parameters<typeof discoveriesView>[1]) => discoveriesView(s, input),
+    },
+    discovery: {
+      help: "One discovery (#22): an item's by its exact name, a recipe's by its name (else the item it gave's); none if not discovered this season",
+      input: z.object({ kind: z.enum(['item', 'recipe']), name: z.string() }),
+      output: z.looseObject({ kind: z.string(), name: z.string(), at: z.string() }).nullable(),
+      run: (s, input: Parameters<typeof discoveryOf>[1]) => discoveryOf(s, input),
+    },
     creations: {
       help: 'Who created what this season (#20), the earliest first: each thing a generator made, its kind, name or story text, code, when, and its author; by a player (username or id), a kind, an exact name or story text, made since a time',
       input: z.object({

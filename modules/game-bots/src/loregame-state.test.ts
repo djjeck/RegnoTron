@@ -9,6 +9,8 @@ import {
   creationOf,
   CREATIONS_EVENT,
   creationsOf,
+  discoveriesView,
+  discoveryOf,
   foldReadiness,
   freshness,
   held,
@@ -527,8 +529,9 @@ describe('the accumulo', () => {
     expect(announce(s0, s1, e1)).toEqual([
       { type: 'accumuloReady', payload: { count: 11, max: 20, via: 'turn' } },
       { type: 'accumuloDrift', payload: { kind: 'early', counted: 11, said: null, max: 20 } },
-      // Its drop, the first seen in the game.
+      // Its drop, the first seen in the game, and so its discovery (#22).
       { type: 'itemsDiscovered', payload: { items: [expect.objectContaining({ via: 'drop' })] } },
+      { type: 'discovery', payload: expect.objectContaining({ kind: 'item', via: 'drop' }) },
     ]);
     const e2 = lore('sure');
     expect(announce(s1, reduce(s1, e2), e2)).toEqual([]);
@@ -1801,5 +1804,203 @@ describe('who created what (#20)', () => {
     const none = { type: AMEND_EVENT, t: at, id: 'nope', playerId: '1', reason: 'x' } as never;
     expect(reduce(s, none)).toBe(s);
     expect(reduce(s, { type: AMEND_EVENT, t: at, reason: 'x' } as never)).toBe(s);
+  });
+});
+
+describe('who discovered what (#22)', () => {
+  const MIN = 60_000;
+  const at = (min: number) => new Date(T + min * MIN).toISOString();
+  const ev = (type: string, min: number, payload: Record<string, unknown>): BusEvent =>
+    ({
+      type: `loregame.${type}`,
+      t: T + min * MIN,
+      chat: '-1001',
+      owner: false,
+      ...payload,
+    }) as unknown as BusEvent;
+  const listed = (name: string, qty = 1, rarity = 'B1') => ({
+    item: name,
+    qty,
+    rarity,
+    tags: [],
+    level: null,
+  });
+  const found = (player: string, id: string | null, item: string, min: number, answer = '9') =>
+    ev('playerTurn', min, {
+      playerName: player,
+      ...(id === null ? {} : { playerId: id }),
+      command: '/avventura',
+      outcome: { bot: 'LoreGameBot', kind: 'gain', item, rarity: 'B1', tags: [] },
+      answer,
+    });
+
+  it('keeps each item’s first drop, sighting in an inventory, level-up or craft, by whom', () => {
+    const s = [
+      found('bob', '2000', 'un sasso', 0),
+      // Again, later, by another: the first is kept.
+      found('carol', '3000', 'un sasso', 5, '10'),
+      ev('inventory', 6, {
+        playerName: 'dave',
+        filter: null,
+        items: [listed('una pigna'), listed('un sasso')],
+        cut: false,
+        page: null,
+        message: '11',
+      }),
+      ev('levelUp', 7, {
+        chat: '@LoreGameBot',
+        playerName: 'alice',
+        owner: true,
+        level: 3,
+        coins: 0,
+        skillPoints: 1,
+        items: [listed('un faro')],
+        other: [],
+      }),
+      // Named, never discovered: a generator's outcome, the shop, a gift.
+      ev('generated', 8, {
+        playerName: 'erin',
+        kind: 'item',
+        name: 'Il nuovo',
+        code: 'B2',
+        gained: null,
+        reward: 0,
+        cost: 0,
+        removed: null,
+        answer: '12',
+      }),
+      ev('gift', 9, { playerName: 'erin', kind: 'item', item: 'un dono', qty: 1, to: 'bob' }),
+    ].reduce(reduce, initialState());
+    expect(s.discoveries.items['un sasso']).toEqual({
+      at: at(0),
+      by: { id: '2000', name: 'bob' },
+      via: 'drop',
+      chat: '-1001',
+      message: '9',
+    });
+    expect(s.discoveries.items['una pigna']).toMatchObject({
+      by: { id: null, name: 'dave' },
+      via: 'inventory',
+      message: '11',
+    });
+    // The owner's, by their name as the state knows it.
+    expect(s.discoveries.items['un faro']).toMatchObject({
+      by: { name: 'alice' },
+      via: 'level-up',
+      chat: '@LoreGameBot',
+    });
+    expect(Object.keys(s.discoveries.items).sort()).toEqual(['un faro', 'un sasso', 'una pigna']);
+    // Once an event links a discoverer to their id, theirs is it.
+    const linked = reduce(s, found('dave', '4000', 'un altro', 10, '13'));
+    expect(linked.discoveries.items['una pigna']?.by).toEqual({ id: '4000', name: 'dave' });
+    // The reads: the earliest first, of a kind, by a discoverer (id or username), since a time.
+    expect(discoveriesView(linked, { player: 'DAVE' }).map((d) => d.name)).toEqual([
+      'una pigna',
+      'un altro',
+    ]);
+    expect(discoveriesView(linked, { player: '2000', kind: 'item' })).toMatchObject([
+      { kind: 'item', name: 'un sasso', via: 'drop' },
+    ]);
+    expect(discoveriesView(linked, { since: at(7) }).map((d) => d.name)).toEqual([
+      'un faro',
+      'un altro',
+    ]);
+    expect(discoveryOf(linked, { kind: 'item', name: 'un sasso' })).toMatchObject({
+      by: { id: '2000' },
+    });
+    expect(discoveryOf(linked, { kind: 'recipe', name: 'un sasso' })).toBeNull();
+  });
+
+  it('keeps each recipe’s first craft: the recipe, the item it gave, its story', () => {
+    const recipes = ev('recipes', 0, {
+      playerName: 'bob',
+      recipes: [{ name: 'La zuppa', level: 2, lacking: 0, starred: false }],
+    });
+    const needs = ev('recipe', 1, {
+      playerName: 'bob',
+      name: 'La zuppa',
+      lacking: [],
+      held: [listed('una pentola'), listed('una rapa', 2)],
+    });
+    const made = (min: number, player: string, used: unknown[], item: string, story?: string) =>
+      ev('recipeMade', min, {
+        playerName: player,
+        used,
+        made: listed(item, 1, 'L1'),
+        ...(story === undefined ? {} : { story }),
+        answer: String(min),
+      });
+    const s = [
+      recipes,
+      needs,
+      made(2, 'bob', [listed('una pentola'), listed('una rapa', 2)], 'il brodo', 'e mescoli.'),
+      made(3, 'carol', [listed('una pentola'), listed('una rapa', 2)], 'il brodo', 'e mescoli.'),
+      // A recipe the state does not know: by the item it gave.
+      made(4, 'carol', [listed('un sasso')], 'la polvere'),
+    ].reduce(reduce, initialState());
+    expect(s.discoveries.recipes).toEqual({
+      'La zuppa': {
+        at: at(2),
+        by: { id: null, name: 'bob' },
+        chat: '-1001',
+        message: '2',
+        recipe: 'La zuppa',
+        item: 'il brodo',
+        rarity: 'L1',
+        story: 'e mescoli.',
+      },
+      'la polvere': expect.objectContaining({ recipe: null, item: 'la polvere', story: null }),
+    });
+    // The item it gave is discovered too, by its craft.
+    expect(s.discoveries.items['il brodo']).toMatchObject({ via: 'craft', by: { name: 'bob' } });
+    expect(discoveryOf(s, { kind: 'recipe', name: 'La zuppa' })).toMatchObject({
+      kind: 'recipe',
+      item: 'il brodo',
+    });
+    expect(discoveriesView(s, { kind: 'recipe' }).map((d) => d.name)).toEqual([
+      'La zuppa',
+      'la polvere',
+    ]);
+  });
+
+  it('keeps the season’s alone, the earliest of each, and announces each new one', () => {
+    const season = (min: number) =>
+      ({
+        type: SEASON_EVENT,
+        t: T + min * MIN,
+        since: at(min),
+      }) as unknown as BusEvent;
+    // Out of order: the earlier drop, heard later, is kept.
+    let s = [found('carol', '3000', 'un sasso', 5), found('bob', '2000', 'un sasso', 1)].reduce(
+      reduce,
+      initialState()
+    );
+    expect(s.discoveries.items['un sasso']?.by.name).toBe('bob');
+    // A new season drops what came before it, and what is told from before it is not kept.
+    s = reduce(s, season(3));
+    expect(s.discoveries.items).toEqual({});
+    s = reduce(s, found('bob', '2000', 'un sasso', 2));
+    expect(s.discoveries.items).toEqual({});
+    // Its announcement, once: a discovery new, not one known.
+    const e = found('carol', '3000', 'un sasso', 6);
+    const after = reduce(s, e);
+    expect(announce(s, after, e).filter((a) => a.type === 'discovery')).toEqual([
+      {
+        type: 'discovery',
+        payload: {
+          kind: 'item',
+          name: 'un sasso',
+          at: at(6),
+          by: { id: '3000', name: 'carol' },
+          via: 'drop',
+          chat: '-1001',
+          message: '9',
+        },
+      },
+    ]);
+    const again = found('bob', '2000', 'un sasso', 7);
+    expect(
+      announce(after, reduce(after, again), again).filter((a) => a.type === 'discovery')
+    ).toEqual([]);
   });
 });

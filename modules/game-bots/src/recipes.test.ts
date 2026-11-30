@@ -110,7 +110,13 @@ describe('the recipes', () => {
         { item: 'un mestolo bucato 🥄', qty: 2, rarity: 'B2', tags: [], level: null },
       ],
       made: { item: 'Il brodo cosmico 🍲', qty: 1, rarity: 'L1', tags: [], level: null },
+      // Its story, between what it took and what it gave, as written (#22).
+      story: 'e mescoli piano.',
     });
+    // A story of several paragraphs, kept whole.
+    expect(
+      parseRecipeMade(MADE.replace('e mescoli piano.', 'e mescoli piano.\n\nPoi aspetti.'))?.story
+    ).toBe('e mescoli piano.\n\nPoi aspetti.');
     // A recipe being made (/generaricetta) previews the same after its command, with a cost.
     expect(
       parseRecipeMade(

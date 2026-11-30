@@ -823,9 +823,21 @@ const recipeMadeEvent = z
     owner: z.boolean().describe('The player is the owner of the account'),
     used: z.array(countedItem).describe('The items it took, each by how many'),
     made: countedItem.describe('The item it gave'),
+    story: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "The bot's story of it (its `e …` line), as written; none if none (game-bots 0.61.0)"
+      ),
+    answer: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("The bot's answer's message id, if known (game-bots 0.61.0)"),
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
-  .describe('A recipe a player made: what it took and gave (it names no recipe)');
+  .describe('A recipe a player made: what it took and gave (it names no recipe), and its story');
 
 const playerTurnEvent = z
   .object({
@@ -1431,7 +1443,15 @@ export const loregamePlugin: Plugin = {
         if (made !== undefined)
           publish(
             RECIPE_MADE_EVENT,
-            { chat: m.chat, ...whom(made.player), used: made.used, made: made.made, ...old },
+            {
+              chat: m.chat,
+              ...whom(made.player),
+              used: made.used,
+              made: made.made,
+              story: made.story,
+              answer: m.id ?? null,
+              ...old,
+            },
             m.time
           );
         // Neutrality (§5.9): a ticket's answer names its player; its end is told the owner alone, in

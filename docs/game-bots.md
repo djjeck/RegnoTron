@@ -807,7 +807,9 @@ had 4 recipes, and each one made is known by the items it took. **`loregame.reci
 list: `playerName`, `playerId`, `owner`, `recipes` (each `name`, `level`, `lacking`, none for `[*]`,
 and `starred`). **`loregame.recipe`** carries an answer: `playerName`, `playerId`, `owner`, `name`,
 `lacking` and `held` (each `item`, `qty`, `rarity`, `tags`, `level`). **`loregame.recipeMade`**
-carries a recipe made: `playerName`, `playerId`, `owner`, `used` (each as above) and `made`.
+carries a recipe made: `playerName`, `playerId`, `owner`, `used` (each as above) and `made`; since
+game-bots 0.61.0 (#22), its `story`, the paragraphs between what it took and what it gave (`e …`),
+as written, and `answer`, the bot's message id.
 
 ### 5.15 Outages and replays
 
@@ -1076,6 +1078,8 @@ It is a floor, not the truth, while the turns are all it reads:
   with its author, amendable.
 - **Rebuilt from the exports** (§6.5): a history of every parser event the exports hold, taken at
   the next start with the log, the amendments and pictures kept.
+- **Who discovered what** (§6.6): each item's and recipe's first turning up in the game this season,
+  with who found it.
 - **Their profile** (§5.5), and their username (`owner.name`), as with every player's (§6.1).
 - **Items and players are named by players**, anything, `__proto__` included.
 
@@ -1351,3 +1355,31 @@ that reads more reaches the past too.
 - **Where it runs:** parsing the exports is offline (it needs the dev kit and the raw messages,
   which never go on the instance's volume); reducing is the live node's, from its own log, so the
   instance stays the source of truth.
+
+### 6.6 Who discovered what
+
+Since game-bots 0.61.0 (#22), the state keeps **when each item and recipe first turned up in the
+game this season, and who found it** (`discoveries`, `src/discoveries.ts`): the moment it is
+discovered, not the moment it is created (§6.4). A consumer that reports the news of a new item at
+its creation spoils the wait for it to drop; at its discovery, it is in the game already.
+
+- **An item is discovered** by its first drop for anyone, its author included (a turn's gain, an
+  item a used one found, a level-up's reward: `via` `drop` or `level-up`), its first sighting in
+  anyone's inventory listing (`inventory`), or its first craft (`craft`). A generator's outcome, the
+  shop's listing, a gift and a place's requirements name an item, but discover none: none of them
+  puts it in a player's hands by chance.
+- **A recipe is discovered** the first time anyone crafts it (`loregame.recipeMade`, §5.14): its
+  `recipe`, as the state knows it by what it took or gave (`recipeMadeOf`: the bot's answer names
+  none; none if no one recipe fits), the `item` it gave and its `rarity`, and its `story`.
+- **Each entry:** `at`, `by` (`id`, the Telegram id, once known; `name`, the username the event
+  named), `chat` and `message` (the bot's answer, or its listing). Items are kept by their exact
+  name, recipes by theirs (else, unknown, the item they gave's); the earliest discovery wins, so a
+  replay out of order keeps the first. A discoverer known by username alone gets their id when an
+  event links the two (§6.3).
+- **The season** bounds it, as the creations (§6.4): one before `season_start` is not kept, and a
+  new start drops those before it.
+- **Reads:** `state.discoveries({ kind?, since?, player? })`, the earliest first, each discoverer by
+  the username the state last saw them with; `state.discovery({ kind, name })`, one.
+  **`loregame-state.discovery`** announces each, from live news alone (its `kind`, `name` and
+  entry).
+- **Backfilled** by a rebuild from the exports (§6.5); the migration to 0.61.0 starts it empty.

@@ -316,6 +316,13 @@ later, from an owner's correction or a proof a consumer checked; each change is 
 live news, and `loregame-state.creationAmended` each amendment. A seed of the exports'
 (tools/creations-seed, `creations-seed.json` in its store) reaches it back before the live log.
 
+It keeps **who discovered what** this season (the section `discoveries`, docs/game-bots.md §6.6,
+since 0.61.0): each item's first drop for anyone, first sighting in an inventory listing, or first
+craft, and each recipe's first craft, with the item it gave and its story (the bot's `e …` line),
+each with who found it and when. `state.discoveries({ kind?, since?, player? })` and
+`state.discovery({ kind, name })` read them; `loregame-state.discovery` announces each, from live
+news. The migration to 0.61.0 starts it empty; a rebuild from the exports fills it.
+
 It can be **rebuilt from the exports** (docs/game-bots.md §6.5, since 0.60.0): a history in its
 store (`history.json`, tools/lore-history: every event the parser reads in the exports, with each
 chat's span) is taken at the next start. The state before is kept as `state-before-history`, the

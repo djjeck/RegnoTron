@@ -77,6 +77,19 @@ import {
   ordered,
   withCreation,
 } from '#src/creations.ts';
+import {
+  type Discoveries,
+  type DiscoveriesFilter,
+  discoveriesOf,
+  discoveriesSchema,
+  type DiscoveryVia,
+  type DiscoveryView,
+  foundSince,
+  initialDiscoveries,
+  linkedDiscoverers,
+  withItemsFound,
+  withRecipeFound,
+} from '#src/discoveries.ts';
 import { GENERATORS } from '#src/generators.ts';
 import { HEALTH_STATES } from '#src/health.ts';
 import { initialSchedule, type Point, scheduled, type Via } from '#src/market.ts';
@@ -834,6 +847,9 @@ export const stateSchema = z.object({
     .describe(
       "Who created what this season (#20), by id (the outcome's `<chat>/<message>`): each thing a generator made, its author"
     ),
+  discoveries: discoveriesSchema.describe(
+    "Who discovered what this season (#22): each item's first drop, inventory sighting or craft, each recipe's first craft"
+  ),
   health: healthSchema.describe("The bot's health: whether it is answering now"),
 });
 
@@ -876,6 +892,7 @@ export function initialState(): LoreState {
     catalogue: {},
     recipes: {},
     creations: {},
+    discoveries: initialDiscoveries(),
     health: initialHealth(),
   };
 }
@@ -1956,6 +1973,65 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
   return keep(withCreation(state.creations, c));
 }
 
+/**
+ * Who discovered what this season (#22, src/discoveries.ts): an item's first drop for anyone (a
+ * turn's gain, what a used item found, a level-up's reward), its first sighting in an inventory
+ * listing, its first craft; a recipe's first craft, with the item it gave and its story. Before the
+ * season's start, none; a new start drops those before it.
+ */
+function reduceDiscoveries(state: LoreState, e: BusEvent): LoreState {
+  const keep = (discoveries: Discoveries): LoreState =>
+    discoveries === state.discoveries ? state : { ...state, discoveries };
+  if (e.type === SEASON_EVENT)
+    return keep(foundSince(state.discoveries, typeof e['since'] === 'string' ? e['since'] : null));
+  const at = asIso(e.t);
+  const since = state.season.since;
+  if (since !== null && Date.parse(at) < Date.parse(since)) return state;
+  const items = discoveredIn(e);
+  if (items.length === 0 && e.type !== RECIPE_MADE_EVENT) return state;
+  const mine = e['owner'] === true;
+  const id = typeof e['playerId'] === 'string' ? e['playerId'] : mine ? state.owner.id : null;
+  const told = e['playerName'];
+  const name = typeof told === 'string' && told !== '' ? told : mine ? state.owner.name : null;
+  const message = e['answer'] ?? e['message'];
+  const found = {
+    at,
+    by: { id, name },
+    chat: typeof e['chat'] === 'string' && e['chat'] !== '' ? e['chat'] : null,
+    message: typeof message === 'string' ? message : null,
+  };
+  let next = withItemsFound(state.discoveries, items, found);
+  if (e.type === RECIPE_MADE_EVENT) {
+    const r = recipeMadeSchema.safeParse(e);
+    if (r.success)
+      next = withRecipeFound(next, {
+        ...found,
+        recipe: recipeMadeOf(state, r.data.used, r.data.made) ?? null,
+        item: r.data.made.item,
+        rarity: r.data.made.rarity,
+        story: typeof e['story'] === 'string' && e['story'] !== '' ? e['story'] : null,
+      });
+  }
+  return keep(next);
+}
+
+/** The items an event puts in a player's hands, or shows there, and how: a discovery's. */
+function discoveredIn(e: BusEvent): { item: string; via: DiscoveryVia }[] {
+  const of = (items: readonly { item: string }[], via: DiscoveryVia) =>
+    items.map(({ item }) => ({ item, via }));
+  if (e.type === TURN_EVENT || e.type === PLAYER_TURN_EVENT) return of(turnGains(e), 'drop');
+  if (e.type === USED_EVENT) return of(usedSchema.safeParse(e).data?.found ?? [], 'drop');
+  if (e.type === LEVEL_UP_EVENT)
+    return of(levelUpSchema.safeParse(e).data?.items ?? [], 'level-up');
+  if (e.type === INVENTORY_EVENT)
+    return of(listingSchema.safeParse(e).data?.items ?? [], 'inventory');
+  if (e.type === RECIPE_MADE_EVENT) {
+    const made = recipeMadeSchema.safeParse(e).data?.made;
+    return made === undefined ? [] : of([made], 'craft');
+  }
+  return [];
+}
+
 /** The next state: an event's gains added to the inventory, a ban set or ended (pure). */
 /** The reducer's steps, in order: each a part of the state, after an event. */
 const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
@@ -1972,6 +2048,8 @@ const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
   reducePurchase,
   reduceGenerators,
   reduceCreations,
+  // Before the recipes': this craft may teach them its recipe, which `recipeMadeOf` reads.
+  reduceDiscoveries,
   reduceRecipes,
   reduceCatalogue,
   reduceMedia,
@@ -2282,6 +2360,9 @@ function relink(s: LoreState, ref: Ref): LoreState {
     // Their creations, kept by their username while their id was not known (#20).
     const creations = linkedAuthors(next.creations, ref.id, ref.name);
     if (creations !== next.creations) next = { ...next, creations };
+    // Their discoveries, likewise (#22).
+    const discoveries = linkedDiscoverers(next.discoveries, ref.id, ref.name);
+    if (discoveries !== next.discoveries) next = { ...next, discoveries };
   }
   const b = byName(s.bans);
   if (b !== undefined) {
@@ -3756,7 +3837,47 @@ export function announce(before: LoreState, after: LoreState, e: BusEvent): Anno
     ...announceShop(before, after),
     ...announceDiscovered(before, after),
     ...announceCreations(before, after, e),
+    ...announceDiscoveries(before, after),
   ];
+}
+
+/** A discoverer's latest username, by their id: the state's player's, the owner's. */
+const nameOfIn =
+  (s: LoreState) =>
+  (id: string): string | undefined => {
+    const key = keyIn(s, id);
+    const p = key === undefined ? undefined : s.players[key];
+    return p?.name ?? (id === s.owner.id ? (s.owner.name ?? undefined) : undefined);
+  };
+
+/** The discoveries this season (#22), the earliest first: of a kind, since a time, by a discoverer. */
+export function discoveriesView(s: LoreState, filter: DiscoveriesFilter = {}): DiscoveryView[] {
+  return discoveriesOf(s.discoveries, nameOfIn(s), filter);
+}
+
+/** One discovery: an item's by its exact name, a recipe's by its name (else its item's); none if none. */
+export function discoveryOf(
+  s: LoreState,
+  ref: { kind: 'item' | 'recipe'; name: string }
+): DiscoveryView | null {
+  return discoveriesView(s, { kind: ref.kind }).find((d) => d.name === ref.name) ?? null;
+}
+
+/** Each discovery new (`discovery`), from live news alone. */
+function announceDiscoveries(before: LoreState, after: LoreState): Announcement[] {
+  if (before.discoveries === after.discoveries) return [];
+  const fresh = (kind: 'item' | 'recipe'): string[] => {
+    const was = kind === 'item' ? before.discoveries.items : before.discoveries.recipes;
+    const now = kind === 'item' ? after.discoveries.items : after.discoveries.recipes;
+    return Object.keys(now).filter((k) => !Object.hasOwn(was, k));
+  };
+  const views = discoveriesView(after);
+  return (['item', 'recipe'] as const).flatMap((kind) =>
+    fresh(kind).flatMap((name) => {
+      const v = views.find((d) => d.kind === kind && d.name === name);
+      return v === undefined ? [] : [{ type: 'discovery', payload: { ...v } }];
+    })
+  );
 }
 
 /** A creation as a consumer reads it (#20): its id, its author by username as last seen and id. */
