@@ -1890,6 +1890,11 @@ describe('who discovered what (#22)', () => {
       chat: '@LoreGameBot',
     });
     expect(Object.keys(s.discoveries.items).sort()).toEqual(['un faro', 'un sasso', 'una pigna']);
+    // The owner's own turn names no player: theirs.
+    expect(reduce(s, gain('un ramo')).discoveries.items['un ramo']).toMatchObject({
+      by: { id: null, name: 'alice' },
+      via: 'drop',
+    });
     // Once an event links a discoverer to their id, theirs is it.
     const linked = reduce(s, found('dave', '4000', 'un altro', 10, '13'));
     expect(linked.discoveries.items['una pigna']?.by).toEqual({ id: '4000', name: 'dave' });

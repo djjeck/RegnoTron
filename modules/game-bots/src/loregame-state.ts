@@ -1989,7 +1989,8 @@ function reduceDiscoveries(state: LoreState, e: BusEvent): LoreState {
   if (since !== null && Date.parse(at) < Date.parse(since)) return state;
   const items = discoveredIn(e);
   if (items.length === 0 && e.type !== RECIPE_MADE_EVENT) return state;
-  const mine = e['owner'] === true;
+  // The owner's turn (`loregame.turn`) names no player: it is theirs.
+  const mine = e['owner'] === true || e.type === TURN_EVENT;
   const id = typeof e['playerId'] === 'string' ? e['playerId'] : mine ? state.owner.id : null;
   const told = e['playerName'];
   const name = typeof told === 'string' && told !== '' ? told : mine ? state.owner.name : null;
