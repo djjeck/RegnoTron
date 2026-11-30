@@ -85,15 +85,21 @@ function itemOf(m: RegExpExecArray, at: number): Omit<Listed, 'qty'> {
 }
 
 /**
- * A story's text, as its confirmation recites it after its colon ("… che recita: <text>", "… per la
- * stagione <name>: <text>"), without a question closing it; none if it recites nothing.
+ * A story's text, as its confirmation recites it after its colon, in quotes and a full stop before
+ * its question [M: every one of the exports' since the reset]: `… che recita: "<text>". Sei
+ * sicuro?` (a new story's, "Stai per generare una nuova storia …", or one added to a place's, "Stai
+ * per aggiungere una storia per <place> …"); `… per la stagione <name>: <text>` too. The text as its
+ * player wrote it, lines and inner quotes kept; none if it recites nothing.
  */
 function storyText(text: string): string | null {
   const m =
-    /^Stai per (?:generare una (?:nuova )?storia.*? che recita|aggiungere una storia per la stagione .+?):\s*([\s\S]*)$/u.exec(
+    /^Stai per (?:generare|aggiungere) una (?:nuova )?storia.*?(?: che recita| per la stagione [^:\n]+?):\s*([\s\S]*)$/u.exec(
       text
     );
-  const recited = (m?.[1] ?? '').replace(/\s*Sei sicuro\?\s*$/u, '').trim();
+  let recited = (m?.[1] ?? '').replace(/\s*Sei sicuro\?\s*$/u, '').trim();
+  // Its quotes, and the full stop after them.
+  const quoted = /^"([\s\S]*)"\.?$/u.exec(recited);
+  if (quoted !== null) recited = (quoted[1] as string).trim();
   return recited === '' ? null : recited;
 }
 

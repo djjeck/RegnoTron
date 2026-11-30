@@ -9,6 +9,10 @@
  * command its confirmation replies to: of the bot's confirmations of its kind in its chat, in the
  * 15 minutes before it, the latest replying to a command of a sender of that display name (the
  * owner's own, for the owner's). A creation no message ties to an id is left out.
+ *
+ * An HTML export names a chat by its title, not its id: `chats` gives the id of each title, so that a
+ * creation seeded has the id the state keeps the same one by live (`<chat>/<message>`: an HTML
+ * export's message ids are the network's).
  */
 import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { type Creation } from '@regnotron/game-bots/creations.ts';
@@ -32,7 +36,8 @@ const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 export function creationsSeedOf(
   events: readonly BusEvent[],
   inbounds: readonly Inbound[],
-  since?: number
+  since?: number,
+  chats: Record<string, string> = {}
 ): { seed: CreationsSeed; read: number; unmatched: number } {
   let read = 0;
   let unmatched = 0;
@@ -77,7 +82,7 @@ export function creationsSeedOf(
       code: str(e['code']),
       text: str(e['text']),
       at: new Date(e.t).toISOString(),
-      chat,
+      chat: Object.hasOwn(chats, chat) ? (chats[chat] as string) : chat,
       message: str(e['answer']),
       author: { id, name: null, via: 'seen' },
     });

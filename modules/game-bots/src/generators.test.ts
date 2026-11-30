@@ -34,6 +34,10 @@ describe('a generator’s confirmation', () => {
       'Stai per generare una storia [B3] per Il Bene che recita: Un drago dorme.',
       'Stai per aggiungere una storia per la stagione Fango: Un drago dorme.',
       'Stai per generare una nuova storia che recita:\nUn drago dorme.\n\nSei sicuro?',
+      // As the bot writes it: in quotes, a full stop, its question.
+      'Stai per generare una nuova storia che recita: "Un drago dorme.". Sei sicuro?',
+      'Stai per aggiungere una storia per Il Bosco Inventato ⛅️ [B1] che recita: "Un drago dorme.". Sei sicuro?',
+      'Stai per aggiungere una storia per tutte le stagioni 🌍 che recita: "Un drago dorme.". Sei sicuro?',
     ])
       expect(parseGenerationAsked(story)).toEqual({
         kind: 'story',
@@ -45,6 +49,12 @@ describe('a generator’s confirmation', () => {
     expect(
       parseGenerationAsked('Stai per generare una nuova storia che recita: Riga uno.\nRiga due.')
     ).toMatchObject({ text: 'Riga uno.\nRiga due.' });
+    // Its own quotes kept, only those around it gone.
+    expect(
+      parseGenerationAsked(
+        'Stai per generare una nuova storia che recita: ""Ciao," disse.\n\nRiga due.". Sei sicuro?'
+      )
+    ).toMatchObject({ text: '"Ciao," disse.\n\nRiga due.' });
     expect(parseGenerationAsked('Stai per generare una nuova storia che recita: ')).toMatchObject({
       kind: 'story',
       text: null,

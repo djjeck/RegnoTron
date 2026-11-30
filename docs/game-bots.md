@@ -761,11 +761,13 @@ item's rarity, a guardian's level, a season's or a story's code), `gained` (the 
 equipment assembled, a blueprint's copy; `item`, `rarity`, `tags`, `level`), `reward` and `cost` in
 coins, and `removed` (the faction whose season generators went), and `answer`, the outcome's message
 id (its photo, §6.2). Since game-bots 0.59.0 (#20) it carries `text` too, a story's, as its
-confirmation recited it after its colon (`… che recita: <text>`, `… per la stagione <name>: <text>`,
-without a closing `Sei sicuro?`) [?: the shape of a recited text is not measured yet; the next
-`npm run lore-check` tells], and an item made usable is named by its confirmation (`name`), its
-outcome naming none. **`loregame.used`** carries each box opened: `playerName`, `playerId`, `owner`,
-`item` and `found` (each `item`, `rarity`, `tags`, `level`).
+confirmation recites it: in quotes and a full stop before its question [M: every one since the
+reset, 60 stories], `… che recita: "<text>". Sei sicuro?`, for a new story
+(`Stai per generare una nuova storia …`) and one added to a place's
+(`Stai per aggiungere una storia per <place> …`, since 0.59.1); the text as its player wrote it,
+lines and inner quotes kept. An item made usable is named by its confirmation (`name`), its outcome
+naming none. **`loregame.used`** carries each box opened: `playerName`, `playerId`, `owner`, `item`
+and `found` (each `item`, `rarity`, `tags`, `level`).
 
 ### 5.14 The recipes
 

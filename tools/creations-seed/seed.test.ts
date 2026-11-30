@@ -1,6 +1,7 @@
 import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { GENERATED_EVENT } from '@regnotron/game-bots/plugins/loregame.ts';
 import { describe, expect, it } from 'vitest';
+import { chatsOf } from './cli.ts';
 import { creationsSeedOf } from './seed.ts';
 
 // Invented players and creations; the ids are made up.
@@ -130,5 +131,33 @@ describe('the creations seed', () => {
     );
     expect(all.read).toBe(6);
     expect(all.seed.creations.map((c) => c.message)).toEqual(['9', '10']);
+  });
+});
+
+describe('an HTML export’s chats', () => {
+  it('take the id the state keeps them by, each by its title', () => {
+    const inbounds = [
+      msg('1', 'Bob Rossi', '2000', { chat: 'Il Lobby', text: '/generaoggetto' }),
+      msg('2', 'LoreGameBot', '9000', {
+        chat: 'Il Lobby',
+        text: "Stai per generare l'oggetto La lampada blu 💡. Sei sicuro?",
+        replyTo: '1',
+      }),
+    ];
+    const events = [{ ...made({}, 1), chat: 'Il Lobby' } as BusEvent];
+    expect(
+      creationsSeedOf(events, inbounds, undefined, { 'Il Lobby': GROUP }).seed.creations
+    ).toMatchObject([{ chat: GROUP, message: '9' }]);
+    // Without one, its title.
+    expect(creationsSeedOf(events, inbounds).seed.creations).toMatchObject([{ chat: 'Il Lobby' }]);
+  });
+
+  it('are given on the command line, each `--chat <title>=<id>`', () => {
+    expect(chatsOf(['/x', '--chat', 'Il Lobby = 2=-1001', '--out', 'f.json'])).toEqual({
+      rest: ['/x', '--out', 'f.json'],
+      chats: { 'Il Lobby = 2': '-1001' },
+    });
+    expect(() => chatsOf(['--chat', 'Il Lobby'])).toThrow('--chat needs <title>=<chat id>');
+    expect(() => chatsOf(['--chat'])).toThrow('--chat needs');
   });
 });

@@ -9,7 +9,7 @@ the real `loregame` parser and `loregame-state` node, as lore-check does
 ```sh
 npm run creations-seed -- <export folder>… --owner "<your display name>" --username <your username> \
   --bot "<the bot's display name>" --since <the season's start> --out creations-seed.json \
-  [--time-zone Europe/Rome]
+  [--time-zone Europe/Rome] [--chat "<a group's title>=<its chat id>"]…
 ```
 
 - **The arguments** are lore-check's, and `--out`, the file written. `--since` is the season's
@@ -21,8 +21,13 @@ npm run creations-seed -- <export folder>… --owner "<your display name>" --use
   is left out. It prints how many it read, how many no message tied to an id, and those kept by
   kind.
 - **JSON exports** name a chat by its id, as the account does, so a creation seeded is matched to
-  the same one heard live by its message. An HTML export names a chat by its title: its creations
-  are matched by their kind and name within two minutes instead.
+  the same one heard live by its message. An HTML export names a chat by its title (a group renamed
+  between exports by its latest, as lore-check merges them): give its id with `--chat` (repeatable,
+  since game-bots 0.59.1), and its creations get the ids the state keeps them by live (an HTML
+  export's message ids are the network's). Without it, they are kept by the title, and matched to
+  those heard live by their kind and name within two minutes. Read the time zone right
+  (`--time-zone`, the one the export was made in): the times decide that match, and the season's
+  start.
 - **Loading it:** put the file in the state's store on the instance's volume, as
   `creations-seed.json` (`/data/instances/<the loregame-state node>/creations-seed.json`), and
   restart: at its next start `loregame-state` (game-bots 0.59.0 or later) merges each creation into
