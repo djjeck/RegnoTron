@@ -1,6 +1,6 @@
 # The game bots RegnoTron reads
 
-Documented as of 29 Nov 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
+Documented as of 30 Nov 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
 has other game bots, each with its own game played one turn at a time. RegnoTron reads the turns of
 two of them, @LoreGameBot and @EpicLorelecBot, in `modules/game-bots/`: their reply grammars
 (`src/replies.ts`) and their parser plugins in `src/plugins/`. @InventoryBot's parser, the plugin
@@ -1074,6 +1074,8 @@ It is a floor, not the truth, while the turns are all it reads:
 - **The pictures** (§6.2): each place's, kept once, at its first sight.
 - **Who created what** (§6.4): each thing a generator made this season, by its outcome's message,
   with its author, amendable.
+- **Rebuilt from the exports** (§6.5): a history of every parser event the exports hold, taken at
+  the next start with the log, the amendments and pictures kept.
 - **Their profile** (§5.5), and their username (`owner.name`), as with every player's (§6.1).
 - **Items and players are named by players**, anything, `__proto__` included.
 
@@ -1298,3 +1300,39 @@ content, each piece credited to the player who made it.
 - **Seeded from the exports** (tools/creations-seed): each creation in them, its author by the id of
   the command its confirmation replies to. The node merges it at its next start, by the rules above.
 - The migration to 0.59.0 starts it empty.
+- **Rebuilt from the exports** since game-bots 0.60.0 (§6.5): a history replays every creation the
+  exports hold, so the seed is no longer needed; the amended authors are kept across it.
+
+### 6.5 Rebuilt from the exports
+
+Since game-bots 0.60.0 (#21), the state can be **rebuilt** from Telegram Desktop exports and its own
+event log, as many times as needed, instead of a seed per kind of fact (the market's, the pictures',
+the sightings', the creations'): every kind at once, read by the parser of the day, so that a parser
+fix reaches the past too.
+
+- **The history** (tools/lore-history, `src/history.ts`): every event the real `loregame` parser
+  published over the exports, from the season's start, with each exported chat's span (its first and
+  last message's times), the game-bots version that read them, and a format (1). Chats are named as
+  the account names them live (an HTML export's groups by `--chat`), and players by the usernames a
+  copy of the live state knows by their ids.
+- **Taken at the next start,** when the node's store holds one (`history`): the state before is kept
+  as `state-before-history`, the state starts empty, and its catch-up reads the history with the
+  whole log, merged in time order. **Per chat:** a chat an export holds is the export's within its
+  span, and the log's outside it; a chat no export holds is the log's alone; an event of no chat (a
+  rename, the bot's health) is the history's before the log's first event, and the log's after. So a
+  gap in the log (the instance down) that an export covers is filled, and a message both hold counts
+  once. The history's events take no place in the log: the cursor stays the log's.
+- **Kept across it**, from the state before, what no message tells: every amendment of a creation's
+  author, in order, each at its own time (a creation an amendment added, added again by its first
+  author; each found by its kind and name or story text, the id the rebuild gives it being the
+  export's); and the places' pictures' entries (the files stay in the store). Handed to the reducer
+  as history: nothing is announced, and no picture is fetched.
+- **Nothing is announced** of the rebuild but one `loregame-state.changed`, the catch-up's: history,
+  not news (MegaBotTron1999's D83).
+- **The same exports give the same state:** a rebuild is a function of the history, the log and the
+  amendments. A history that does not fit (another format) is left in the store, logged, and the
+  state is as it was. To undo one, put `state-before-history` back as `state` with the instance
+  stopped.
+- **Where it runs:** parsing the exports is offline (it needs the dev kit and the raw messages,
+  which never go on the instance's volume); reducing is the live node's, from its own log, so the
+  instance stays the source of truth.

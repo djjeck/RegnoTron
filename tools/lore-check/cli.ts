@@ -77,9 +77,13 @@ export function standIns(): (player: string) => string {
 /**
  * The exports under the arguments' paths, as the replay takes them: the account's messages (each
  * player by their display name, the bot by its username, a renamed group one chat), and the photos
- * they hold, by the message they are of (photos.ts).
+ * they hold, by the message they are of (photos.ts). A player whose Telegram id `usernames` gives is
+ * named by that username instead (tools/lore-history: as the live state knows them).
  */
-export function readExports(a: Args): {
+export function readExports(
+  a: Args,
+  usernames: Readonly<Record<string, string>> = {}
+): {
   inbounds: Inbound[];
   photos: Map<string, ExportPhoto>;
 } {
@@ -89,6 +93,8 @@ export function readExports(a: Args): {
   // Each player by their display name (the export has no usernames), the bot by its username.
   const senders: Record<string, string> = {};
   for (const m of messages) if (m.sender !== null) senders[m.sender] = m.sender;
+  // A player's username where it is known, by their id (`user<id>`, the export's): theirs first.
+  for (const [id, username] of Object.entries(usernames)) senders[`user${id}`] = username;
   senders[a.bot] = 'LoreGameBot';
   const all = toInbounds(messages, {
     owner: { username: a.username, names: a.owner },

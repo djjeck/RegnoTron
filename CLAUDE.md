@@ -54,9 +54,9 @@ formatting. Address every error before marking a sub-task complete.
   `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.28.0 git /repo --no-banner -v`.
 - **Test data is synthetic.** Tests and fixtures are made up, never copied from a real chat, log or
   export; tests never read real exports. `tools/lore-check`, `tools/market-seed`,
-  `tools/media-seed`, `tools/sightings-seed` and `tools/creations-seed` replay real exports through
-  the plugins on the owner's computer (their READMEs): their input, report and seed are never
-  committed, and their tests use invented chats.
+  `tools/media-seed`, `tools/sightings-seed`, `tools/creations-seed` and `tools/lore-history` replay
+  real exports through the plugins on the owner's computer (their READMEs): their input, report and
+  seed are never committed, and their tests use invented chats.
 - **No automation.** No module imports the shell's actors (`@megabottron1999/turns/player.ts` and
   `attention.ts`; ESLint refuses them), and nothing here sends a game command. A parser names its
   game's commands (its spec's `turnCommands` and `commands`, with their aliases), and a state their

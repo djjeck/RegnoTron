@@ -3605,3 +3605,93 @@ describe('who created what (#20)', () => {
     });
   });
 });
+
+describe('a rebuild from exports (#21)', () => {
+  /** A history: an item made in the group five days before, by a player the log never heard. */
+  const historyFile = {
+    format: 1,
+    version: '0.60.0',
+    made: '2026-11-06T11:00:00.000Z',
+    since: '2026-10-20T00:00:00.000Z',
+    chats: { [GROUP]: { from: T0 - 10 * 1440 * MIN, until: T0 - 1440 * MIN } },
+    events: [
+      {
+        type: 'loregame.generated',
+        t: T0 - 5 * 1440 * MIN,
+        chat: GROUP,
+        playerName: 'dave',
+        playerId: '4000',
+        owner: false,
+        kind: 'item',
+        name: 'Il faro',
+        code: 'B3',
+        text: null,
+        answer: '77',
+      },
+      // An event of a type the state does not apply: left out.
+      { type: 'loregame.somethingElse', t: T0 - 5 * 1440 * MIN, chat: GROUP },
+    ],
+  };
+
+  it('starts empty, reduces the history and its log, and keeps what no message tells', async () => {
+    const d = path.join(dir, 'rebuild');
+    const run = await bootState(d, { group: true, ids: true });
+    await run.turn(lit('un sasso [B1]'));
+    expect(
+      run.act('amendCreation', {
+        kind: 'guardian',
+        name: 'Gino',
+        playerId: '2000',
+        reason: 'owner',
+        made: '2026-10-01T10:00:00.000Z',
+      })
+    ).toEqual({ ok: true, id: 'guardian:Gino' });
+    expect(
+      run.act('amendCreation', { id: 'guardian:Gino', playerId: '3000', reason: 'a proof' })
+    ).toEqual({ ok: true, id: 'guardian:Gino' });
+    await run.settle();
+    await run.core.stop();
+
+    const docs = path.join(d, 'data', 'instances', 'loregame-state');
+    const stateFile = (): string =>
+      fs.readdirSync(docs).find((f) => /^state\.json$/u.test(f)) as string;
+    const before = fs.readFileSync(path.join(docs, stateFile()), 'utf8');
+    fs.writeFileSync(path.join(docs, 'history.json'), JSON.stringify(historyFile));
+    const again = await bootState(d, { group: true, ids: true });
+    await again.settle();
+    // The history's creation, the log's item, and the amendments again, in order.
+    expect(again.read('creation', { kind: 'item', name: 'Il faro' })).toMatchObject({
+      id: `${GROUP}/77`,
+      author: { playerId: '4000', via: 'seen' },
+    });
+    expect(again.read('catalogue')).toHaveProperty('un sasso');
+    expect(again.read('creation', { kind: 'guardian', name: 'Gino' })).toMatchObject({
+      at: '2026-10-01T10:00:00.000Z',
+      author: { playerId: '3000', via: 'amended' },
+      // Added by an amendment: its first author, then each change.
+      history: [{ before: { id: '2000' }, reason: 'a proof' }],
+    });
+    // Nothing announced: history, not news. The history taken; the state before kept.
+    expect(again.of('loregame-state.created')).toEqual([]);
+    expect(again.of('loregame-state.creationAmended')).toEqual([]);
+    expect(fs.existsSync(path.join(docs, 'history.json'))).toBe(false);
+    expect(fs.readFileSync(path.join(docs, 'state-before-history.json'), 'utf8')).toBe(before);
+    const once = again.read('creations');
+    await again.core.stop();
+
+    // Again, from the same history: the same creations.
+    fs.writeFileSync(path.join(docs, 'history.json'), JSON.stringify(historyFile));
+    const twice = await bootState(d, { group: true, ids: true });
+    await twice.settle();
+    expect(twice.read('creations')).toEqual(once);
+    await twice.core.stop();
+
+    // A history that does not fit stays, not taken, and the state is as it was.
+    fs.writeFileSync(path.join(docs, 'history.json'), JSON.stringify({ format: 2 }));
+    const third = await bootState(d, { group: true, ids: true });
+    await third.settle();
+    expect(fs.existsSync(path.join(docs, 'history.json'))).toBe(true);
+    expect(third.read('creations')).toEqual(once);
+    await third.core.stop();
+  });
+});

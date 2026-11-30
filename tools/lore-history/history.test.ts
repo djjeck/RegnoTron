@@ -1,0 +1,104 @@
+import { type BusEvent, type Inbound } from '@megabottron1999/core';
+import { historySchema } from '@regnotron/game-bots/history.ts';
+import { describe, expect, it } from 'vitest';
+import { optionOf } from './cli.ts';
+import { historyOf, usernamesOf, withChats } from './history.ts';
+
+import { replayLore } from '#tools/lore-check/run.ts';
+
+// Invented players and chats; the ids are made up.
+const T = Date.parse('2026-09-01T10:00:00Z');
+const MIN = 60_000;
+const msg = (id: string, chat: string, time: number, m: Partial<Inbound> = {}) =>
+  ({
+    account: 'telegram:alice',
+    network: 'telegram',
+    chat,
+    id,
+    senderUsername: 'alice',
+    text: '',
+    time,
+    playback: false,
+    ...m,
+  }) as Inbound;
+const HEADER = '🌟 Lore 🌟';
+
+describe('a history from exports', () => {
+  it('keeps every parser event from the season’s start, and each chat’s span', () => {
+    const events = [
+      { type: 'loregame.turn', t: T - MIN, instance: 'loregame' },
+      { type: 'loregame.turn', t: T + MIN, instance: 'loregame', chat: '@LoreGameBot' },
+      { type: 'loregame-state.changed', t: T + MIN },
+    ] as BusEvent[];
+    const inbounds = [
+      msg('1', 'Il Lobby', T - 2 * MIN),
+      msg('2', 'Il Lobby', T + 5 * MIN),
+      msg('3', 'Il Lobby', T + 2 * MIN),
+      msg('4', '@LoreGameBot', T + MIN),
+    ];
+    const h = historyOf(events, inbounds, { since: T, version: '0.60.0', made: 'now' });
+    expect(historySchema.safeParse(h).success).toBe(true);
+    expect(h).toEqual({
+      format: 1,
+      version: '0.60.0',
+      made: 'now',
+      since: new Date(T).toISOString(),
+      chats: {
+        'Il Lobby': { from: T + 2 * MIN, until: T + 5 * MIN },
+        '@LoreGameBot': { from: T + MIN, until: T + MIN },
+      },
+      // The parser's alone, without the instance the replay ran it on.
+      events: [{ type: 'loregame.turn', t: T + MIN, chat: '@LoreGameBot' }],
+    });
+    // No start: every one.
+    expect(historyOf(events, inbounds, { version: '0.60.0', made: 'now' }).events).toHaveLength(2);
+  });
+
+  it('is what the replayed parser publishes', async () => {
+    const inbounds = [
+      msg('1', '@LoreGameBot', T, { own: true, text: '/lore' }),
+      msg('2', '@LoreGameBot', T + 1000, {
+        senderUsername: 'LoreGameBot',
+        text: `${HEADER}\n\nHai ottenuto un sasso [B1]!`,
+        replyTo: '1',
+      }),
+    ];
+    const run = await replayLore(inbounds, { self: 'alice' });
+    const h = historyOf(
+      run.steps.map((s) => s.event),
+      inbounds,
+      { version: '0.60.0', made: 'now' }
+    );
+    expect(h.events.map((e) => e.type)).toContain('loregame.sent');
+  });
+
+  it('names players as the live state does, by their id', () => {
+    expect(
+      usernamesOf({
+        state: {
+          players: {
+            '2000': { name: 'bob' },
+            // Kept by name alone (not linked yet), or with none: left out.
+            carol: { name: 'carol' },
+            '3000': { name: null },
+            '4000': null,
+          },
+        },
+      })
+    ).toEqual({ '2000': 'bob' });
+    expect(usernamesOf(undefined)).toEqual({});
+    expect(usernamesOf({ state: { players: 'no' } })).toEqual({});
+  });
+
+  it('maps an HTML export’s chats to their ids, and reads its options', () => {
+    expect(
+      withChats([msg('1', 'Il Lobby', T), msg('2', '@LoreGameBot', T)], { 'Il Lobby': '-1001' })
+    ).toMatchObject([{ chat: '-1001' }, { chat: '@LoreGameBot' }]);
+    expect(optionOf(['/x', '--out', 'h.json', '--names'], 'out')).toEqual({
+      value: 'h.json',
+      rest: ['/x', '--names'],
+    });
+    expect(optionOf(['/x'], 'out')).toEqual({ rest: ['/x'] });
+    expect(optionOf(['/x', '--out'], 'out')).toEqual({ rest: ['/x'] });
+  });
+});

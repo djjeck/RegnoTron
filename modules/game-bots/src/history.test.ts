@@ -1,0 +1,203 @@
+import { describe, expect, it } from 'vitest';
+import { type History, keptAcross, mergeHistory } from '#src/history.ts';
+
+const GROUP = '-1001';
+const DM = '@LoreGameBot';
+const DAY = 86_400_000;
+
+const history = (events: History['events']): History => ({
+  format: 1,
+  version: '0.60.0',
+  made: '2026-11-06T00:00:00.000Z',
+  since: null,
+  chats: { [GROUP]: { from: 10 * DAY, until: 20 * DAY } },
+  events,
+});
+const logged = (type: string, t: number, chat?: string) => ({
+  entry: { type, t, ...(chat === undefined ? {} : { chat }) },
+  at: { day: 'd', end: t },
+});
+const label = (e: { entry: { type: string; t: number }; at: unknown }): string =>
+  `${e.entry.type}@${e.entry.t / DAY}${e.at === undefined ? ' (history)' : ''}`;
+
+describe('a history merged with the log', () => {
+  it('takes an exported chat from the export within its span, the log outside it', () => {
+    const h = history([
+      { type: 'loregame.turn', t: 12 * DAY, chat: GROUP },
+      { type: 'loregame.turn', t: 15 * DAY, chat: GROUP },
+    ]);
+    const log = [
+      logged('loregame.turn', 5 * DAY, GROUP),
+      // The same message, heard live: the export's counts.
+      logged('loregame.turn', 15 * DAY, GROUP),
+      logged('loregame.turn', 25 * DAY, GROUP),
+      // A chat no export holds: the log's.
+      logged('loregame.turn', 14 * DAY, DM),
+    ];
+    expect(mergeHistory(h, log).map(label)).toEqual([
+      'loregame.turn@5',
+      'loregame.turn@12 (history)',
+      'loregame.turn@14',
+      'loregame.turn@15 (history)',
+      'loregame.turn@25',
+    ]);
+  });
+
+  it('takes an event of no chat from the history before the log’s first, the log’s after', () => {
+    const h = history([
+      { type: 'loregame.health', t: 2 * DAY },
+      { type: 'loregame.health', t: 8 * DAY },
+      // A chat the history holds no span of: as one of no chat.
+      { type: 'loregame.turn', t: 3 * DAY, chat: DM },
+    ]);
+    const log = [logged('loregame.health', 6 * DAY), logged('loregame.health', 8 * DAY)];
+    expect(mergeHistory(h, log).map(label)).toEqual([
+      'loregame.health@2 (history)',
+      'loregame.turn@3 (history)',
+      'loregame.health@6',
+      'loregame.health@8',
+    ]);
+    // An empty log: the whole history.
+    expect(mergeHistory(h, [])).toHaveLength(3);
+  });
+
+  it('keeps the types asked alone, the history’s first at the same time', () => {
+    const h = history([
+      { type: 'loregame.turn', t: 30 * DAY },
+      { type: 'loregame.other', t: 1 * DAY },
+    ]);
+    const log = [logged('loregame.turn', 30 * DAY, DM)];
+    // The log starts at day 30: the history's turn of no chat at day 30 is not before it.
+    expect(mergeHistory(h, log, ['loregame.turn']).map(label)).toEqual(['loregame.turn@30']);
+    const early = history([{ type: 'loregame.turn', t: 30 * DAY, chat: GROUP }]);
+    early.chats[GROUP] = { from: 0, until: 40 * DAY };
+    expect(mergeHistory(early, [logged('loregame.turn', 30 * DAY, DM)]).map(label)).toEqual([
+      'loregame.turn@30 (history)',
+      'loregame.turn@30',
+    ]);
+  });
+});
+
+describe('what a rebuild keeps of the state before it', () => {
+  const VIA = 'creation';
+  const TYPES = { media: 'loregame.media', amend: 'loregame.amendCreation' };
+  const source = { chat: GROUP, message: '5', via: VIA, at: '2026-10-01T10:00:00.000Z' };
+
+  it('gives the places’ pictures, and each amendment in order, by label', () => {
+    const was = {
+      places: {
+        B4: {
+          name: 'La torre',
+          media: [
+            { id: null, kind: 'unknown', source },
+            { id: null, kind: 'other', source: { ...source, at: 'not a time' } },
+            { not: 'an entry' },
+          ],
+        },
+        B5: { name: null, media: [{ id: null, kind: 'unknown', source }] },
+      },
+      creations: {
+        a: {
+          kind: 'item',
+          name: 'Il faro',
+          text: null,
+          at: '2026-10-02T00:00:00.000Z',
+          author: { id: '3000', name: 'carol', via: 'amended' },
+          history: [
+            { before: { id: '1', name: null }, at: '2026-10-03T00:00:00.000Z', reason: 'r1' },
+            { before: { id: '2000', name: 'bob' }, at: '2026-10-04T00:00:00.000Z', reason: 'r2' },
+          ],
+        },
+        b: {
+          kind: 'story',
+          name: null,
+          text: 'Un drago dorme.',
+          at: '2026-10-02T00:00:00.000Z',
+          author: { id: '3000', name: null, via: 'amended' },
+          history: [{ before: { id: null, name: null }, at: 'x', reason: 'r' }],
+        },
+        c: {
+          kind: 'guardian',
+          name: null,
+          text: null,
+          at: '2026-10-02T00:00:00.000Z',
+          author: { id: '5000', name: null, via: 'amended' },
+          history: [
+            { before: { id: '1', name: null }, at: 'x', reason: 'r' },
+            { before: { id: null, name: null }, at: 'x', reason: 'r3' },
+          ],
+        },
+        // Added by an amendment, never seen: added again, by its first author.
+        e: {
+          kind: 'guardian',
+          name: 'Gino',
+          text: null,
+          at: '2026-10-01T00:00:00.000Z',
+          source: 'amended',
+          author: { id: '2000', name: null, via: 'amended' },
+          history: [],
+        },
+        // Never amended: the rebuild gives it.
+        d: {
+          kind: 'item',
+          name: 'Il sasso',
+          text: null,
+          at: '2026-10-02T00:00:00.000Z',
+          author: { id: '1', name: null, via: 'seen' },
+          history: [],
+        },
+      },
+    };
+    const kept = keptAcross(was, TYPES);
+    expect(kept.pictures).toBe(3);
+    expect(kept.amended).toBe(4);
+    expect(kept.events).toEqual([
+      {
+        type: 'loregame.media',
+        t: Date.parse(source.at),
+        entity: 'place',
+        key: 'B4',
+        name: 'La torre',
+        media: { id: null, kind: 'unknown', source },
+      },
+      expect.objectContaining({ key: 'B4', t: 0 }),
+      // A place of no name: by its code.
+      expect.objectContaining({ key: 'B5', name: 'B5' }),
+      {
+        type: 'loregame.amendCreation',
+        t: Date.parse('2026-10-03T00:00:00.000Z'),
+        kind: 'item',
+        name: 'Il faro',
+        playerId: '2000',
+        playerName: 'bob',
+        reason: 'r1',
+        made: '2026-10-02T00:00:00.000Z',
+      },
+      expect.objectContaining({
+        name: 'Il faro',
+        playerId: '3000',
+        playerName: 'carol',
+        reason: 'r2',
+      }),
+      // A story by its text; a time that is none, 0.
+      expect.objectContaining({ kind: 'story', text: 'Un drago dorme.', playerId: '3000', t: 0 }),
+      // With no label, by its id; a step to an author of no id, left out.
+      expect.objectContaining({ id: 'c', playerId: '5000', reason: 'r3' }),
+      {
+        type: 'loregame.amendCreation',
+        t: Date.parse('2026-10-01T00:00:00.000Z'),
+        kind: 'guardian',
+        name: 'Gino',
+        playerId: '2000',
+        reason: 'added by an amendment; kept across a rebuild',
+        made: '2026-10-01T00:00:00.000Z',
+      },
+    ]);
+  });
+
+  it('gives nothing of a state it cannot read, or of none', () => {
+    expect(keptAcross(undefined, TYPES)).toEqual({ events: [], pictures: 0, amended: 0 });
+    expect(keptAcross({ places: 'no' }, TYPES).events).toEqual([]);
+    expect(keptAcross({}, TYPES).events).toEqual([]);
+  });
+});

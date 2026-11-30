@@ -1,5 +1,9 @@
 # sightings-seed
 
+**Superseded** since game-bots 0.60.0 by [lore-history](../lore-history/README.md) (#21): a history
+gives every kind of fact, the sightings included, and can be taken again on fresh exports. The node
+still takes this seed.
+
 Builds what `loregame-state` takes from Telegram Desktop exports at its next start: **each player's
 ladder steps seen** (docs/game-bots.md §6.1), first and last, by their Telegram id, so that the
 players' high-water marks, and their marks through time (`state.mark`), reach back before the live

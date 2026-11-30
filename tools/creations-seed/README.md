@@ -1,5 +1,9 @@
 # creations-seed
 
+**Superseded** since game-bots 0.60.0 by [lore-history](../lore-history/README.md) (#21): a history
+gives every kind of fact, the creations included, and can be taken again on fresh exports. The node
+still takes this seed.
+
 Builds what `loregame-state` takes from Telegram Desktop exports at its next start: **who created
 what** (docs/game-bots.md §6.4), each thing a generator made, with its author by Telegram id, so
 that the state's `creations` reach back before the live event log. It replays the exports through

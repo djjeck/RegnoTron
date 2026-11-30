@@ -76,6 +76,11 @@
  *   kept, never overridden by a seed or a replay); `loregame-state.created` and `creationAmended`
  *   announce them. A seed of the exports' (tools/creations-seed, `creations-seed` in its store) is
  *   taken at the next start. Added, empty, by the migration to 0.59.0.
+ * - **A rebuild from exports** (#21, docs/game-bots.md §6.5, src/history.ts): a history in its store
+ *   (`history`, tools/lore-history: every parser event a replay of the exports gave) is taken at
+ *   the next start: the state starts empty and reduces the history and its own log together, each
+ *   exported chat the export's within its span; the amended authors and the places' pictures of the
+ *   state before are kept, and that state too, as `state-before-history`. Nothing is announced.
  * - **Its events:** `loregame-state.banned` (a player's ban set or changed, with its end and
  *   whether they are the owner) and `loregame-state.unbanned` (ended: `lifted`, as the bot served
  *   them again, or `expired`), each for any player, from live news alone (not history).
@@ -91,6 +96,8 @@ import {
   type EventHandler,
   type FetchPhoto,
   type Instance,
+  type LogCursor,
+  type LogTail,
   type MediaResult,
   mediaResultSchema,
   type Plugin,
@@ -98,11 +105,19 @@ import {
   sniffMime,
 } from '@megabottron1999/core';
 import { type ReadinessState } from '@megabottron1999/turns/readiness.ts';
-import { statePlugin } from '@megabottron1999/turns/state-plugin.ts';
+import { STATE_DOC, statePlugin } from '@megabottron1999/turns/state-plugin.ts';
 import { z } from 'zod';
 import { ACCUMULO } from '#src/accumulo.ts';
 import { companiesFromNames, type CompanyPage, type Gone, idOf, purged } from '#src/companies.ts';
 import { CREATION_KINDS, creationSchema } from '#src/creations.ts';
+import {
+  BEFORE_HISTORY,
+  HISTORY,
+  type History,
+  historySchema,
+  keptAcross,
+  mergeHistory,
+} from '#src/history.ts';
 import {
   type Accumulo,
   accumuloOf,
@@ -1232,6 +1247,18 @@ interface Photos {
   actions: { photo: FetchPhoto };
 }
 
+/** The history in a node's store (#21), if one fits; one that does not is left, with why. */
+function historyIn(ctx: PluginContext): History | undefined {
+  const kept = ctx.store.read(HISTORY);
+  if (kept === undefined) return undefined;
+  const r = historySchema.safeParse(kept);
+  if (!r.success) {
+    ctx.log.warn(`${HISTORY} not taken: ${r.error.issues[0]?.message ?? '?'}`);
+    return undefined;
+  }
+  return r.data;
+}
+
 /**
  * The state's pictures, around the shell's state (`base`): it hears the parser's events as the
  * state does, and, once the state has applied one that shows an entity still wanting its picture
@@ -1257,7 +1284,33 @@ async function create(ctx: PluginContext): Promise<Instance> {
       },
     },
   }) as PluginContext['bus'];
-  const inner = await base.create(Object.create(ctx, { bus: { value: bus } }) as PluginContext);
+  // A history in its store (#21): the state starts empty, and its catch-up reads the history with
+  // the whole log; the state before is kept, for what no message tells.
+  const history = historyIn(ctx);
+  const was = history === undefined ? undefined : ctx.store.read<{ state?: unknown }>(STATE_DOC);
+  if (history !== undefined) {
+    if (was !== undefined) ctx.store.write(BEFORE_HISTORY, was);
+    ctx.store.remove(STATE_DOC);
+  }
+  let merging = history;
+  const events = Object.create(ctx.events, {
+    after: {
+      value: (cursor: LogCursor, options?: { types?: readonly string[] }): LogTail => {
+        const tail = ctx.events.after(cursor, options);
+        if (merging === undefined) return tail;
+        const h = merging;
+        merging = undefined;
+        // A history's event has no place in the log: the cursor stays the log's.
+        return {
+          ...tail,
+          entries: mergeHistory(h, tail.entries, options?.types) as LogTail['entries'],
+        };
+      },
+    },
+  }) as PluginContext['events'];
+  const inner = await base.create(
+    Object.create(ctx, { bus: { value: bus }, events: { value: events } }) as PluginContext
+  );
   const reads = inner.interface?.state as Record<string, (input?: unknown) => unknown>;
   const places = (): LoreState['places'] =>
     (reads['get']?.({ path: 'places' }) ?? {}) as LoreState['places'];
@@ -1336,6 +1389,19 @@ async function create(ctx: PluginContext): Promise<Instance> {
     }
     fetching.add(s.key);
     queue = queue.then(() => fetch(s, photo, none)).finally(() => fetching.delete(s.key));
+  };
+
+  /**
+   * A rebuild from `h` done (its catch-up read it): what the state before it held that no message
+   * tells, handed to the reducer as history (announced to no one), then the history removed.
+   */
+  const rebuilt = (h: History, before: unknown): void => {
+    const kept = keptAcross(before, { media: MEDIA_EVENT, amend: AMEND_EVENT });
+    for (const e of kept.events) deliver?.({ ...e, playback: true }, undefined);
+    queueMicrotask(() => ctx.store.remove(HISTORY));
+    ctx.log.info(
+      `${HISTORY} taken: ${h.events.length} event(s) of ${Object.keys(h.chats).length} chat(s), read by game-bots ${h.version} on ${h.made}; the state rebuilt from it and the log, ${kept.pictures} picture(s) and ${kept.amended} amended author(s) kept, the state before as ${BEFORE_HISTORY}`
+    );
   };
 
   /** A seed of pictures in its store (tools/media-seed): taken, then removed. */
@@ -1492,6 +1558,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
     async start() {
       await inner.start?.();
       live = true;
+      if (history !== undefined) rebuilt(history, was?.state);
       seed();
       sightings();
       creationsSeed();

@@ -316,6 +316,14 @@ later, from an owner's correction or a proof a consumer checked; each change is 
 live news, and `loregame-state.creationAmended` each amendment. A seed of the exports'
 (tools/creations-seed, `creations-seed.json` in its store) reaches it back before the live log.
 
+It can be **rebuilt from the exports** (docs/game-bots.md §6.5, since 0.60.0): a history in its
+store (`history.json`, tools/lore-history: every event the parser reads in the exports, with each
+chat's span) is taken at the next start. The state before is kept as `state-before-history`, the
+state starts empty, and its catch-up reads the history with its whole log, an exported chat the
+export's within its span and the log's outside it; every amendment of an author and the places'
+pictures' entries of the state before are given back to it, and nothing is announced. Run it again
+on fresh exports whenever there is more to backfill, or a parser fix to apply to the past.
+
 It survives restarts, resumes from its cursor in the event log, so each turn is applied once (those
 the parser published while it was down included), and announces each change as
 `loregame-state.changed`.
