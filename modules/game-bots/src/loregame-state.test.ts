@@ -1890,6 +1890,24 @@ describe('who discovered what (#22)', () => {
       chat: '@LoreGameBot',
     });
     expect(Object.keys(s.discoveries.items).sort()).toEqual(['un faro', 'un sasso', 'una pigna']);
+    // An event logged before ids (#17) names its player by `player` alone: by username, or by the
+    // id the state has linked them to since.
+    const old = (player: string, item: string, min: number) =>
+      ev('inventory', min, {
+        player,
+        filter: null,
+        items: [listed(item)],
+        cut: false,
+        page: null,
+        message: '20',
+      });
+    const before = reduce(s, old('erin', 'un vaso', 11));
+    expect(before.discoveries.items['un vaso']?.by).toEqual({ id: null, name: 'erin' });
+    const relinked = [found('erin', '5000', 'un pino', 12), old('erin', 'un fico', 13)].reduce(
+      reduce,
+      before
+    );
+    expect(relinked.discoveries.items['un fico']?.by).toEqual({ id: '5000', name: 'erin' });
     // The owner's own turn names no player: theirs.
     expect(reduce(s, gain('un ramo')).discoveries.items['un ramo']).toMatchObject({
       by: { id: null, name: 'alice' },

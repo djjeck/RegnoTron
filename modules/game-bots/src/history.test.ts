@@ -95,6 +95,14 @@ describe('a history merged with the log', () => {
       // Named alike, its id given; named otherwise, not.
       log.map((e) => ({ ...e.entry, playerId: '1000' }))
     );
+    // Logged before ids (#17): its player named by `player`, matched all the same.
+    const old = [1, 2].map((p) => ({
+      entry: page(12 * DAY + p, p, { player: 'alice' }),
+      at: { day: 'd', end: p },
+    }));
+    expect(
+      mergeHistory(h, old).map((e) => (e.entry as Record<string, unknown>)['playerId'])
+    ).toEqual(['1000', '1000']);
   });
 
   it('takes an event of no chat from the history before the log’s first, the log’s after', () => {

@@ -1991,9 +1991,18 @@ function reduceDiscoveries(state: LoreState, e: BusEvent): LoreState {
   if (items.length === 0 && e.type !== RECIPE_MADE_EVENT) return state;
   // The owner's turn (`loregame.turn`) names no player: it is theirs.
   const mine = e['owner'] === true || e.type === TURN_EVENT;
-  const id = typeof e['playerId'] === 'string' ? e['playerId'] : mine ? state.owner.id : null;
-  const told = e['playerName'];
-  const name = typeof told === 'string' && told !== '' ? told : mine ? state.owner.name : null;
+  const told =
+    typeof e['playerName'] === 'string' && e['playerName'] !== '' ? e['playerName'] : null;
+  // An event logged before ids (#17) names its player by `player` alone: the key the state keeps
+  // them by now (their id, once linked; else their username).
+  const key = typeof e['player'] === 'string' && e['player'] !== '' ? e['player'] : null;
+  const keyedId = key !== null && isId(key) ? key : null;
+  const id =
+    typeof e['playerId'] === 'string' ? e['playerId'] : (keyedId ?? (mine ? state.owner.id : null));
+  const name =
+    told ??
+    (keyedId !== null ? (state.players[keyedId]?.name ?? null) : key) ??
+    (mine ? state.owner.name : null);
   const message = e['answer'] ?? e['message'];
   const found = {
     at,

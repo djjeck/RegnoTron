@@ -46,11 +46,14 @@ export interface Entry {
   at: unknown;
 }
 
-/** The people an event names, by name and id: a player, a gift's receiver, a company's leader. */
+/**
+ * The people an event names, by name and id: a player, a gift's receiver, a company's leader; and
+ * the field an event logged before ids (#17) named them by (`player`, `to`, `leader`).
+ */
 const PEOPLE = [
-  ['playerName', 'playerId'],
-  ['toName', 'toId'],
-  ['leaderName', 'leaderId'],
+  ['playerName', 'playerId', 'player'],
+  ['toName', 'toId', 'to'],
+  ['leaderName', 'leaderId', 'leader'],
 ] as const;
 
 /**
@@ -72,12 +75,12 @@ const lower = (v: unknown): string | undefined =>
  */
 function withIdsOf<T extends { [k: string]: unknown }>(logged: T, told: BusEvent): T {
   let out: Record<string, unknown> | undefined;
-  for (const [name, id] of PEOPLE)
+  for (const [name, id, before] of PEOPLE)
     if (
       typeof logged[id] !== 'string' &&
       typeof told[id] === 'string' &&
-      lower(logged[name]) !== undefined &&
-      lower(logged[name]) === lower(told[name])
+      lower(logged[name] ?? logged[before]) !== undefined &&
+      lower(logged[name] ?? logged[before]) === lower(told[name])
     )
       (out ??= { ...logged })[id] = told[id];
   return (out ?? logged) as T;
