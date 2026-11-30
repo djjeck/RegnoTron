@@ -52,11 +52,15 @@ describe('the loregame-state node', () => {
       'loregame-state.accumuloDrift',
       'loregame-state.marketUpdated',
       'loregame-state.shopChanged',
+      'loregame-state.created',
+      'loregame-state.creationAmended',
       'loregame-state.itemsDiscovered',
     ]);
     expect(Object.keys(m.interface.state ?? {})).toEqual([
       'get',
       'freshness',
+      'creations',
+      'creation',
       'ban',
       'accumulo',
       'mark',
@@ -88,7 +92,7 @@ describe('the loregame-state node', () => {
       // A picture's bytes, by its id.
       'media',
     ]);
-    expect(Object.keys(m.interface.actions ?? {})).toEqual(['sent']);
+    expect(Object.keys(m.interface.actions ?? {})).toEqual(['sent', 'amendCreation']);
     expect(m.config?.parse({})).toEqual({ pin: ['inventory.held', 'owner.as_of'] });
     const run = await bootState(dir);
     expect(run.core.graphProblems()).toEqual([]);
@@ -523,7 +527,7 @@ describe("the bot's health, kept by 0.50.0", () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.50.1's migration (and those after it), which run again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
     const migrated = await bootState(dir2);
     expect(migrated.read('health')).toMatchObject({
       state: 'up',
@@ -2057,7 +2061,7 @@ describe('the steps seen, kept by 0.57 by when last (#19)', () => {
     kept.state.players.bob.steps_seen = { B1: when };
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B1: { first: when, last: when },
@@ -2082,7 +2086,7 @@ describe('people, kept by 0.55 by their username (#17)', () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.56.0's migration (and those after it), which run again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
     const migrated = await bootState(dir2, { group: true, ids: true });
     expect(migrated.read('get', { path: 'owner' })).toMatchObject({ id: null });
     expect(migrated.read('get', { path: 'players.bob' })).toMatchObject({ name: 'bob', turns: 1 });
@@ -3441,5 +3445,163 @@ describe('the pictures of the places', () => {
       B1: { name: 'Il Bosco Inventato ⛅️', media: [] },
     });
     await again.core.stop();
+  });
+});
+
+describe('who created what (#20)', () => {
+  it('keeps each creation with its author, reads it, takes a seed, and amends an author', async () => {
+    const d = path.join(dir, 'creations');
+    const run = await bootState(d, { group: true, ids: true });
+    const asked = await run.group('bob', '/generaoggetto', { senderId: '2000' });
+    await run.group('LoreGameBot', "Stai per generare l'oggetto La lampada blu 💡. Sei sicuro?", {
+      replyTo: asked,
+    });
+    const made = await run.group(
+      'LoreGameBot',
+      'La tua idea si materializza... hai generato La lampada blu 💡 [B2]!'
+    );
+    const story = await run.group('carol', '/generastoria', { senderId: '3000' });
+    await run.group(
+      'LoreGameBot',
+      'Stai per generare una nuova storia che recita: Un drago dorme.\n\nSei sicuro?',
+      { replyTo: story }
+    );
+    const told = await run.group(
+      'LoreGameBot',
+      'La tua idea si materializza... hai generato una nuova storia [B1]!'
+    );
+    const lamp = `${GROUP}/${made}`;
+    expect(run.read('creations', { player: 'bob' })).toEqual([
+      expect.objectContaining({
+        id: lamp,
+        kind: 'item',
+        name: 'La lampada blu 💡',
+        code: 'B2',
+        source: 'live',
+        author: { playerName: 'bob', playerId: '2000', via: 'seen' },
+      }),
+    ]);
+    expect(run.read('creation', { kind: 'story', text: 'Un drago dorme.' })).toMatchObject({
+      id: `${GROUP}/${told}`,
+      code: 'B1',
+      author: { playerName: 'carol', playerId: '3000' },
+    });
+    expect(run.of('loregame-state.created')).toHaveLength(2);
+    // Amended: by its id, the author before kept; a creation never seen added; nothing named, why.
+    expect(
+      run.act('amendCreation', { id: lamp, playerId: '3000', reason: 'a forwarded confirmation' })
+    ).toEqual({ ok: true, id: lamp });
+    await run.settle();
+    expect(run.read('creation', { id: lamp })).toMatchObject({
+      author: { playerName: 'carol', playerId: '3000', via: 'amended' },
+      history: [{ before: { id: '2000', name: 'bob', via: 'seen' } }],
+    });
+    expect(run.of('loregame-state.creationAmended')).toMatchObject([
+      { id: lamp, before: { playerName: 'bob', playerId: '2000' } },
+    ]);
+    expect(
+      run.act('amendCreation', {
+        kind: 'guardian',
+        name: 'Gino',
+        playerId: '2000',
+        reason: 'owner',
+        made: '2026-10-01T10:00:00.000Z',
+      })
+    ).toEqual({ ok: true, id: 'guardian:Gino' });
+    expect(run.act('amendCreation', { id: 'nope', playerId: '1', reason: 'x' })).toEqual({
+      ok: false,
+      error: 'no such creation',
+    });
+    expect(run.act('amendCreation', { kind: 'item', playerId: '1', reason: 'x' })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('names no creation'),
+    });
+    await run.core.stop();
+    // A seed: the same lamp (its author left amended), Gino seen at last, one more of before.
+    const docs = path.join(d, 'data', 'instances', 'loregame-state');
+    const seed = {
+      creations: [
+        {
+          kind: 'item',
+          name: 'La lampada blu 💡',
+          code: 'B2',
+          text: null,
+          at: new Date(T0).toISOString(),
+          chat: GROUP,
+          message: made,
+          author: { id: '2000', name: null, via: 'seen' },
+        },
+        {
+          kind: 'guardian',
+          name: 'Gino',
+          code: 'L3',
+          text: null,
+          at: '2026-10-01T10:01:00.000Z',
+          chat: GROUP,
+          message: '5',
+          author: { id: '4000', name: null, via: 'seen' },
+        },
+        {
+          kind: 'item',
+          name: 'Il sasso',
+          code: 'B1',
+          text: null,
+          at: '2026-09-01T10:00:00.000Z',
+          chat: GROUP,
+          message: '4',
+          author: { id: '4000', name: null, via: 'seen' },
+        },
+      ],
+    };
+    fs.writeFileSync(path.join(docs, 'creations-seed.json'), JSON.stringify(seed));
+    const again = await bootState(d, { group: true, ids: true });
+    await again.settle();
+    expect(fs.existsSync(path.join(docs, 'creations-seed.json'))).toBe(false);
+    expect(again.read('creation', { id: lamp })).toMatchObject({ author: { playerId: '3000' } });
+    expect(again.read('creation', { kind: 'guardian', name: 'Gino' })).toMatchObject({
+      id: `${GROUP}/5`,
+      code: 'L3',
+      at: '2026-10-01T10:01:00.000Z',
+      author: { playerId: '2000', via: 'amended' },
+    });
+    expect(again.read('creations', { player: '4000' })).toMatchObject([{ name: 'Il sasso' }]);
+    expect(again.of('loregame-state.created')).toEqual([]);
+    await again.core.stop();
+    // A seed that does not fit stays, and is not taken.
+    fs.writeFileSync(path.join(docs, 'creations-seed.json'), JSON.stringify({ creations: 'no' }));
+    const third = await bootState(d, { group: true, ids: true });
+    await third.settle();
+    expect(fs.existsSync(path.join(docs, 'creations-seed.json'))).toBe(true);
+    // Its season: a start set drops those before it.
+    await third.core.stop();
+    const fourth = await bootState(d, {
+      group: true,
+      ids: true,
+      config: { season_start: '2026-09-15' },
+    });
+    expect(fourth.read('creations', { player: '4000' })).toEqual([]);
+    await fourth.core.stop();
+  });
+
+  it('kept by 0.58: the section is added, empty', async () => {
+    const d = path.join(dir, 'creations-058');
+    const run = await bootState(d);
+    await run.turn(lit('un sasso [B1]'));
+    await run.core.stop();
+    const docs = path.join(d, 'data', 'instances', 'loregame-state');
+    const file = fs.readdirSync(docs).find((f) => f.startsWith('state')) as string;
+    const kept = JSON.parse(fs.readFileSync(path.join(docs, file), 'utf8'));
+    delete kept.state.creations;
+    fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
+    const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    const migrated = await bootState(d);
+    expect(migrated.read('creations')).toEqual([]);
+    // Not running: an amendment says so.
+    await migrated.core.stop();
+    expect(migrated.act('amendCreation', { id: 'x', playerId: '1', reason: 'owner' })).toEqual({
+      ok: false,
+      error: 'not running',
+    });
   });
 });

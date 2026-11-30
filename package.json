@@ -24,6 +24,7 @@
     "lore-check": "node tools/lore-check/cli.ts",
     "market-seed": "node tools/market-seed/cli.ts",
     "media-seed": "node tools/media-seed/cli.ts",
+    "creations-seed": "node tools/creations-seed/cli.ts",
     "sightings-seed": "node tools/sightings-seed/cli.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",

@@ -1,0 +1,198 @@
+import { describe, expect, it } from 'vitest';
+import {
+  amended,
+  type Creation,
+  creationIdOf,
+  type Creations,
+  findCreation,
+  labelOf,
+  linkedAuthors,
+  madeSince,
+  ordered,
+  SAME_WITHIN_MS,
+  sameAs,
+  withCreation,
+} from './creations.ts';
+
+// Invented players, chats and creations; the bot's own words are the game's.
+const AT = '2026-11-06T12:00:00.000Z';
+const later = (ms: number): string => new Date(Date.parse(AT) + ms).toISOString();
+const made = (o: Partial<Creation> = {}): Creation => ({
+  kind: 'item',
+  name: 'La lampada blu 💡',
+  code: 'B2',
+  text: null,
+  at: AT,
+  chat: '-1001000000001',
+  message: '50',
+  source: 'live',
+  author: { id: '1001', name: 'bob', via: 'seen' },
+  history: [],
+  ...o,
+});
+const one = (c: Creation): Creations => withCreation({}, c);
+
+describe('a creation’s id', () => {
+  it('is its outcome’s message, else its kind and what it is called, else when made', () => {
+    expect(creationIdOf(made())).toBe('-1001000000001/50');
+    expect(creationIdOf(made({ chat: null, message: null }))).toBe('item:La lampada blu 💡');
+    const story = made({ kind: 'story', name: null, text: 'Un drago dorme.', message: null });
+    expect(creationIdOf(story)).toBe('story:Un drago dorme.');
+    expect(creationIdOf({ ...story, text: null })).toBe(`story:${AT}`);
+    expect(labelOf(story)).toBe('Un drago dorme.');
+  });
+});
+
+describe('the same creation told twice', () => {
+  it('is one by its id: a JSON export’s, or the same outcome replayed', () => {
+    const all = one(made());
+    expect(withCreation(all, made())).toBe(all);
+    const seeded = withCreation(
+      all,
+      made({ source: 'export', author: { id: '1001', name: null, via: 'seen' } })
+    );
+    expect(Object.keys(seeded)).toEqual(['-1001000000001/50']);
+    expect(seeded['-1001000000001/50']?.author).toEqual({ id: '1001', name: 'bob', via: 'seen' });
+  });
+
+  it('by its name within two minutes when its chat is named otherwise (an HTML export)', () => {
+    const all = one(made());
+    const html = made({ chat: 'Il Lobby', message: '7', at: later(-30_000), source: 'export' });
+    const merged = withCreation(all, html);
+    expect(Object.keys(merged)).toEqual(['-1001000000001/50']);
+    // The earliest time is kept, and the message first known.
+    expect(merged['-1001000000001/50']).toMatchObject({ at: later(-30_000), message: '50' });
+    // Further apart: another copy of the same name.
+    const far = made({ chat: 'Il Lobby', message: '8', at: later(SAME_WITHIN_MS + 1) });
+    expect(Object.keys(withCreation(all, far))).toHaveLength(2);
+  });
+
+  it('never by a name a letter apart: names are matched exactly', () => {
+    let all = one(made());
+    all = withCreation(all, made({ name: 'La lampada blu', message: '51' }));
+    all = withCreation(all, made({ name: 'La lampada rossa', message: '52' }));
+    expect(Object.values(all).map((c) => c.name)).toEqual([
+      'La lampada blu 💡',
+      'La lampada blu',
+      'La lampada rossa',
+    ]);
+  });
+
+  it('a copy of the same name in the same chat is another creation; the earliest is the name’s', () => {
+    let all = one(made({ kind: 'blueprint', message: '60', at: later(60_000) }));
+    all = withCreation(all, made({ kind: 'blueprint', message: '61', at: later(30 * 60_000) }));
+    expect(Object.keys(all)).toHaveLength(2);
+    expect(findCreation(all, { kind: 'blueprint', name: 'La lampada blu 💡' })).toBe(
+      '-1001000000001/60'
+    );
+    expect(ordered(all).map(([id]) => id)).toEqual(['-1001000000001/60', '-1001000000001/61']);
+  });
+
+  it('a message not known is the same within two minutes; the author with an id kept', () => {
+    const all = one(
+      made({ chat: null, message: null, author: { id: null, name: 'bob', via: 'seen' } })
+    );
+    const told = withCreation(all, made({ at: later(10_000) }));
+    expect(Object.keys(told)).toEqual(['-1001000000001/50']);
+    expect(told['-1001000000001/50']?.author.id).toBe('1001');
+  });
+});
+
+describe('an author amended', () => {
+  it('keeps the author before in its history', () => {
+    const all = one(made());
+    const r = amended(
+      all,
+      { id: '-1001000000001/50' },
+      { id: '2002', name: 'carol' },
+      later(1),
+      'proof'
+    );
+    expect(r?.id).toBe('-1001000000001/50');
+    expect(r?.creations['-1001000000001/50']).toMatchObject({
+      author: { id: '2002', name: 'carol', via: 'amended' },
+      history: [
+        { before: { id: '1001', name: 'bob', via: 'seen' }, at: later(1), reason: 'proof' },
+      ],
+    });
+    // By its kind and exact name too; by a name it does not have, none to amend.
+    expect(
+      amended(all, { kind: 'item', name: 'La lampada blu 💡' }, { id: '2', name: null }, AT, 'x')
+        ?.id
+    ).toBe('-1001000000001/50');
+    expect(amended(all, { id: 'nope' }, { id: '2', name: null }, AT, 'x')).toBeUndefined();
+    expect(amended(all, {}, { id: '2', name: null }, AT, 'x')).toBeUndefined();
+  });
+
+  it('adds a creation never seen, which a later telling fills in, its author kept', () => {
+    const r = amended(
+      {},
+      { kind: 'story', text: 'Un drago dorme.' },
+      { id: '2002', name: null },
+      later(5),
+      'proof',
+      AT
+    );
+    expect(r?.id).toBe('story:Un drago dorme.');
+    expect(r?.creations[r.id]).toMatchObject({
+      source: 'amended',
+      at: AT,
+      message: null,
+      name: null,
+    });
+    // Seen later (a seed), at whatever time: the same, its message known, its author the amended one.
+    const seen = made({
+      kind: 'story',
+      name: null,
+      text: 'Un drago dorme.',
+      at: later(3 * 24 * 3_600_000),
+      source: 'export',
+    });
+    const all = withCreation(r?.creations ?? {}, seen);
+    expect(Object.keys(all)).toEqual(['-1001000000001/50']);
+    expect(all['-1001000000001/50']).toMatchObject({
+      at: seen.at,
+      author: { id: '2002', via: 'amended' },
+      source: 'amended',
+    });
+    // A seed or a replay after never overrides it.
+    expect(withCreation(all, seen)['-1001000000001/50']?.author.id).toBe('2002');
+    // An item by its name; nothing to call it, none.
+    expect(
+      amended({}, { kind: 'item', name: 'Il sasso' }, { id: '2', name: null }, AT, 'x')?.id
+    ).toBe('item:Il sasso');
+    expect(amended({}, { kind: 'item' }, { id: '2', name: null }, AT, 'x')).toBeUndefined();
+  });
+
+  it('an amended author wins over a telling, whichever comes first', () => {
+    const amendedOne = made({ author: { id: '2002', name: null, via: 'amended' } });
+    const all = one(made());
+    // A seed carrying an amended author is not one, but the rule is the merge's.
+    expect(withCreation(all, amendedOne)['-1001000000001/50']?.author.id).toBe('2002');
+  });
+});
+
+describe('the season, and ids learned later', () => {
+  it('keeps those made at or after its start', () => {
+    const all = withCreation(one(made()), made({ message: '51', at: later(-86_400_000) }));
+    expect(madeSince(all, null)).toBe(all);
+    expect(Object.keys(madeSince(all, AT))).toEqual(['-1001000000001/50']);
+    expect(madeSince(all, '2026-01-01T00:00:00.000Z')).toBe(all);
+  });
+
+  it('gives an author known by username alone their id, once linked', () => {
+    const all = one(made({ author: { id: null, name: 'Bob', via: 'seen' } }));
+    expect(linkedAuthors(all, '1001', 'bob')['-1001000000001/50']?.author).toEqual({
+      id: '1001',
+      name: 'Bob',
+      via: 'seen',
+    });
+    expect(linkedAuthors(all, '1001', 'carol')).toBe(all);
+  });
+
+  it('keeps any name, `__proto__` included', () => {
+    const all = one(made({ chat: null, message: null, name: '__proto__' }));
+    expect(Object.keys(all)).toEqual(['item:__proto__']);
+    expect(sameAs(all, made({ name: '__proto__', at: later(1_000) }))).toBe('item:__proto__');
+  });
+});

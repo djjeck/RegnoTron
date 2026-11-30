@@ -2,9 +2,13 @@ import { type BusEvent } from '@megabottron1999/core';
 import { describe, expect, it } from 'vitest';
 import { accumuloReading } from './accumulo.ts';
 import {
+  AMEND_EVENT,
   announce,
   banOf,
   CONSUMES,
+  creationOf,
+  CREATIONS_EVENT,
+  creationsOf,
   foldReadiness,
   freshness,
   held,
@@ -69,6 +73,8 @@ describe('the loregame state', () => {
       'loregame.renamed',
       'loregame.season',
       'loregame.sightings',
+      'loregame.creations',
+      'loregame.amendCreation',
       'loregame.neutral',
       'loregame.market',
       'loregame.investments',
@@ -1585,5 +1591,215 @@ describe('the marks through time, and a seed of sightings (#19)', () => {
     expect(s.players['1000']).toMatchObject({ high_water: { code: 'B2' } });
     // A seed that does not fit changes nothing.
     expect(reduce(s, { type: SIGHTINGS_EVENT, t: at, players: 'no' } as never)).toBe(s);
+  });
+});
+
+describe('who created what (#20)', () => {
+  const at = Date.parse('2026-11-06T12:00:00Z');
+  /** A generator's outcome, paired, as the parser publishes it. */
+  const generated = (o: Record<string, unknown> = {}): BusEvent =>
+    ({
+      type: 'loregame.generated',
+      t: at,
+      chat: '-1001',
+      playerName: 'bob',
+      playerId: '1001',
+      owner: false,
+      kind: 'item',
+      name: 'La lampada blu 💡',
+      code: 'B2',
+      gained: null,
+      reward: 0,
+      cost: 0,
+      removed: null,
+      text: null,
+      answer: '50',
+      ...o,
+    }) as unknown as BusEvent;
+  const day = 86_400_000;
+
+  it('keeps each one with its author, by its outcome’s message, and announces it', () => {
+    const before = initialState();
+    const s = reduce(before, generated());
+    expect(s.creations['-1001/50']).toEqual({
+      kind: 'item',
+      name: 'La lampada blu 💡',
+      code: 'B2',
+      text: null,
+      at: new Date(at).toISOString(),
+      chat: '-1001',
+      message: '50',
+      source: 'live',
+      author: { id: '1001', name: 'bob', via: 'seen' },
+      history: [],
+    });
+    expect(stateSchema.safeParse(s).success).toBe(true);
+    expect(announce(before, s, generated()).filter((a) => a.type === 'created')).toEqual([
+      expect.objectContaining({
+        type: 'created',
+        payload: expect.objectContaining({
+          id: '-1001/50',
+          author: { playerName: 'bob', playerId: '1001', via: 'seen' },
+        }),
+      }),
+    ]);
+    // Heard again (a replay): one, nothing announced.
+    expect(reduce(s, generated()).creations).toBe(s.creations);
+    // A story by its text; a creation of no one's, or not one, none.
+    const story = reduce(
+      s,
+      generated({ kind: 'story', name: null, code: 'B1', text: 'Un drago dorme.', answer: '51' })
+    );
+    expect(creationOf(story, { kind: 'story', text: 'Un drago dorme.' })).toMatchObject({
+      id: '-1001/51',
+    });
+    expect(reduce(s, generated({ playerName: '', playerId: null, answer: '52' })).creations).toBe(
+      s.creations
+    );
+    expect(reduce(s, generated({ kind: 'nope', answer: '53' })).creations).toBe(s.creations);
+  });
+
+  it('the owner’s, by the account’s id and username', () => {
+    const s0 = { ...initialState(), owner: { as_of: null, name: 'alice', id: '1000' } };
+    const s = reduce(s0, generated({ owner: true, playerName: 'alice', playerId: '1000' }));
+    expect(creationsOf(s, { player: 'ALICE' })).toMatchObject([
+      { author: { playerName: 'alice', playerId: '1000' } },
+    ]);
+    expect(
+      creationsOf(s, { player: '1000', kind: 'item', name: 'La lampada blu 💡' })
+    ).toHaveLength(1);
+    expect(creationsOf(s, { kind: 'story' })).toEqual([]);
+    expect(creationsOf(s, { text: 'x' })).toEqual([]);
+    expect(creationsOf(s, { since: '2026-12-01T00:00:00Z' })).toEqual([]);
+    expect(creationOf(s, { id: '-1001/50' })).toMatchObject({ kind: 'item' });
+    expect(creationOf(s, { id: 'nope' })).toBeNull();
+    expect(creationOf(s, { kind: 'item' })).toBeNull();
+    // The owner's, their id not told by the event: the account's.
+    const mine = reduce(s0, generated({ owner: true, playerName: '', playerId: null }));
+    expect(mine.creations['-1001/50']?.author).toMatchObject({ id: '1000', name: 'alice' });
+  });
+
+  it('only this season’s: one made before its start is not kept, and a new start drops them', () => {
+    let s = reduce(initialState(), generated());
+    s = reduce(s, { ...generated({ answer: '60', name: 'Il sasso' }), t: at - day });
+    expect(Object.keys(s.creations)).toHaveLength(2);
+    const since = new Date(at - 3_600_000).toISOString();
+    s = reduce(s, { type: SEASON_EVENT, t: at, since } as never);
+    expect(Object.keys(s.creations)).toEqual(['-1001/50']);
+    expect(
+      reduce(s, { ...generated({ answer: '62', name: 'La foglia' }), t: at - day }).creations
+    ).toBe(s.creations);
+    expect(reduce(s, { type: SEASON_EVENT, t: at, since: null } as never).creations).toBe(
+      s.creations
+    );
+  });
+
+  it('an author known by username alone gets their id once linked, and their latest username', () => {
+    let s = reduce(initialState(), generated({ playerId: null }));
+    expect(s.creations['-1001/50']?.author.id).toBeNull();
+    s = reduce(s, {
+      type: 'loregame.renamed',
+      t: at,
+      playerId: '1001',
+      playerName: 'bobby',
+      previousName: 'bob',
+    } as never);
+    expect(s.creations['-1001/50']?.author).toMatchObject({ id: '1001', name: 'bob' });
+    expect(creationOf(s, { id: '-1001/50' })?.author).toMatchObject({
+      playerName: 'bobby',
+      playerId: '1001',
+    });
+    expect(creationsOf(s, { player: 'bobby' })).toHaveLength(1);
+  });
+
+  it('takes a seed’s, its authors by id, and an amendment no seed overrides', () => {
+    const seeded = {
+      type: CREATIONS_EVENT,
+      t: at,
+      creations: [
+        {
+          kind: 'item',
+          name: 'La lampada blu 💡',
+          code: 'B2',
+          text: null,
+          at: new Date(at).toISOString(),
+          chat: '-1001',
+          message: '50',
+          author: { id: '1001', name: null, via: 'seen' },
+        },
+        {
+          kind: 'item',
+          name: 'Il sasso',
+          code: 'B1',
+          text: null,
+          at: new Date(at - day).toISOString(),
+          chat: '-1001',
+          message: '40',
+          author: { id: '1001', name: null, via: 'seen' },
+        },
+      ],
+    } as never;
+    const season = reduce(initialState(), {
+      type: SEASON_EVENT,
+      t: at,
+      since: new Date(at - 3_600_000).toISOString(),
+    } as never);
+    let s = reduce(season, seeded);
+    expect(Object.keys(s.creations)).toEqual(['-1001/50']);
+    expect(s.creations['-1001/50']?.source).toBe('export');
+    expect(announce(season, s, seeded)).toEqual([]);
+    expect(reduce(s, seeded)).toBe(s);
+    expect(reduce(s, { type: CREATIONS_EVENT, t: at, creations: 'no' } as never)).toBe(s);
+    // Amended: kept in its history, announced, and a seed after leaves it.
+    const amend = {
+      type: AMEND_EVENT,
+      t: at + 1_000,
+      id: '-1001/50',
+      playerId: '2002',
+      playerName: 'carol',
+      reason: 'a forwarded confirmation',
+    } as never;
+    const before = s;
+    s = reduce(s, amend);
+    expect(s.creations['-1001/50']).toMatchObject({
+      author: { id: '2002', name: 'carol', via: 'amended' },
+      history: [{ before: { id: '1001' }, reason: 'a forwarded confirmation' }],
+    });
+    expect(announce(before, s, amend)).toEqual([
+      expect.objectContaining({
+        type: 'creationAmended',
+        payload: expect.objectContaining({
+          id: '-1001/50',
+          before: { playerName: null, playerId: '1001' },
+          reason: 'a forwarded confirmation',
+        }),
+      }),
+    ]);
+    expect(reduce(s, seeded).creations['-1001/50']?.author.id).toBe('2002');
+    // A creation never seen, added, its author's username the state's if it knows them.
+    s = reduce(
+      s,
+      generated({ playerName: 'dave', playerId: '3003', answer: '70', name: 'Il ramo' })
+    );
+    const add = {
+      type: AMEND_EVENT,
+      t: at,
+      kind: 'guardian',
+      name: 'Gino',
+      playerId: '3003',
+      reason: 'owner',
+    } as never;
+    const added = reduce(s, add);
+    expect(added.creations['guardian:Gino']).toMatchObject({
+      source: 'amended',
+      author: { id: '3003', name: 'dave', via: 'amended' },
+    });
+    expect(announce(s, added, add)).toMatchObject([
+      { type: 'creationAmended', payload: { before: null, reason: 'owner' } },
+    ]);
+    expect(announce(s, s, add)).toEqual([]);
+    const none = { type: AMEND_EVENT, t: at, id: 'nope', playerId: '1', reason: 'x' } as never;
+    expect(reduce(s, none)).toBe(s);
+    expect(reduce(s, { type: AMEND_EVENT, t: at, reason: 'x' } as never)).toBe(s);
   });
 });

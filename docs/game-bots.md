@@ -1,6 +1,6 @@
 # The game bots RegnoTron reads
 
-Documented as of 27 Nov 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
+Documented as of 29 Nov 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
 has other game bots, each with its own game played one turn at a time. RegnoTron reads the turns of
 two of them, @LoreGameBot and @EpicLorelecBot, in `modules/game-bots/`: their reply grammars
 (`src/replies.ts`) and their parser plugins in `src/plugins/`. @InventoryBot's parser, the plugin
@@ -760,8 +760,12 @@ cancelled), every one paired with its player; and 47 boxes opened, every one rea
 item's rarity, a guardian's level, a season's or a story's code), `gained` (the item it gave:
 equipment assembled, a blueprint's copy; `item`, `rarity`, `tags`, `level`), `reward` and `cost` in
 coins, and `removed` (the faction whose season generators went), and `answer`, the outcome's message
-id (its photo, §6.2). **`loregame.used`** carries each box opened: `playerName`, `playerId`,
-`owner`, `item` and `found` (each `item`, `rarity`, `tags`, `level`).
+id (its photo, §6.2). Since game-bots 0.59.0 (#20) it carries `text` too, a story's, as its
+confirmation recited it after its colon (`… che recita: <text>`, `… per la stagione <name>: <text>`,
+without a closing `Sei sicuro?`) [?: the shape of a recited text is not measured yet; the next
+`npm run lore-check` tells], and an item made usable is named by its confirmation (`name`), its
+outcome naming none. **`loregame.used`** carries each box opened: `playerName`, `playerId`, `owner`,
+`item` and `found` (each `item`, `rarity`, `tags`, `level`).
 
 ### 5.14 The recipes
 
@@ -1066,6 +1070,8 @@ It is a floor, not the truth, while the turns are all it reads:
   3 in a recipe, 1 in a level-up; 8 of them generators. A state that started after the reset holds
   no item of before it.
 - **The pictures** (§6.2): each place's, kept once, at its first sight.
+- **Who created what** (§6.4): each thing a generator made this season, by its outcome's message,
+  with its author, amendable.
 - **Their profile** (§5.5), and their username (`owner.name`), as with every player's (§6.1).
 - **Items and players are named by players**, anything, `__proto__` included.
 
@@ -1248,3 +1254,45 @@ a gift's `to` is `toName` (with `toId`); a company's `leader` is `leaderName` (w
 its members' `player` `playerName`; the state's announcements likewise. `state.holders`' `player` is
 `playerName`. To migrate: read `playerName` where `player` was read, and key a person by `playerId`
 when it is not `null`. The queries' inputs (`player`, `name`) are unchanged, and take an id as well.
+
+### 6.4 Who created what
+
+Since game-bots 0.59.0 (#20), the state keeps **each thing a generator made this season**
+(`creations`, `src/creations.ts`), with its author, from `loregame.generated` (§5.13): the game's
+content, each piece credited to the player who made it.
+
+- **By a unique id**, its outcome's message, `<chat>/<message>`. A Telegram Desktop export in JSON
+  names a chat as the account does, so a creation seeded and the same heard live are one. One whose
+  message is not known (an amendment's) is kept by its kind and what it is called: `<kind>:<name>`,
+  or `story:<text>`.
+- **What it is called** identifies it too: its exact name, emoji and all, never matched loosely (two
+  names a letter apart are two things), or a story's text, its outcome naming none. A name is the
+  game's at any time, so the season's earliest by a name is the one it means; a copy of the same
+  name (a blueprint duplicated, equipment assembled again) is a creation of its own.
+- **Each entry:** `kind`, `name`, `code` (as §5.13), `text` (a story's), `at`, `chat` and `message`
+  (its outcome's, the way to its picture; none if not seen), `source` (`live`, `export` or
+  `amended`: how it was first known), `author` (`id`, `name`, the username as last seen with it, and
+  `via`: `seen` or `amended`) and `history` (each amendment: the author before, when, why).
+- **The season** bounds it (`season_start`, §6.1): a creation before it is not kept; a name made
+  again after a reset is a new creation, possibly another author's. A new start drops those before
+  it at the next start.
+- **The same creation told twice is one:** by its id; else by its kind and name or text, an
+  amendment's entry whenever it was made, and within two minutes one told otherwise (a seed of an
+  HTML export, which names a chat by its title; an outcome without its message id). Merged, it keeps
+  the message, the earliest time, and its author: an amended one always, else one with an id.
+- **An author known by username alone** (their id not seen yet) gets their id when an event links
+  the two (§6.3); a reader is given their username as the state last saw it.
+- **Amendable after creation:** a creation in a private chat with the bot is never seen, so its
+  author is learned later.
+  `actions.amendCreation({ id? | kind + name | kind + text, playerId, playerName?, reason, made? })`
+  sets it, or adds the creation with no message when it is not kept (`made`, when it was made, if
+  known); each change is kept in its `history` and announced as `loregame-state.creationAmended`,
+  and no seed or replay overrides it. Checking a proof is the caller's: the state takes the
+  amendment as given. Like a seed, it is handed to the state directly, not through the event log:
+  its announcement is what the log keeps of it.
+- **Reads:** `state.creations({ player?, kind?, name?, text?, since? })`, the earliest first, by a
+  player (a username in any case, or an id); `state.creation({ id? | kind + name | kind + text })`,
+  one. **`loregame-state.created`** announces each new one, from live news alone.
+- **Seeded from the exports** (tools/creations-seed): each creation in them, its author by the id of
+  the command its confirmation replies to. The node merges it at its next start, by the rules above.
+- The migration to 0.59.0 starts it empty.

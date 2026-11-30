@@ -13,7 +13,9 @@ import {
   fakeConnectorPlugin,
   GraphFile,
   type Heard,
+  type Instance,
   type Media,
+  type Plugin,
   VirtualClock,
 } from '@megabottron1999/core';
 import fs from 'node:fs';
@@ -94,7 +96,13 @@ export async function bootState(
     },
     ...(o.config === undefined ? {} : { config: { [LOREGAME_STATE]: o.config } }),
   });
-  core.register(fakeConnectorPlugin(TELEGRAM_USER, account), loregamePlugin, loregameStatePlugin);
+  // The state node's instance, for its actions (the core gives a test no other handle on them).
+  let state: Instance | undefined;
+  const captured: Plugin = {
+    ...loregameStatePlugin,
+    create: async (ctx) => (state = await loregameStatePlugin.create(ctx)),
+  };
+  core.register(fakeConnectorPlugin(TELEGRAM_USER, account), loregamePlugin, captured);
   await core.start();
   account.open();
   // Message ids that no earlier start of the same instance used.
@@ -203,6 +211,14 @@ export async function bootState(
       : { until: lore.until, why: lore.why ?? '' };
   };
   const of = (type: string): BusEvent[] => records.filter((r) => r.type === type);
+  /** One of the state node's actions, called as a consumer's edge would (`actions.<name>`). */
+  const act = (name: string, input: unknown): unknown => {
+    const actions = state?.interface?.['actions'] as
+      Record<string, (input: unknown) => unknown> | undefined;
+    const f = actions?.[name];
+    if (f === undefined) throw new Error(`no action ${name}`);
+    return f(input);
+  };
   return {
     core,
     clock,
@@ -212,6 +228,7 @@ export async function bootState(
     owner,
     turn,
     read,
+    act,
     of,
     settle,
     group,

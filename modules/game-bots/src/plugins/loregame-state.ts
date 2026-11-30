@@ -69,6 +69,13 @@
  *   bytes are the node's files (D149), `sha256-<hex>`, the same picture kept once; `state.media({ id
  *   })` answers them. A seed of the exports' (tools/media-seed, `media-seed` in its store) is taken
  *   at the next start. The lists were added, empty, by the migration to 0.45.0.
+ * - **Who created what** (#20, docs/game-bots.md §6.4, src/creations.ts): `creations`, the season's,
+ *   by the outcome's message: each thing a generator made, its kind, name or story text, code, time
+ *   and author. `state.creations({ player?, kind?, name?, text?, since? })` and `state.creation({
+ *   id?, kind?, name?, text? })` read them; `actions.amendCreation` amends an author (each change
+ *   kept, never overridden by a seed or a replay); `loregame-state.created` and `creationAmended`
+ *   announce them. A seed of the exports' (tools/creations-seed, `creations-seed` in its store) is
+ *   taken at the next start. Added, empty, by the migration to 0.59.0.
  * - **Its events:** `loregame-state.banned` (a player's ban set or changed, with its end and
  *   whether they are the owner) and `loregame-state.unbanned` (ended: `lifted`, as the bot served
  *   them again, or `expired`), each for any player, from live news alone (not history).
@@ -95,13 +102,18 @@ import { statePlugin } from '@megabottron1999/turns/state-plugin.ts';
 import { z } from 'zod';
 import { ACCUMULO } from '#src/accumulo.ts';
 import { companiesFromNames, type CompanyPage, type Gone, idOf, purged } from '#src/companies.ts';
+import { CREATION_KINDS, creationSchema } from '#src/creations.ts';
 import {
   type Accumulo,
   accumuloOf,
+  AMEND_EVENT,
   announce,
   banOf,
   catalogueOf,
   CONSUMES,
+  creationOf,
+  CREATIONS_EVENT,
+  creationsOf,
   foldReadiness,
   freshness,
   held,
@@ -270,6 +282,41 @@ const base = statePlugin<Kept>({
         new: z.array(z.string()).describe('Those never seen on sale before'),
       })
       .describe("The shop sells other items: a new day's, or the day's told otherwise"),
+    created: creationSchema
+      .omit({ author: true })
+      .extend({
+        id: z
+          .string()
+          .describe("Its id: the outcome's `<chat>/<message>`, else `<kind>:<name or text>`"),
+        author: z.object({
+          playerName: z.string().nullable().describe('Their username, the latest known'),
+          playerId: z.string().nullable().describe('Their Telegram id; none until known'),
+          via: z.enum(['seen', 'amended']),
+        }),
+      })
+      .describe('A thing made by a generator, its author (#20)'),
+    creationAmended: creationSchema
+      .omit({ author: true })
+      .extend({
+        id: z
+          .string()
+          .describe("Its id: the outcome's `<chat>/<message>`, else `<kind>:<name or text>`"),
+        author: z.object({
+          playerName: z.string().nullable().describe('Their username, the latest known'),
+          playerId: z.string().nullable().describe('Their Telegram id; none until known'),
+          via: z.enum(['seen', 'amended']),
+        }),
+      })
+      .extend({
+        before: z
+          .object({ playerName: z.string().nullable(), playerId: z.string().nullable() })
+          .nullable()
+          .describe('The author until then; none for a creation it adds'),
+        reason: z.string(),
+      })
+      .describe(
+        "A creation's author amended (#20), or a creation never seen added with its author"
+      ),
     itemsDiscovered: z
       .object({
         items: z.array(
@@ -826,8 +873,41 @@ const base = statePlugin<Kept>({
         },
       });
     },
+    // 0.59.0 keeps who created what (#20): the section is added, empty (a seed of the exports fills
+    // it).
+    (store: Store) => {
+      const kept = store.read<{ state?: Record<string, unknown> }>('state');
+      if (kept?.state === undefined) return;
+      store.write('state', {
+        ...kept,
+        state: { ...kept.state, creations: kept.state['creations'] ?? {} },
+      });
+    },
   ],
   queries: {
+    creations: {
+      help: 'Who created what this season (#20), the earliest first: each thing a generator made, its kind, name or story text, code, when, and its author; by a player (username or id), a kind, an exact name or story text, made since a time',
+      input: z.object({
+        player: z.string().optional(),
+        kind: z.enum(CREATION_KINDS).optional(),
+        name: z.string().optional().describe('Its exact name, emoji and all'),
+        text: z.string().optional().describe("A story's exact text"),
+        since: z.string().optional().describe('Made at or after (ISO)'),
+      }),
+      output: z.array(z.looseObject({ id: z.string(), kind: z.string() })),
+      run: (s, input: Parameters<typeof creationsOf>[1]) => creationsOf(s, input),
+    },
+    creation: {
+      help: "One creation (#20): by its id, or the season's earliest of a kind by its exact name or a story's text; none if not known (its author unknown)",
+      input: z.object({
+        id: z.string().optional(),
+        kind: z.enum(CREATION_KINDS).optional(),
+        name: z.string().optional(),
+        text: z.string().optional(),
+      }),
+      output: z.looseObject({ id: z.string(), kind: z.string() }).nullable(),
+      run: (s, input: Parameters<typeof creationOf>[1]) => creationOf(s, input),
+    },
     ban: {
       help: "A player's ban (the owner's unless named), when it ends: none if the state holds none; it may have ended by now",
       input: z.object({ player: z.string().optional() }),
@@ -1063,6 +1143,53 @@ export const MEDIA_SEED = 'media-seed';
  * tools/sightings-seed): taken at the next start, then removed. Its own, apart from the pictures'.
  */
 export const SIGHTINGS_SEED = 'sightings-seed';
+/**
+ * The document a seed of the creations of the exports is put in (#20, tools/creations-seed): taken
+ * at the next start, then removed. Its own, apart from the others.
+ */
+export const CREATIONS_SEED = 'creations-seed';
+
+/** What a creations seed holds (#20): each creation, its author by their id. */
+export const creationsSeedSchema = z.object({
+  creations: z.array(
+    creationSchema.pick({
+      kind: true,
+      name: true,
+      code: true,
+      text: true,
+      at: true,
+      chat: true,
+      message: true,
+      author: true,
+    })
+  ),
+});
+
+/** What `actions.amendCreation` takes (#20): which creation, its author, and why. */
+export const amendInput = z
+  .object({
+    id: z.string().optional().describe("The creation's id, as `state.creations` gives it"),
+    kind: z.enum(CREATION_KINDS).optional().describe('Else its kind…'),
+    name: z.string().optional().describe('…and its exact name'),
+    text: z.string().optional().describe("…or a story's exact text"),
+    playerId: z.string().describe("The author's Telegram id"),
+    playerName: z.string().optional().describe('Their username, if known'),
+    reason: z.string().min(1).describe('Why: the proof checked, or the owner’s correction'),
+    made: z
+      .string()
+      .refine((v) => !Number.isNaN(Date.parse(v)), 'not a time')
+      .optional()
+      .describe('When it was made (ISO), for a creation not seen; when amended, without'),
+  })
+  .refine((a) => a.id !== undefined || (a.kind !== undefined && (a.name ?? a.text) !== undefined), {
+    message: 'names no creation: an id, or a kind and a name or text',
+  });
+export type AmendInput = z.infer<typeof amendInput>;
+/** What it answers: the creation's id, or why not. */
+const amendOutput = z.union([
+  z.object({ ok: z.literal(true), id: z.string() }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
 
 /**
  * What a seed holds: each place's pictures, and each picture's bytes (base64), by id; and each
@@ -1234,6 +1361,43 @@ async function create(ctx: PluginContext): Promise<Instance> {
       `${SIGHTINGS_SEED} taken: ${Object.keys(r.data.players).length} player(s), ${n} step(s) seen`
     );
   };
+  /** The creations of a seed (#20), handed to the reducer as one event, then the seed removed. */
+  const creationsSeed = (): void => {
+    const kept = ctx.store.read(CREATIONS_SEED);
+    if (kept === undefined) return;
+    const r = creationsSeedSchema.safeParse(kept);
+    if (!r.success) {
+      ctx.log.warn(`${CREATIONS_SEED} not taken: ${r.error.message}`);
+      return;
+    }
+    const before = Object.keys(creationsKept()).length;
+    deliver?.(
+      { type: CREATIONS_EVENT, t: ctx.clock.now(), creations: r.data.creations },
+      undefined
+    );
+    queueMicrotask(() => ctx.store.remove(CREATIONS_SEED));
+    const added = Object.keys(creationsKept()).length - before;
+    ctx.log.info(`${CREATIONS_SEED} taken: ${r.data.creations.length} creation(s), ${added} new`);
+  };
+  const creationsKept = (): LoreState['creations'] =>
+    (reads['get']?.({ path: 'creations' }) ?? {}) as LoreState['creations'];
+
+  /** An author amended (#20), handed to the reducer: the creation's id, or why not. */
+  const amendCreation = (input: unknown): z.infer<typeof amendOutput> => {
+    const r = amendInput.safeParse(input);
+    if (!r.success) return { ok: false, error: r.error.issues[0]?.message ?? 'not an amendment' };
+    if (!live) return { ok: false, error: 'not running' };
+    const before = creationsKept();
+    deliver?.({ type: AMEND_EVENT, t: ctx.clock.now(), ...r.data }, undefined);
+    const after = creationsKept();
+    if (after === before) return { ok: false, error: 'no such creation' };
+    const id = Object.keys(after).find((k) => {
+      const was = Object.hasOwn(before, k) ? before[k] : undefined;
+      return was === undefined || was.history.length !== after[k]?.history.length;
+    });
+    return id === undefined ? { ok: false, error: 'no such creation' } : { ok: true, id };
+  };
+
   const seed = (): void => {
     const kept = ctx.store.read(MEDIA_SEED);
     if (kept === undefined) return;
@@ -1330,6 +1494,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
       live = true;
       seed();
       sightings();
+      creationsSeed();
       // The season's start the owner set, if the state holds another: every mark drawn again.
       const since = seasonStartOf(ctx.config as { season_start?: string });
       const held = (reads['get']?.({ path: 'season.since' }) ?? null) as string | null;
@@ -1340,7 +1505,11 @@ async function create(ctx: PluginContext): Promise<Instance> {
       await queue;
       await inner.stop?.();
     },
-    interface: { ...inner.interface, state: { ...inner.interface?.state, media } },
+    interface: {
+      ...inner.interface,
+      state: { ...inner.interface?.state, media },
+      actions: { ...inner.interface?.actions, amendCreation },
+    },
   };
 }
 
@@ -1365,6 +1534,14 @@ export const loregameStatePlugin: Plugin = {
           help: "A picture's bytes, by its id (sha256:<hex>, as the places' `media` give it): its data, type and size; none if not kept",
           input: z.object({ id: z.string() }),
           output: mediaResultSchema,
+        },
+      },
+      actions: {
+        ...base.manifest.interface?.actions,
+        amendCreation: {
+          help: "Sets a creation's author (#20): by its id, or its kind and exact name or story text; a creation never seen is added with it. Each change is kept, and no seed or replay overrides it. For an owner's correction, or a proof a consumer checked",
+          input: amendInput,
+          output: amendOutput,
         },
       },
     },

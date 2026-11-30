@@ -66,6 +66,17 @@ import { type Announcement, type Mark } from '@megabottron1999/turns/state-plugi
 import { z } from 'zod';
 import { ACCUMULO, ACCUMULO_MAX, ACCUMULO_MECHANICS } from '#src/accumulo.ts';
 import { type Companies, type Company, companyOf, idOf, paged, quoted } from '#src/companies.ts';
+import {
+  amended,
+  type Creation,
+  CREATION_KINDS,
+  type Creations,
+  creationSchema,
+  linkedAuthors,
+  madeSince,
+  ordered,
+  withCreation,
+} from '#src/creations.ts';
 import { GENERATORS } from '#src/generators.ts';
 import { HEALTH_STATES } from '#src/health.ts';
 import { initialSchedule, type Point, scheduled, type Via } from '#src/market.ts';
@@ -150,6 +161,18 @@ export const SEASON_EVENT = `${LOREGAME_PARSER}.season`;
 export const SIGHTINGS_EVENT = `${LOREGAME_PARSER}.sightings`;
 
 /**
+ * Creations of the exports (#20, tools/creations-seed): each one paired with its author by their
+ * id; never published, handed to the reducer from its seed. One kept already adds nothing.
+ */
+export const CREATIONS_EVENT = `${LOREGAME_PARSER}.creations`;
+
+/**
+ * A creation's author amended (#20): the node's `actions.amendCreation`, handed to the reducer,
+ * never published as such (`loregame-state.creationAmended` announces it).
+ */
+export const AMEND_EVENT = `${LOREGAME_PARSER}.amendCreation`;
+
+/**
  * The parser's events it applies: the owner's turns, the bans, the accumulo, the trainings, the
  * level-ups, the profiles, the skills menus and the equipment, every player's.
  */
@@ -173,6 +196,8 @@ export const CONSUMES: readonly string[] = [
   RENAMED_EVENT,
   SEASON_EVENT,
   SIGHTINGS_EVENT,
+  CREATIONS_EVENT,
+  AMEND_EVENT,
   NEUTRAL_EVENT,
   MARKET_EVENT,
   INVESTMENTS_EVENT,
@@ -804,6 +829,11 @@ export const stateSchema = z.object({
   recipes: z
     .record(z.string(), recipeSchema)
     .describe("The game's recipes, by name: their level, what they take and give, as last told"),
+  creations: z
+    .record(z.string(), creationSchema)
+    .describe(
+      "Who created what this season (#20), by id (the outcome's `<chat>/<message>`): each thing a generator made, its author"
+    ),
   health: healthSchema.describe("The bot's health: whether it is answering now"),
 });
 
@@ -845,6 +875,7 @@ export function initialState(): LoreState {
     shop: initialShop(),
     catalogue: {},
     recipes: {},
+    creations: {},
     health: initialHealth(),
   };
 }
@@ -1839,6 +1870,92 @@ function reduceCatalogue(state: LoreState, e: BusEvent): LoreState {
   return catalogue === state.catalogue ? state : { ...state, catalogue };
 }
 
+const creationEventSchema = z.looseObject({
+  kind: z.enum(CREATION_KINDS),
+  name: z.string().nullable(),
+  code: z.string().nullable(),
+  text: z.string().nullable().optional(),
+  chat: z.string().optional(),
+  answer: z.string().nullable().optional(),
+});
+const seededSchema = creationSchema.pick({
+  kind: true,
+  name: true,
+  code: true,
+  text: true,
+  at: true,
+  chat: true,
+  message: true,
+  author: true,
+});
+const creationsSeedEventSchema = z.looseObject({ creations: z.array(seededSchema) });
+const amendSchema = z.looseObject({
+  id: z.string().optional(),
+  kind: z.enum(CREATION_KINDS).optional(),
+  name: z.string().optional(),
+  text: z.string().optional(),
+  playerId: z.string(),
+  playerName: z.string().nullable().optional(),
+  reason: z.string(),
+  made: z.string().optional(),
+});
+
+/**
+ * Who created what this season (#20, src/creations.ts): a generator's outcome paired with its
+ * player, live or replayed; a seed's, from the exports; an amendment of an author. A creation made
+ * before the season's start is not kept, and a new start drops those before it.
+ */
+function reduceCreations(state: LoreState, e: BusEvent): LoreState {
+  const since = state.season.since;
+  const inSeason = (at: string): boolean => since === null || Date.parse(at) >= Date.parse(since);
+  const keep = (creations: Creations): LoreState =>
+    creations === state.creations ? state : { ...state, creations };
+  // A new start, the event's (the marks' step, after this one, keeps it).
+  if (e.type === SEASON_EVENT)
+    return keep(madeSince(state.creations, typeof e['since'] === 'string' ? e['since'] : null));
+  if (e.type === CREATIONS_EVENT) {
+    const r = creationsSeedEventSchema.safeParse(e);
+    if (!r.success) return state;
+    let all = state.creations;
+    for (const c of r.data.creations)
+      if (inSeason(c.at)) all = withCreation(all, { ...c, source: 'export', history: [] });
+    return keep(all);
+  }
+  if (e.type === AMEND_EVENT) {
+    const r = amendSchema.safeParse(e);
+    if (!r.success) return state;
+    const { id, kind, name, text, playerId, reason, made } = r.data;
+    const key = keyIn(state, playerId);
+    const known = key === undefined ? null : (state.players[key]?.name ?? null);
+    const author = { id: playerId, name: r.data.playerName ?? known };
+    const ref = { id, kind, name, text };
+    const done = amended(state.creations, ref, author, asIso(e.t), reason, made);
+    return done === undefined ? state : keep(done.creations);
+  }
+  if (e.type !== GENERATED_EVENT) return state;
+  const g = creationEventSchema.safeParse(e);
+  const at = asIso(e.t);
+  if (!g.success || !inSeason(at)) return state;
+  const mine = e['owner'] === true;
+  const told = e['playerName'];
+  const id = typeof e['playerId'] === 'string' ? e['playerId'] : mine ? state.owner.id : null;
+  const name = typeof told === 'string' && told !== '' ? told : mine ? state.owner.name : null;
+  if (id === null && name === null) return state;
+  const c: Creation = {
+    kind: g.data.kind,
+    name: g.data.name,
+    code: g.data.code,
+    text: g.data.text ?? null,
+    at,
+    chat: g.data.chat ?? null,
+    message: g.data.answer ?? null,
+    source: 'live',
+    author: { id, name, via: 'seen' },
+    history: [],
+  };
+  return keep(withCreation(state.creations, c));
+}
+
 /** The next state: an event's gains added to the inventory, a ban set or ended (pure). */
 /** The reducer's steps, in order: each a part of the state, after an event. */
 const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
@@ -1854,6 +1971,7 @@ const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
   reduceShop,
   reducePurchase,
   reduceGenerators,
+  reduceCreations,
   reduceRecipes,
   reduceCatalogue,
   reduceMedia,
@@ -2161,6 +2279,9 @@ function relink(s: LoreState, ref: Ref): LoreState {
       kept = { ...kept, steps_seen, high_water: highWaterOf(steps_seen, s.season.since) };
     }
     next = { ...next, players: withKey(withoutKey(s.players, k), ref.id, kept) };
+    // Their creations, kept by their username while their id was not known (#20).
+    const creations = linkedAuthors(next.creations, ref.id, ref.name);
+    if (creations !== next.creations) next = { ...next, creations };
   }
   const b = byName(s.bans);
   if (b !== undefined) {
@@ -3634,7 +3755,102 @@ export function announce(before: LoreState, after: LoreState, e: BusEvent): Anno
     ...announceMarket(before, after, e),
     ...announceShop(before, after),
     ...announceDiscovered(before, after),
+    ...announceCreations(before, after, e),
   ];
+}
+
+/** A creation as a consumer reads it (#20): its id, its author by username as last seen and id. */
+export interface CreationView extends Omit<Creation, 'author'> {
+  id: string;
+  author: { playerName: string | null; playerId: string | null; via: Creation['author']['via'] };
+}
+
+/** `c` as a consumer reads it, its author's username the latest the state knows. */
+export function creationView(s: LoreState, id: string, c: Creation): CreationView {
+  const key = c.author.id === null ? undefined : keyIn(s, c.author.id);
+  const latest = key === undefined ? undefined : (s.players[key]?.name ?? undefined);
+  const owner = c.author.id !== null && c.author.id === s.owner.id ? s.owner.name : null;
+  return {
+    id,
+    ...c,
+    author: {
+      playerName: latest ?? owner ?? c.author.name,
+      playerId: c.author.id,
+      via: c.author.via,
+    },
+  };
+}
+
+/** What `creationsOf` filters by: each optional. */
+export interface CreationsFilter {
+  player?: string | undefined;
+  kind?: string | undefined;
+  name?: string | undefined;
+  text?: string | undefined;
+  since?: string | undefined;
+}
+
+/**
+ * The creations this season (#20), the earliest first: by a player (their username in any case,
+ * or id), of a kind, by exact name or story text, made at or after a time.
+ */
+export function creationsOf(s: LoreState, filter: CreationsFilter = {}): CreationView[] {
+  const who = filter.player?.toLowerCase();
+  const from = filter.since === undefined ? undefined : Date.parse(filter.since);
+  return ordered(s.creations)
+    .map(([id, c]) => creationView(s, id, c))
+    .filter(
+      (c) =>
+        (who === undefined ||
+          c.author.playerId === filter.player ||
+          c.author.playerName?.toLowerCase() === who) &&
+        (filter.kind === undefined || c.kind === filter.kind) &&
+        (filter.name === undefined || c.name === filter.name) &&
+        (filter.text === undefined || c.text === filter.text) &&
+        (from === undefined || Date.parse(c.at) >= from)
+    );
+}
+
+/** One creation: by its id, or the season's earliest of a kind by its exact name or text. */
+export function creationOf(
+  s: LoreState,
+  ref: { id?: string | undefined; kind?: string | undefined; name?: string; text?: string }
+): CreationView | null {
+  if (ref.id !== undefined) {
+    const c = Object.hasOwn(s.creations, ref.id) ? s.creations[ref.id] : undefined;
+    return c === undefined ? null : creationView(s, ref.id, c);
+  }
+  if (ref.kind === undefined || (ref.name === undefined && ref.text === undefined)) return null;
+  return creationsOf(s, { kind: ref.kind, name: ref.name, text: ref.text })[0] ?? null;
+}
+
+/** A creation new from live news (`created`), and an author amended (`creationAmended`). */
+function announceCreations(before: LoreState, after: LoreState, e: BusEvent): Announcement[] {
+  if (before.creations === after.creations) return [];
+  if (e.type === AMEND_EVENT) {
+    const changed = Object.entries(after.creations).find(([id, c]) => {
+      const was = Object.hasOwn(before.creations, id) ? before.creations[id] : undefined;
+      return was === undefined || was.history.length !== c.history.length;
+    });
+    if (changed === undefined) return [];
+    const [id, c] = changed;
+    const last = c.history.at(-1);
+    return [
+      {
+        type: 'creationAmended',
+        payload: {
+          ...creationView(after, id, c),
+          before:
+            last === undefined ? null : { playerName: last.before.name, playerId: last.before.id },
+          reason: last?.reason ?? (e['reason'] as string),
+        },
+      },
+    ];
+  }
+  if (e.type !== GENERATED_EVENT) return [];
+  return Object.entries(after.creations)
+    .filter(([id]) => !Object.hasOwn(before.creations, id))
+    .map(([id, c]) => ({ type: 'created', payload: { ...creationView(after, id, c) } }));
 }
 
 /** The items seen for the first time: their name, rarity and tags, and how. */

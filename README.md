@@ -105,6 +105,9 @@ pictures the exports hold, for `loregame-state` to take at its next start:
 `npm run sightings-seed -- <export folders> … --since <the season's start> --out <file>` writes each
 player's ladder steps seen, by Telegram id, for `loregame-state` to take at its next start:
 [tools/sightings-seed/README.md](tools/sightings-seed/README.md); the same.
+`npm run creations-seed -- <export folders> … --since <the season's start> --out <file>` writes who
+created what, each author by Telegram id, for `loregame-state` to take at its next start:
+[tools/creations-seed/README.md](tools/creations-seed/README.md); the same.
 
 To take newer shell code, move the submodule to a newer tag of MegaBotTron1999 and commit the new
 pin with the lockfile.

@@ -15,6 +15,7 @@ describe('a generator’s confirmation', () => {
     expect(parseGenerationAsked("Stai per generare l'oggetto una pigna. Sei sicuro?")).toEqual({
       kind: 'item',
       name: 'una pigna',
+      text: null,
       cost: 0,
     });
     expect(
@@ -29,11 +30,25 @@ describe('a generator’s confirmation', () => {
       name: 'Fango',
     });
     for (const story of [
-      'Stai per generare una nuova storia che recita: …',
-      'Stai per generare una storia [B3] per Il Bene che recita: …',
-      'Stai per aggiungere una storia per la stagione Fango: …',
+      'Stai per generare una nuova storia che recita: Un drago dorme.',
+      'Stai per generare una storia [B3] per Il Bene che recita: Un drago dorme.',
+      'Stai per aggiungere una storia per la stagione Fango: Un drago dorme.',
+      'Stai per generare una nuova storia che recita:\nUn drago dorme.\n\nSei sicuro?',
     ])
-      expect(parseGenerationAsked(story)).toEqual({ kind: 'story', name: null, cost: 0 });
+      expect(parseGenerationAsked(story)).toEqual({
+        kind: 'story',
+        name: null,
+        text: 'Un drago dorme.',
+        cost: 0,
+      });
+    // A story's text runs over lines as its player wrote it; one reciting nothing has none.
+    expect(
+      parseGenerationAsked('Stai per generare una nuova storia che recita: Riga uno.\nRiga due.')
+    ).toMatchObject({ text: 'Riga uno.\nRiga due.' });
+    expect(parseGenerationAsked('Stai per generare una nuova storia che recita: ')).toMatchObject({
+      kind: 'story',
+      text: null,
+    });
     expect(
       parseGenerationAsked("Stai per rendere usabile l'oggetto una pigna. Lo script …")
     ).toMatchObject({ kind: 'utility', name: 'una pigna' });
@@ -41,7 +56,7 @@ describe('a generator’s confirmation', () => {
       parseGenerationAsked(
         "Stai per assemblare l'equipaggiamento un mestolo. L'assemblaggio consuma il generatore e 1.500₭. Sei sicuro?"
       )
-    ).toEqual({ kind: 'equipment', name: 'un mestolo', cost: 1500 });
+    ).toEqual({ kind: 'equipment', name: 'un mestolo', text: null, cost: 1500 });
     expect(
       parseGenerationAsked(
         "Stai per duplicare l'equipaggiamento un mestolo [M4] dal tuo inventario. Sei sicuro?"
@@ -115,17 +130,19 @@ describe('pairing an outcome with its confirmation', () => {
     expect(w.asked({ chat: 'g', text: 'Ciao' }, bob, T)).toBe(false);
     w.asked({ chat: 'g', text: "Stai per generare l'oggetto una pigna. Sei sicuro?" }, bob, T);
     w.asked({ chat: 'g', text: "Stai per generare l'oggetto un sasso. Sei sicuro?" }, carol, T);
-    w.asked({ chat: 'g', text: 'Stai per generare una nuova storia che recita: …' }, carol, T);
-    w.asked({ chat: 'g', text: 'Stai per generare una nuova storia che recita: …' }, bob, T + 1);
+    w.asked({ chat: 'g', text: 'Stai per generare una nuova storia che recita: Uno.' }, carol, T);
+    w.asked({ chat: 'g', text: 'Stai per generare una nuova storia che recita: Due.' }, bob, T + 1);
     expect(w.answer({ chat: 'g', text: `${MADE}un sasso [B1]!` }, T + 2)).toMatchObject({
       player: 'carol',
       name: 'un sasso',
     });
     expect(w.answer({ chat: 'g', text: `${MADE}una nuova storia [B1]!` }, T + 3)).toMatchObject({
       player: 'carol',
+      text: 'Uno.',
     });
     expect(w.answer({ chat: 'g', text: `${MADE}una nuova storia [B1]!` }, T + 4)).toMatchObject({
       player: 'bob',
+      text: 'Due.',
     });
     // Another chat's, or none waiting: no one's.
     expect(w.answer({ chat: 'h', text: `${MADE}una pigna [B1]!` }, T + 5)).toBeUndefined();
@@ -134,6 +151,18 @@ describe('pairing an outcome with its confirmation', () => {
     expect(
       w.answer({ chat: 'g', text: `${MADE}una pigna [B1]!` }, T + GENERATION_WAIT_MS + 1)
     ).toBeUndefined();
+  });
+
+  it('an item made usable by the name its confirmation gave', () => {
+    const w = new GenerationWatch();
+    w.asked(
+      { chat: 'g', text: "Stai per rendere usabile l'oggetto una pigna. Lo script …" },
+      bob,
+      T
+    );
+    expect(
+      w.answer({ chat: 'g', text: 'Oggetto reso usabile con successo!' }, T + 1)
+    ).toMatchObject({ kind: 'utility', name: 'una pigna', player: 'bob', text: null });
   });
 
   it('an equipment or a blueprint by the name it starts with, its cost carried', () => {

@@ -1,0 +1,32 @@
+# creations-seed
+
+Builds what `loregame-state` takes from Telegram Desktop exports at its next start: **who created
+what** (docs/game-bots.md §6.4), each thing a generator made, with its author by Telegram id, so
+that the state's `creations` reach back before the live event log. It replays the exports through
+the real `loregame` parser and `loregame-state` node, as lore-check does
+(tools/lore-check/README.md), and writes one file.
+
+```sh
+npm run creations-seed -- <export folder>… --owner "<your display name>" --username <your username> \
+  --bot "<the bot's display name>" --since <the season's start> --out creations-seed.json \
+  [--time-zone Europe/Rome]
+```
+
+- **The arguments** are lore-check's, and `--out`, the file written. `--since` is the season's
+  start, as the node's `season_start`: what came before it is left out.
+- **Who is who:** an export gives each sender's id and display name, never a username. A creation is
+  the author's whose command its confirmation replies to: of the bot's confirmations of its kind in
+  its chat, in the 15 minutes before its outcome, the latest replying to a command of a sender of
+  the player's display name (the owner's own, for the owner's). A creation no message ties to an id
+  is left out. It prints how many it read, how many no message tied to an id, and those kept by
+  kind.
+- **JSON exports** name a chat by its id, as the account does, so a creation seeded is matched to
+  the same one heard live by its message. An HTML export names a chat by its title: its creations
+  are matched by their kind and name within two minutes instead.
+- **Loading it:** put the file in the state's store on the instance's volume, as
+  `creations-seed.json` (`/data/instances/<the loregame-state node>/creations-seed.json`), and
+  restart: at its next start `loregame-state` (game-bots 0.59.0 or later) merges each creation into
+  those it keeps (one kept already adds nothing; an amended author is never overridden), and removes
+  the file. It writes nothing else. A seed it cannot read is left in place, and logged.
+- **It names players:** the file stays on your computer and the instance's volume, never in the
+  repository (CLAUDE.md).

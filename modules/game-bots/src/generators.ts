@@ -18,7 +18,8 @@
  *   assemblato e ottenuto 1x <item>!"; "Hai duplicato <item>!". It may end in a reward, "Hai
  *   ottenuto <n>₭!". `GenerationWatch` pairs it with the confirmation it answers: by the name it
  *   repeats, or, for a story or an item made usable, which name nothing, the oldest waiting in its
- *   chat.
+ *   chat. The outcome takes from its confirmation what it does not say: the name of an item made
+ *   usable, a story's text (#20).
  *
  * Each generator used is one of its kind consumed: "un generatore di oggetti" … (`GENERATORS`).
  */
@@ -44,6 +45,8 @@ export interface GenerationAsked {
   kind: GeneratedKind;
   /** What it names (an item, a guardian, a season); none for a story. */
   name: string | null;
+  /** A story's text, as its confirmation recites it (#20); none for another kind. */
+  text: string | null;
   /** Coins it costs (equipment), 0 else. */
   cost: number;
 }
@@ -81,6 +84,19 @@ function itemOf(m: RegExpExecArray, at: number): Omit<Listed, 'qty'> {
   };
 }
 
+/**
+ * A story's text, as its confirmation recites it after its colon ("… che recita: <text>", "… per la
+ * stagione <name>: <text>"), without a question closing it; none if it recites nothing.
+ */
+function storyText(text: string): string | null {
+  const m =
+    /^Stai per (?:generare una (?:nuova )?storia.*? che recita|aggiungere una storia per la stagione .+?):\s*([\s\S]*)$/u.exec(
+      text
+    );
+  const recited = (m?.[1] ?? '').replace(/\s*Sei sicuro\?\s*$/u, '').trim();
+  return recited === '' ? null : recited;
+}
+
 /** The confirmation `raw` is, if one (its first line: a story's text follows). */
 export function parseGenerationAsked(raw: string): GenerationAsked | undefined {
   const text = raw.normalize('NFC').trim();
@@ -88,29 +104,29 @@ export function parseGenerationAsked(raw: string): GenerationAsked | undefined {
   if (
     (m = /^Stai per generare l'oggetto (.+?)(?: per la stagione .+)?\. Sei sicuro\?$/su.exec(text))
   )
-    return { kind: 'item', name: m[1] as string, cost: 0 };
+    return { kind: 'item', name: m[1] as string, text: null, cost: 0 };
   if ((m = /^Stai per generare il guardiano (.+)\. Sei sicuro\?$/su.exec(text)))
-    return { kind: 'guardian', name: m[1] as string, cost: 0 };
+    return { kind: 'guardian', name: m[1] as string, text: null, cost: 0 };
   if ((m = /^Stai per generare la stagione (.+)\. Sei sicuro\?$/su.exec(text)))
-    return { kind: 'season', name: m[1] as string, cost: 0 };
+    return { kind: 'season', name: m[1] as string, text: null, cost: 0 };
   if (/^Stai per (?:generare una (?:nuova )?storia|aggiungere una storia) /u.test(text))
-    return { kind: 'story', name: null, cost: 0 };
+    return { kind: 'story', name: null, text: storyText(text), cost: 0 };
   if ((m = /^Stai per rendere usabile l'oggetto (.+?)\. /su.exec(text)))
-    return { kind: 'utility', name: m[1] as string, cost: 0 };
+    return { kind: 'utility', name: m[1] as string, text: null, cost: 0 };
   if (
     (m =
       /^Stai per assemblare l'equipaggiamento (.+?)\. L'assemblaggio consuma il generatore e (\d[\d.]*) ?₭\./su.exec(
         text
       ))
   )
-    return { kind: 'equipment', name: m[1] as string, cost: num(m[2] as string) };
+    return { kind: 'equipment', name: m[1] as string, text: null, cost: num(m[2] as string) };
   if (
     (m =
       /^Stai per duplicare (?:l'equipaggiamento (.+)|un equipaggiamento assemblato) dal tuo inventario\./su.exec(
         text
       ))
   )
-    return { kind: 'blueprint', name: m[1] ?? null, cost: 0 };
+    return { kind: 'blueprint', name: m[1] ?? null, text: null, cost: 0 };
   return undefined;
 }
 
@@ -186,6 +202,8 @@ export interface PlayerGenerated extends Generated {
   owner: boolean;
   /** Coins it cost beside its generator, as its confirmation said. */
   cost: number;
+  /** A story's text, as its confirmation recited it (#20); none for another kind. */
+  text: string | null;
 }
 
 /**
@@ -224,7 +242,15 @@ export class GenerationWatch {
     const i = this.waiting.findIndex(fits);
     if (i < 0) return undefined;
     const [w] = this.waiting.splice(i, 1) as [Waiting];
-    return { ...made, player: w.player, owner: w.owner, cost: w.cost };
+    // An item made usable is named by its confirmation alone (#20).
+    return {
+      ...made,
+      name: made.name ?? (made.kind === 'utility' ? w.name : null),
+      player: w.player,
+      owner: w.owner,
+      cost: w.cost,
+      text: w.text,
+    };
   }
 }
 

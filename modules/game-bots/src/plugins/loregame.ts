@@ -745,7 +745,17 @@ const generatedEvent = z
     kind: z
       .enum(['item', 'story', 'guardian', 'season', 'utility', 'equipment', 'blueprint'])
       .describe('What its generator made: one of its kind consumed'),
-    name: z.string().nullable().describe('What it named; none for a story or an item made usable'),
+    name: z
+      .string()
+      .nullable()
+      .describe(
+        'What it named (an item made usable, the one its confirmation named); none for a story'
+      ),
+    text: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("A story's text, as its confirmation recited it (#20); none for another kind"),
     code: z
       .string()
       .nullable()
@@ -1369,6 +1379,7 @@ export const loregamePlugin: Plugin = {
                 reward: made.reward,
                 cost: made.cost,
                 removed: made.removed,
+                text: made.text,
                 answer: m.id ?? null,
                 ...old,
               },
