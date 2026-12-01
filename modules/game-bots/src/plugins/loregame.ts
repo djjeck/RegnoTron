@@ -113,7 +113,7 @@ import {
 } from '#src/places.ts';
 import { PlayerWatch } from '#src/players.ts';
 import { parseProfile } from '#src/profile.ts';
-import { parseRecipeMade, parseRecipeNeeds, parseRecipes } from '#src/recipes.ts';
+import { parseRecipeMade, parseRecipeNeeds, parseRecipes, RecipeWatch } from '#src/recipes.ts';
 import {
   type LoreAccumulo,
   LOREGAMEBOT,
@@ -743,8 +743,10 @@ const generatedEvent = z
     ...named,
     owner: z.boolean().describe('The player is the owner of the account'),
     kind: z
-      .enum(['item', 'story', 'guardian', 'season', 'utility', 'equipment', 'blueprint'])
-      .describe('What its generator made: one of its kind consumed'),
+      .enum(['item', 'story', 'guardian', 'season', 'utility', 'equipment', 'blueprint', 'recipe'])
+      .describe(
+        'What its generator made: one of its kind consumed; a recipe (`/generaricetta`, game-bots 0.62.0)'
+      ),
     name: z
       .string()
       .nullable()
@@ -755,12 +757,22 @@ const generatedEvent = z
       .string()
       .nullable()
       .optional()
-      .describe("A story's text, as its confirmation recited it (#20); none for another kind"),
+      .describe(
+        "A story's text, as its confirmation recited it (#20); a recipe's description, as its preview gave it (#24); none for another kind"
+      ),
     code: z
       .string()
       .nullable()
-      .describe("An item's rarity, a guardian's level, a season's or a story's place"),
-    gained: listedItem.nullable().describe('The item it gave (equipment assembled, a copy)'),
+      .describe(
+        "An item's rarity, a guardian's level, a season's or a story's place, a recipe's level"
+      ),
+    gained: listedItem
+      .nullable()
+      .describe('The item it gave (equipment assembled, a copy); a recipe, the item it makes'),
+    used: z
+      .array(listedItem.extend({ qty: z.number() }))
+      .optional()
+      .describe('A recipe: what it takes, each by how many (game-bots 0.62.0)'),
     reward: z.number().describe('Coins it gave'),
     cost: z.number().describe('Coins it cost beside its generator'),
     removed: z
@@ -1085,6 +1097,36 @@ export const loregamePlugin: Plugin = {
     };
     const purchases = new PurchaseWatch();
     const generations = new GenerationWatch();
+    /** The recipes being created (#24): each preview, its edits, until its outcome. */
+    const recipesMade = new RecipeWatch();
+    /** A recipe created (#24): its preview's author, by the name it gives them. */
+    const recipeCreated = (m: Inbound): void => {
+      const r = recipesMade.created(m, m.time);
+      if (r === undefined) return;
+      const self = chat.self();
+      const owner = self !== undefined && r.player.toLowerCase() === self.toLowerCase();
+      const { qty: _, ...gained } = r.made;
+      publish(
+        GENERATED_EVENT,
+        {
+          chat: m.chat,
+          player: r.player,
+          owner,
+          kind: 'recipe',
+          name: r.name,
+          code: r.made.rarity,
+          gained,
+          used: r.used,
+          reward: 0,
+          cost: r.cost,
+          removed: null,
+          text: r.story,
+          answer: m.id ?? null,
+          ...(m.playback ? { playback: true } : {}),
+        },
+        m.time
+      );
+    };
     /**
      * A shop listing (§5.12), published for the player it names, at `t`; and the purchase its edit
      * back from a confirmation tells, the item `✅`.
@@ -1375,6 +1417,8 @@ export const loregamePlugin: Plugin = {
               : undefined
             : (players.whose(m.chat, m.replyTo, self) ??
               (isPrivate(m) ? { player: self ?? '', owner: true } : undefined));
+        // A recipe being created: its preview kept (an edit replaces it), created at its outcome.
+        if (!recipesMade.preview(m, m.time)) recipeCreated(m);
         if (asker === undefined || !generations.asked(m, asker, m.time)) {
           const made = generations.answer(m, m.time);
           if (made !== undefined && (made.owner || made.player !== ''))
@@ -1506,6 +1550,8 @@ export const loregamePlugin: Plugin = {
       if (m.own === true || m.senderUsername?.toLowerCase() !== LOREGAMEBOT.toLowerCase()) return;
       listed(m, chat.self());
       shop(m, chat.self(), m.edited ?? m.time);
+      // A recipe's preview, edited while its buttons are pressed (#24): the last version counts.
+      recipesMade.preview(m, m.edited ?? m.time);
       const menu = parseSkillMenu(m.text);
       const of = menu === undefined ? undefined : answerTo(m, SKILLS_COMMAND, chat.self());
       if (menu === undefined || of === undefined) return;

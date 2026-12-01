@@ -798,9 +798,19 @@ Scrivi /ricetta <nome ricetta> per vedere quali oggetti ti mancano per una certa
 - **A recipe made** is the same command with nothing lacking: `@bob, prendi in mano:`, the items it
   takes, each with its count, a story (`e …`), and `Ottieni: <item> [<rarity>]!`. It costs nothing
   and names no recipe [M: 7 of 7]. A recipe can be made again (one player made one twice in six
-  seconds). `/generaricetta`, which creates a recipe, previews it the same way after its command
-  repeated, with `Ottieni: 1x …` and `Costo: <n>₭`: not read (it creates, through buttons, and moves
-  nothing yet).
+  seconds). `/generaricetta` creates a recipe (read since game-bots 0.62.0, #24): an ingredient
+  menu, edited in place as its buttons are pressed (ending `Ingredienti confermati (n/7).`, not
+  read), three prompts (the product's name, the recipe's, its description), then a **preview**
+  replying to the command, which may be edited too: `/ricetta <name>`, then a recipe made's shape
+  (`@<p>, prendi in mano:`, the ingredients, the description `e …`, `Ottieni: 1x <product> [L<n>]!`)
+  and `Costo: <c>₭` (always 5·n·(n+1) for n ingredients [M]). Its **ending**:
+  `La tua idea si materializza... hai creato la ricetta <name>! Hai consumato <c>₭.`, or
+  `Devi avere almeno <c> ₭!`, a cancellation, or nothing (its buttons expired). The parser keeps
+  each chat's previews, the last version of each, and at an ending of the same name and cost within
+  15 minutes publishes `loregame.generated` of kind `recipe` (`name`, `code` its level, `text` its
+  description, `gained` the product, `used` the ingredients, `cost`), by the preview's `@<p>`: never
+  by whoever answered the prompts, which in the group the bot sometimes took from another player. A
+  recipe made later recites its description exactly (§6.6).
 
 Over the exports, `npm run lore-check` reads all 53 lists, 34 answers and 7 recipes made; the game
 had 4 recipes, and each one made is known by the items it took. **`loregame.recipes`** carries a
@@ -1298,6 +1308,9 @@ content, each piece credited to the player who made it.
   and no seed or replay overrides it. Checking a proof is the caller's: the state takes the
   amendment as given. Like a seed, it is handed to the state directly, not through the event log:
   its announcement is what the log keeps of it.
+- **A recipe** (since game-bots 0.62.0, #24) is a creation of kind `recipe`: its `name`, `code` its
+  level, `text` its description, and `gives`, the item it makes, which a consumer credits to the
+  recipe's author when no creation of that item accounts for it.
 - **Reads:** `state.creations({ player?, kind?, name?, text?, since? })`, the earliest first, by a
   player (a username in any case, or an id); `state.creation({ id? | kind + name | kind + text })`,
   one. **`loregame-state.created`** announces each new one, from live news alone.
@@ -1375,7 +1388,11 @@ its creation spoils the wait for it to drop; at its discovery, it is in the game
   named), `chat` and `message` (the bot's answer, or its listing). Items are kept by their exact
   name, recipes by theirs (else, unknown, the item they gave's); the earliest discovery wins, so a
   replay out of order keeps the first. A discoverer known by username alone gets their id when an
-  event links the two (§6.3).
+  event links the two (§6.3). `place` (since 0.62.0, #24): the game's place it happened at, a drop's
+  turn's own, else the player's `location` as the state knew it then; none if not known. It cannot
+  be worked out later: a player's place moves at their next turn.
+- **A craft's recipe** is the one the recipes listed tell (`recipeMadeOf`), else (since 0.62.0) the
+  recipe created whose description the craft recites exactly.
 - **The season** bounds it, as the creations (§6.4): one before `season_start` is not kept, and a
   new start drops those before it.
 - **Reads:** `state.discoveries({ kind?, since?, player? })`, the earliest first, each discoverer by

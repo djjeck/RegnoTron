@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { parseRecipeMade, parseRecipeNeeds, parseRecipes } from './recipes.ts';
+import {
+  parseRecipeCreated,
+  parseRecipeMade,
+  parseRecipeNeeds,
+  parseRecipePreview,
+  parseRecipes,
+  RECIPE_WAIT_MS,
+  RecipeWatch,
+} from './recipes.ts';
 
 // Invented recipes and items; the bot's own words are the game's.
 const HINT =
@@ -125,5 +133,71 @@ describe('the recipes', () => {
     ).toBeUndefined();
     expect(parseRecipeMade(MADE.replace('- una pentola', 'una pentola'))).toBeUndefined();
     expect(parseRecipeMade('@bob, prendi in mano:\n\nOttieni: un sasso [B1]!')).toBeUndefined();
+  });
+});
+
+describe('a recipe being created (/generaricetta, #24)', () => {
+  const PREVIEW = [
+    '/ricetta La zuppa 🍲',
+    '',
+    '@bob, prendi in mano:',
+    '- una pentola [B1] x1',
+    '- un mestolo bucato 🥄 [B2] x2',
+    '- una rapa [B1] x1',
+    '',
+    'e mescoli piano, finché il mestolo non si scioglie.',
+    '',
+    'Ottieni: 1x Il brodo cosmico 🍲 [L2]!',
+    '',
+    'Costo: 60₭',
+  ].join('\n');
+  const DONE =
+    'La tua idea si materializza... hai creato la ricetta La zuppa 🍲! Hai consumato 60₭.';
+
+  it('reads the preview: its name, author, ingredients, product, story and cost', () => {
+    expect(parseRecipePreview(PREVIEW)).toEqual({
+      name: 'La zuppa 🍲',
+      player: 'bob',
+      used: [
+        { item: 'una pentola', qty: 1, rarity: 'B1', tags: [], level: null },
+        { item: 'un mestolo bucato 🥄', qty: 2, rarity: 'B2', tags: [], level: null },
+        { item: 'una rapa', qty: 1, rarity: 'B1', tags: [], level: null },
+      ],
+      made: { item: 'Il brodo cosmico 🍲', qty: 1, rarity: 'L2', tags: [], level: null },
+      story: 'e mescoli piano, finché il mestolo non si scioglie.',
+      cost: 60,
+    });
+    expect(parseRecipePreview(PREVIEW.replace('Costo: 60₭', 'Costo: 1.000 ₭'))?.cost).toBe(1000);
+    // A recipe made is no preview, nor a preview without its cost or its /ricetta line.
+    expect(parseRecipePreview(PREVIEW.split('\n').slice(2, -2).join('\n'))).toBeUndefined();
+    expect(parseRecipePreview(PREVIEW.replace('Costo: 60₭', 'Ciao'))).toBeUndefined();
+    expect(parseRecipePreview(PREVIEW.replace('/ricetta La zuppa 🍲', 'La zuppa'))).toBeUndefined();
+    expect(parseRecipePreview(PREVIEW.replace('Ottieni: 1x', 'Ricevi'))).toBeUndefined();
+    // Its outcome: the name and cost.
+    expect(parseRecipeCreated(DONE)).toEqual({ name: 'La zuppa 🍲', cost: 60 });
+    expect(parseRecipeCreated('Devi avere almeno 60 ₭!')).toBeUndefined();
+  });
+
+  it('creates a recipe at its outcome, from its preview’s last version', () => {
+    const w = new RecipeWatch();
+    const chat = '-1001';
+    expect(w.preview({ chat, text: 'Operazione annullata.' }, 0)).toBe(false);
+    expect(w.preview({ chat, text: PREVIEW.replace('una rapa', 'una carota') }, 0)).toBe(true);
+    // Edited while its buttons are pressed: the last version counts.
+    expect(w.preview({ chat, text: PREVIEW }, 1_000)).toBe(true);
+    // Another chat's outcome, or another cost: not this one.
+    expect(w.created({ chat: '-2002', text: DONE }, 2_000)).toBeUndefined();
+    expect(w.created({ chat, text: DONE.replace('60₭', '100₭') }, 2_000)).toBeUndefined();
+    expect(w.created({ chat, text: 'Hai ottenuto un sasso [B1]!' }, 2_000)).toBeUndefined();
+    expect(w.created({ chat, text: DONE }, 3_000)).toMatchObject({
+      name: 'La zuppa 🍲',
+      player: 'bob',
+      used: [{ item: 'una pentola' }, { item: 'un mestolo bucato 🥄' }, { item: 'una rapa' }],
+    });
+    // Created once.
+    expect(w.created({ chat, text: DONE }, 4_000)).toBeUndefined();
+    // A preview refused or cancelled: forgotten after the wait.
+    w.preview({ chat, text: PREVIEW }, 10_000);
+    expect(w.created({ chat, text: DONE }, 10_000 + RECIPE_WAIT_MS + 1)).toBeUndefined();
   });
 });

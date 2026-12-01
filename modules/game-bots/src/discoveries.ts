@@ -35,6 +35,13 @@ export const itemDiscoverySchema = z.object({
   via: z.enum(DISCOVERY_VIA).describe('How: a drop, a level-up, an inventory, a craft'),
   chat: z.string().nullable().describe('Where'),
   message: z.string().nullable().describe("The bot's message that told it"),
+  place: z
+    .object({ name: z.string(), code: z.string() })
+    .nullable()
+    .optional()
+    .describe(
+      "The game's place it happened at (#24): a drop's turn's, else the player's as the state knew it then; none if not known"
+    ),
 });
 export type ItemDiscovery = z.infer<typeof itemDiscoverySchema>;
 

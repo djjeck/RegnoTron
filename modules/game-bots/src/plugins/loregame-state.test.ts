@@ -3739,3 +3739,49 @@ describe('who discovered what (#22), kept by 0.60', () => {
     await migrated.core.stop();
   });
 });
+
+describe('a recipe created in the group, read through the parser (#24)', () => {
+  it('is a creation of its preview’s author, edited, at its outcome; the item it gives too', async () => {
+    const run = await bootState(path.join(dir, 'recipe-created'), { group: true, ids: true });
+    const asked = await run.group('bob', '/generaricetta', { senderId: '2000' });
+    const preview = (story: string) =>
+      [
+        '/ricetta La zuppa 🍲',
+        '',
+        '@bob, prendi in mano:',
+        '- una pentola [B1] x1',
+        '- una rapa [B1] x1',
+        '- un mestolo [B1] x1',
+        '',
+        story,
+        '',
+        'Ottieni: 1x Il brodo cosmico 🍲 [L2]!',
+        '',
+        'Costo: 60₭',
+      ].join('\n');
+    const id = await run.group('LoreGameBot', preview('e mescoli.'), { replyTo: asked });
+    // Edited while its buttons are pressed: the last version counts.
+    await run.edit(id, preview('e mescoli piano.'), { replyTo: asked, time: run.clock.now() });
+    run.clock.advance(MIN);
+    await run.group(
+      'LoreGameBot',
+      'La tua idea si materializza... hai creato la ricetta La zuppa 🍲! Hai consumato 60₭.'
+    );
+    expect(run.of('loregame.generated')).toMatchObject([
+      {
+        kind: 'recipe',
+        name: 'La zuppa 🍲',
+        playerName: 'bob',
+        text: 'e mescoli piano.',
+        cost: 60,
+      },
+    ]);
+    expect(run.read('creation', { kind: 'recipe', name: 'La zuppa 🍲' })).toMatchObject({
+      code: 'L2',
+      gives: 'Il brodo cosmico 🍲',
+      text: 'e mescoli piano.',
+      author: { playerName: 'bob', playerId: '2000' },
+    });
+    await run.core.stop();
+  });
+});

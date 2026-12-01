@@ -133,3 +133,86 @@ export function parseRecipeMade(raw: string): RecipeMade | undefined {
   const story = paras.slice(1, -1).join('\n\n').trim();
   return { player: head[1] as string, used, made, story: story === '' ? null : story };
 }
+
+/**
+ * A recipe being created (`/generaricetta`, #24): its preview, replying to the command, with its
+ * buttons; the made recipe's shape after a `/ricetta <name>` line, and its cost. The bot may edit it
+ * while its buttons are pressed; the last version counts.
+ */
+export interface RecipePreview {
+  /** The recipe's name, as its `/ricetta` line gives it. */
+  name: string;
+  /** Its author, as the preview names them. */
+  player: string;
+  used: Listed[];
+  /** What it gives, its rarity the recipe's level (`L<n>`). */
+  made: Listed;
+  /** Its description, the story a recipe made recites (`e …`); none if none. */
+  story: string | null;
+  /** Its cost in coins (₭), beside its generator. */
+  cost: number;
+}
+
+const PREVIEW = /^\/ricetta (.+)$/u;
+const COST = /^Costo: ([\d.]+) ?₭$/u;
+const CREATED =
+  /^La tua idea si materializza\.\.\. hai creato la ricetta (.+)! Hai consumato ([\d.]+) ?₭\.?$/su;
+const coins = (s: string): number => Number(s.replace(/\./gu, ''));
+
+/** The preview `raw` is, if a recipe's being created: its name, author, ingredients, product, story, cost. */
+export function parseRecipePreview(raw: string): RecipePreview | undefined {
+  const paras = raw
+    .normalize('NFC')
+    .trim()
+    .split(/\n\s*\n/u);
+  const head = PREVIEW.exec(paras[0] ?? '');
+  const cost = COST.exec(paras.at(-1) ?? '');
+  if (head === null || cost === null || paras.length < 4) return undefined;
+  const made = parseRecipeMade(paras.slice(1, -1).join('\n\n'));
+  if (made === undefined) return undefined;
+  return { name: (head[1] as string).trim(), ...made, cost: coins(cost[1] as string) };
+}
+
+/** The recipe created, if `raw` is its outcome: its name and what it cost. */
+export function parseRecipeCreated(raw: string): { name: string; cost: number } | undefined {
+  const m = CREATED.exec(raw.normalize('NFC').trim());
+  return m === null ? undefined : { name: (m[1] as string).trim(), cost: coins(m[2] as string) };
+}
+
+/** How long after its preview a recipe's outcome may come (its buttons pressed). */
+export const RECIPE_WAIT_MS = 15 * 60_000;
+
+/**
+ * The recipes being created (#24): each chat's previews, the latest version of each (an edit
+ * replaces it), until its outcome names it (same name, same cost) within `RECIPE_WAIT_MS`, when the
+ * recipe is created; a preview with no outcome (refused, cancelled, expired) is forgotten.
+ */
+export class RecipeWatch {
+  private previews: (RecipePreview & { chat: string; t: number })[] = [];
+
+  /** A message of the bot's at `t`: kept if it is a preview; true if so. */
+  preview(m: { chat: string; text: string }, t: number): boolean {
+    const p = parseRecipePreview(m.text);
+    if (p === undefined) return false;
+    this.previews = this.previews.filter(
+      (x) => t - x.t <= RECIPE_WAIT_MS && !(x.chat === m.chat && x.name === p.name)
+    );
+    this.previews.push({ ...p, chat: m.chat, t });
+    return true;
+  }
+
+  /** A message of the bot's at `t`: the recipe it creates, with its preview, if it is its outcome. */
+  created(m: { chat: string; text: string }, t: number): RecipePreview | undefined {
+    const c = parseRecipeCreated(m.text);
+    if (c === undefined) return undefined;
+    this.previews = this.previews.filter((x) => t - x.t <= RECIPE_WAIT_MS);
+    const i = this.previews.findLastIndex(
+      (x) => x.chat === m.chat && x.name === c.name && x.cost === c.cost && x.t <= t
+    );
+    if (i < 0) return undefined;
+    const [{ chat: _, t: __, ...p }] = this.previews.splice(i, 1) as [
+      RecipePreview & { chat: string; t: number },
+    ];
+    return p;
+  }
+}

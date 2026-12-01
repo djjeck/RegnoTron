@@ -1877,6 +1877,7 @@ describe('who discovered what (#22)', () => {
       via: 'drop',
       chat: '-1001',
       message: '9',
+      place: null,
     });
     expect(s.discoveries.items['una pigna']).toMatchObject({
       by: { id: null, name: 'dave' },
@@ -1967,6 +1968,7 @@ describe('who discovered what (#22)', () => {
         by: { id: null, name: 'bob' },
         chat: '-1001',
         message: '2',
+        place: null,
         recipe: 'La zuppa',
         item: 'il brodo',
         rarity: 'L1',
@@ -2018,6 +2020,7 @@ describe('who discovered what (#22)', () => {
           via: 'drop',
           chat: '-1001',
           message: '9',
+          place: null,
         },
       },
     ]);
@@ -2025,5 +2028,102 @@ describe('who discovered what (#22)', () => {
     expect(
       announce(after, reduce(after, again), again).filter((a) => a.type === 'discovery')
     ).toEqual([]);
+  });
+});
+
+describe('a recipe created, and where each discovery happened (#24)', () => {
+  const MIN = 60_000;
+  const ev = (type: string, min: number, payload: Record<string, unknown>): BusEvent =>
+    ({
+      type: `loregame.${type}`,
+      t: T + min * MIN,
+      chat: '-1001',
+      owner: false,
+      ...payload,
+    }) as unknown as BusEvent;
+  const PLACE = { name: 'Il Bosco Inventato', code: 'B1' };
+  const turn = (min: number, item: string, place?: typeof PLACE) =>
+    ev('playerTurn', min, {
+      playerName: 'bob',
+      playerId: '2000',
+      command: '/avventura',
+      outcome: {
+        bot: 'LoreGameBot',
+        kind: 'gain',
+        item,
+        rarity: 'B1',
+        tags: [],
+        ...(place === undefined ? {} : { place }),
+      },
+      answer: String(min),
+    });
+  const listed = (name: string) => ({ item: name, qty: 1, rarity: 'B1', tags: [], level: null });
+
+  it('keeps a drop’s place, and a listing’s from the player’s last turn', () => {
+    const s = [
+      turn(0, 'un sasso', PLACE),
+      ev('inventory', 1, {
+        playerName: 'bob',
+        playerId: '2000',
+        filter: null,
+        items: [listed('una pigna')],
+        cut: false,
+        page: null,
+        message: '9',
+      }),
+    ].reduce(reduce, initialState());
+    expect(s.discoveries.items['un sasso']?.place).toEqual(PLACE);
+    expect(s.discoveries.items['una pigna']?.place).toEqual(PLACE);
+    // A player never seen at a place: none.
+    expect(
+      reduce(initialState(), turn(0, 'un ramo')).discoveries.items['un ramo']?.place
+    ).toBeNull();
+  });
+
+  it('keeps a recipe created with what it gives, and names a craft’s recipe by its story', () => {
+    const created = ev('generated', 0, {
+      playerName: 'carol',
+      playerId: '3000',
+      kind: 'recipe',
+      name: 'La zuppa fredda 🥣',
+      code: 'L2',
+      text: 'e soffi.',
+      gained: { item: 'una ciotola sbeccata', rarity: 'L2', tags: [], level: null },
+      used: [{ ...listed('un cucchiaio'), qty: 1 }],
+      reward: 0,
+      cost: 60,
+      removed: null,
+      answer: '5',
+    });
+    const craft = ev('recipeMade', 10, {
+      playerName: 'dave',
+      playerId: '4000',
+      used: [listed('un cucchiaio')],
+      made: { ...listed('una ciotola sbeccata'), rarity: 'L2' },
+      story: 'e soffi.',
+      answer: '11',
+    });
+    const s = [created, craft].reduce(reduce, initialState());
+    expect(creationsOf(s, { kind: 'recipe' })).toMatchObject([
+      {
+        name: 'La zuppa fredda 🥣',
+        code: 'L2',
+        text: 'e soffi.',
+        gives: 'una ciotola sbeccata',
+        author: { playerId: '3000' },
+      },
+    ]);
+    expect(s.discoveries.recipes['La zuppa fredda 🥣']).toMatchObject({
+      recipe: 'La zuppa fredda 🥣',
+      item: 'una ciotola sbeccata',
+      story: 'e soffi.',
+      by: { id: '4000' },
+    });
+    // A story no recipe created recites: by the item it gave.
+    const other = reduce(s, { ...craft, t: T + 20 * MIN, story: 'e basta.' } as BusEvent);
+    expect(Object.keys(other.discoveries.recipes)).toEqual([
+      'La zuppa fredda 🥣',
+      'una ciotola sbeccata',
+    ]);
   });
 });

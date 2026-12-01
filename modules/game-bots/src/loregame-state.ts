@@ -1894,6 +1894,7 @@ const creationEventSchema = z.looseObject({
   text: z.string().nullable().optional(),
   chat: z.string().optional(),
   answer: z.string().nullable().optional(),
+  gained: z.object({ item: z.string() }).nullable().optional(),
 });
 const seededSchema = creationSchema.pick({
   kind: true,
@@ -1969,6 +1970,7 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
     source: 'live',
     author: { id, name, via: 'seen' },
     history: [],
+    ...(g.data.kind === 'recipe' ? { gives: g.data.gained?.item ?? null } : {}),
   };
   return keep(withCreation(state.creations, c));
 }
@@ -2009,6 +2011,7 @@ function reduceDiscoveries(state: LoreState, e: BusEvent): LoreState {
     by: { id, name },
     chat: typeof e['chat'] === 'string' && e['chat'] !== '' ? e['chat'] : null,
     message: typeof message === 'string' ? message : null,
+    place: placeOfEvent(state, e, id),
   };
   let next = withItemsFound(state.discoveries, items, found);
   if (e.type === RECIPE_MADE_EVENT) {
@@ -2016,13 +2019,49 @@ function reduceDiscoveries(state: LoreState, e: BusEvent): LoreState {
     if (r.success)
       next = withRecipeFound(next, {
         ...found,
-        recipe: recipeMadeOf(state, r.data.used, r.data.made) ?? null,
+        recipe:
+          recipeMadeOf(state, r.data.used, r.data.made) ??
+          recipeByStory(state, typeof e['story'] === 'string' ? e['story'] : null),
         item: r.data.made.item,
         rarity: r.data.made.rarity,
         story: typeof e['story'] === 'string' && e['story'] !== '' ? e['story'] : null,
       });
   }
   return keep(next);
+}
+
+/**
+ * Where an event happened, in the game (#24): a turn's own place; else the player's place as the
+ * state knew it then (their `location`, the latest turn's, kept before this step); none if not known.
+ */
+function placeOfEvent(
+  state: LoreState,
+  e: BusEvent,
+  id: string | null
+): { name: string; code: string } | null {
+  const o = e.type === TURN_EVENT || e.type === PLAYER_TURN_EVENT ? outcomeOf(e) : undefined;
+  const p = o?.place as { name?: unknown; code?: unknown } | undefined;
+  if (typeof p?.name === 'string' && typeof p.code === 'string')
+    return { name: p.name, code: p.code };
+  const key = id === null ? undefined : keyIn(state, id);
+  const loc = key === undefined ? undefined : state.players[key]?.stats['location']?.value;
+  const v = loc as { name?: unknown; code?: unknown } | undefined;
+  return typeof v?.name === 'string' && typeof v.code === 'string'
+    ? { name: v.name, code: v.code }
+    : null;
+}
+
+/**
+ * The recipe a craft recites the story of (#24): the season's recipe created with that exact
+ * description, when no listed recipe tells it; none if none, or several.
+ */
+function recipeByStory(state: LoreState, story: string | null): string | null {
+  if (story === null || story.trim() === '') return null;
+  const text = story.trim();
+  const fits = Object.values(state.creations).filter(
+    (c) => c.kind === 'recipe' && c.name !== null && c.text?.trim() === text
+  );
+  return fits.length === 1 ? (fits[0]?.name ?? null) : null;
 }
 
 /** The items an event puts in a player's hands, or shows there, and how: a discovery's. */

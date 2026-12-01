@@ -316,6 +316,11 @@ later, from an owner's correction or a proof a consumer checked; each change is 
 live news, and `loregame-state.creationAmended` each amendment. A seed of the exports'
 (tools/creations-seed, `creations-seed.json` in its store) reaches it back before the live log.
 
+It reads **`/generaricetta`** (since 0.62.0, #24): a recipe created is a creation of kind `recipe`
+(its name, level, description, and `gives`, the item it makes), by the author its preview names,
+accepted at its outcome, the preview's edits read. Each discovery keeps its `place` too, and a
+craft's recipe is named by its story when the recipes listed do not tell it.
+
 It keeps **who discovered what** this season (the section `discoveries`, docs/game-bots.md §6.6,
 since 0.61.0): each item's first drop for anyone, first sighting in an inventory listing, or first
 craft, and each recipe's first craft, with the item it gave and its story (the bot's `e …` line),

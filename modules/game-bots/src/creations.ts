@@ -30,6 +30,8 @@ export const CREATION_KINDS = [
   'utility',
   'equipment',
   'blueprint',
+  // A recipe created (`/generaricetta`, #24): its name, its description as `text`, what it gives.
+  'recipe',
 ] as const;
 export type CreationKind = (typeof CREATION_KINDS)[number];
 
@@ -52,7 +54,15 @@ export const creationSchema = z.object({
     .string()
     .nullable()
     .describe("An item's rarity, a guardian's level, a season's code, a story's place"),
-  text: z.string().nullable().describe("A story's text, as its confirmation recited it"),
+  text: z
+    .string()
+    .nullable()
+    .describe("A story's text, as its confirmation recited it; a recipe's description (#24)"),
+  gives: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('A recipe: the item it makes, credited to its author (#24); none for another kind'),
   at: z.string().describe('When it was made (an amendment that says none: when amended)'),
   chat: z.string().nullable().describe("Its outcome's chat; none if not seen"),
   message: z
