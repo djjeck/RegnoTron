@@ -25,9 +25,21 @@ for the overview.
   it before writing anything that parses the bot.
 - [docs/game-bots.md](docs/game-bots.md): the other game bots, their turns and rests.
 - Each module's README.
-- The shell's docs, in the submodule: `vendor/MegaBotTron1999/docs/bot-os.md` (the principles and
-  decisions; D49 is the module format) and `vendor/MegaBotTron1999/docs/bot-os-api.md` (the plugin
-  API). Check every design choice against them.
+- **The shell's plugin guide, first, before writing or changing a plugin:**
+  `vendor/MegaBotTron1999/docs/plugin-guide.md`, the rules in one page, each with its decision. It
+  ships with the shell's 0.1.103, past this repository's pin (see "The shell" below), so until the
+  pin reaches it, read it at
+  <https://github.com/djjeck/megabottron1999/blob/v0.1.103/docs/plugin-guide.md>. Its hard rules:
+  - State derived from the event log is a fold kept in the store, caught up from its cursor
+    (`foldLog`, the shell's D224), never the log read again; bump its version when `apply` changes.
+  - `ctx.events.read` without `since` is a one-time backfill at start, never in a read, an action, a
+    timer or an event's handler (the shell counts each one in Costs and warns: D225).
+  - A read answers at once from memory; nothing slow runs on the main thread; long work is a job.
+  - Reconcile by the log's cursor, never by a record's time; an event with `playback` is applied,
+    never acted on.
+- The shell's reference, in the submodule: `vendor/MegaBotTron1999/docs/bot-os.md` (the principles
+  and decisions; D49 is the module format) and `vendor/MegaBotTron1999/docs/bot-os-api.md` (the
+  plugin API). Check every design choice against them.
 
 ### Validate after every edit
 
