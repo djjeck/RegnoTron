@@ -1,5 +1,6 @@
 import { ircPlugin } from '@megabottron1999/connectors/plugins/irc.ts';
-import { IRC_CONFIG, IRC_SECRETS } from '@megabottron1999/connectors/test/irc.ts';
+import { ZNC_LOGIN_DOC } from '@megabottron1999/connectors/plugins/irc-login.ts';
+import { IRC_CONFIG, ZNC_PASSWORD } from '@megabottron1999/connectors/test/irc.ts';
 import { type TransportEvents } from '@megabottron1999/connectors/transport/transport.ts';
 import {
   type BusEvent,
@@ -9,9 +10,9 @@ import {
   MemoryEventLog,
   type OutboxHandle,
   parseManifest,
+  Stores,
   VirtualClock,
 } from '@megabottron1999/core';
-import { secretsWith } from '@megabottron1999/core/test/secrets.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -68,6 +69,8 @@ function setup(
   const log = new MemoryEventLog(
     [...logged, ...history].map(({ time, text }) => ({ type: MESSAGE_EVENT, t: time, text }))
   );
+  // The IRC node logged in already (MegaBotTron1999's D189): its ZNC password in its store.
+  new Stores(dataDir).open('irc').write(ZNC_LOGIN_DOC, { password: ZNC_PASSWORD });
   const core = new Core({
     clock,
     dataDir,
@@ -79,7 +82,6 @@ function setup(
       (more.graph ?? ((g) => g))(
         withChats(defaults, 'norelec.channel', { reads: [IRC_CONFIG.channel] })
       ),
-    secrets: secretsWith(IRC_SECRETS),
     events: log,
     record: (r) => {
       logged2.push(r as BusEvent);
@@ -203,6 +205,7 @@ describe('the norelec plugin', () => {
         // No version: a plugin's own is ignored since MegaBotTron1999 0.1.68 (D166), and a plugin
         // registered outside a module has none.
         event: 'unread',
+        '@level': 'warning',
         text: odd,
         lines: [odd],
       },

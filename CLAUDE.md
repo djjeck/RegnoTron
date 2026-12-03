@@ -26,10 +26,8 @@ for the overview.
 - [docs/game-bots.md](docs/game-bots.md): the other game bots, their turns and rests.
 - Each module's README.
 - **The shell's plugin guide, first, before writing or changing a plugin:**
-  `vendor/MegaBotTron1999/docs/plugin-guide.md`, the rules in one page, each with its decision. It
-  ships with the shell's 0.1.103, past this repository's pin (see "The shell" below), so until the
-  pin reaches it, read it at
-  <https://github.com/djjeck/megabottron1999/blob/v0.1.103/docs/plugin-guide.md>. Its hard rules:
+  [vendor/MegaBotTron1999/docs/plugin-guide.md](vendor/MegaBotTron1999/docs/plugin-guide.md), the
+  rules in one page, each with its decision. Its hard rules:
   - State derived from the event log is a fold kept in the store, caught up from its cursor
     (`foldLog`, the shell's D224), never the log read again; bump its version when `apply` changes.
   - `ctx.events.read` without `since` is a one-time backfill at start, never in a read, an action, a
@@ -89,11 +87,11 @@ formatting. Address every error before marking a sub-task complete.
   plugin's channel, as its config, and the game bots' turn commands (`/avventura`), named in each
   parser's spec (`turnCommands`, the shell's bot-os.md D70), which a shell `player` plays (README,
   "Configuration the game needs").
-- **The shell** is the submodule, pinned to a tag of MegaBotTron1999 (now `v0.1.70`, D167: a
-  sender's id and username apart; D168: the bot's people directory kept), or to a commit past it
-  when the modules need a change not tagged yet. Never edit it here: a change to the shell is made
-  in its repository, and the pin is bumped here (with `npm install` for the lockfile) in a commit of
-  its own.
+- **The shell** is the submodule, pinned to a tag of MegaBotTron1999 (now `v0.1.105`, D224: state a
+  fold kept in the store; D227: queries run on the live state, their answers copied), or to a commit
+  past it when the modules need a change not tagged yet. Never edit it here: a change to the shell
+  is made in its repository, and the pin is bumped here (with `npm install` for the lockfile) in a
+  commit of its own.
 - **@InventoryBot is read elsewhere:** its parser plugin, `inventorybot`, and its grammar live in
   [InventoryBotTron](https://github.com/djjeck/InventoryBotTron); nothing here imports it.
 - A module's version lives only in its module version, bumped in its commit; nothing is tagged.

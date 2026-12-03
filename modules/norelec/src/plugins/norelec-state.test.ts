@@ -156,6 +156,8 @@ describe('the norelec-state node', () => {
         read: () => undefined,
         list: () => [],
         delete: () => undefined,
+        info: () => undefined,
+        limit: () => ({ file: 0, total: 0, used: 0, shared: 0, free: 0 }),
       },
     };
     for (const m of MIGRATIONS) m(store);

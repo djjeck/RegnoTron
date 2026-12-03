@@ -34,7 +34,7 @@ describe('the loregame-state node', () => {
     expect(plugins).toEqual([loregameStatePlugin]);
     const m = parseManifest(loregameStatePlugin.manifest);
     expect(m.id).toBe('loregame-state');
-    expect(m.kinds).toEqual(['stats']);
+    expect(m.kinds).toEqual(['state']);
     expect(m.inputs).toMatchObject({
       events: { type: 'events', namespace: 'loregame' },
       // The parser a shell player's sends are handed to (MegaBotTron1999's D141).
