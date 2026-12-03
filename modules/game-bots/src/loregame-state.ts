@@ -848,7 +848,7 @@ export const stateSchema = z.object({
       "Who created what this season (#20), by id (the outcome's `<chat>/<message>`): each thing a generator made, its author"
     ),
   discoveries: discoveriesSchema.describe(
-    "Who discovered what this season (#22): each item's first drop, inventory sighting or craft, each recipe's first craft"
+    "Who discovered what this season (#22): each item's first owner (its first drop, inventory sighting, craft, purchase or gift), each recipe's first craft"
   ),
   health: healthSchema.describe("The bot's health: whether it is answering now"),
 });
@@ -1978,8 +1978,9 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
 /**
  * Who discovered what this season (#22, src/discoveries.ts): an item's first drop for anyone (a
  * turn's gain, what a used item found, a level-up's reward), its first sighting in an inventory
- * listing, its first craft; a recipe's first craft, with the item it gave and its story. Before the
- * season's start, none; a new start drops those before it.
+ * listing, its first craft, its first purchase (the buyer's) or gift (the giver's): its first owner;
+ * a recipe's first craft, with the item it gave and its story. Before the season's start, none; a
+ * new start drops those before it.
  */
 function reduceDiscoveries(state: LoreState, e: BusEvent): LoreState {
   const keep = (discoveries: Discoveries): LoreState =>
@@ -2031,6 +2032,48 @@ function reduceDiscoveries(state: LoreState, e: BusEvent): LoreState {
 }
 
 /**
+ * The discoveries with each item an inventory the state keeps holds found by its holder, at the time
+ * the state last set it (the migration to 0.63.0): the earliest ownership the state still knows of
+ * (`date` is when a holding was last set, so its owner held it by then, if not earlier), this
+ * season's alone. The earlier record wins, so a holding set later changes nothing. How: the
+ * holding's own way, a purchase's, a level-up's, a craft's or a drop's, else `inventory`; where:
+ * none, the state kept none. A gift's receiver holds it too, by then: a holding of theirs counts as
+ * an inventory's.
+ */
+export function ownedFound(s: LoreState): Discoveries {
+  const since = s.season.since;
+  const from = since === null ? Number.NEGATIVE_INFINITY : Date.parse(since);
+  const viaOf = (v: Holding['via']): DiscoveryVia =>
+    v === 'purchase' || v === 'level-up' || v === 'drop'
+      ? v
+      : v === 'recipe'
+        ? 'craft'
+        : v === 'used'
+          ? 'drop'
+          : 'inventory';
+  const owners: { inv: Inventory; by: { id: string | null; name: string | null } }[] = [
+    { inv: s.inventory, by: { id: s.owner.id, name: s.owner.name } },
+    ...Object.entries(s.players).map(([key, p]) => ({
+      inv: p.inventory,
+      by: isId(key) ? { id: key, name: p.name } : { id: null, name: key },
+    })),
+  ];
+  let next = s.discoveries;
+  for (const { inv, by } of owners)
+    for (const [item, h] of Object.entries(inv.items)) {
+      if (h.date === null || !(Date.parse(h.date) >= from)) continue;
+      next = withItemsFound(next, [{ item, via: viaOf(h.via) }], {
+        at: h.date,
+        by,
+        chat: null,
+        message: null,
+        place: null,
+      });
+    }
+  return next;
+}
+
+/**
  * Where an event happened, in the game (#24): a turn's own place; else the player's place as the
  * state knew it then (their `location`, the latest turn's, kept before this step); none if not known.
  */
@@ -2064,10 +2107,22 @@ function recipeByStory(state: LoreState, story: string | null): string | null {
   return fits.length === 1 ? (fits[0]?.name ?? null) : null;
 }
 
-/** The items an event puts in a player's hands, or shows there, and how: a discovery's. */
+/**
+ * The items an event shows a player owns, and how: a discovery's, its first owner's. A purchase is
+ * the buyer's; a gift, the giver's (the event's player), who owned it already. A shop's listing owns
+ * nothing for anyone.
+ */
 function discoveredIn(e: BusEvent): { item: string; via: DiscoveryVia }[] {
   const of = (items: readonly { item: string }[], via: DiscoveryVia) =>
     items.map(({ item }) => ({ item, via }));
+  if (e.type === PURCHASE_EVENT) {
+    const b = purchaseSchema.safeParse(e);
+    return b.success ? of([b.data], 'purchase') : [];
+  }
+  if (e.type === GIFT_EVENT) {
+    const g = giftSchema.safeParse(e).data;
+    return g?.kind === 'item' && g.item !== undefined ? of([{ item: g.item }], 'gift') : [];
+  }
   if (e.type === TURN_EVENT || e.type === PLAYER_TURN_EVENT) return of(turnGains(e), 'drop');
   if (e.type === USED_EVENT) return of(usedSchema.safeParse(e).data?.found ?? [], 'drop');
   if (e.type === LEVEL_UP_EVENT)

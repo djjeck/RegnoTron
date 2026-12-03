@@ -77,11 +77,13 @@
  *   announce them. A seed of the exports' (tools/creations-seed, `creations-seed` in its store) is
  *   taken at the next start. Added, empty, by the migration to 0.59.0.
  * - **Who discovered what** (#22, docs/game-bots.md §6.6, src/discoveries.ts): `discoveries`, the
- *   season's: each item's first drop for anyone, first sighting in an inventory, or first craft, and
- *   each recipe's first craft (the item it gave, its story), with who and when.
+ *   season's: each item's first owner (its first drop for anyone, sighting in an inventory, craft,
+ *   purchase, or gift, the giver's), and each recipe's first craft (the item it gave, its story),
+ *   with who and when.
  *   `state.discoveries({ kind?, since?, player? })` and `state.discovery({ kind, name })` read them;
  *   `loregame-state.discovery` announces each, from live news alone. Added, empty, by the migration
- *   to 0.61.0: a rebuild from the exports fills it.
+ *   to 0.61.0: a rebuild from the exports fills it. The migration to 0.63.0 finds each item an
+ *   inventory holds by its holder, when the state last set it, unless found earlier (`ownedFound`).
  * - **A rebuild from exports** (#21, docs/game-bots.md §6.5, src/history.ts): a history in its store
  *   (`history`, tools/lore-history: every parser event a replay of the exports gave) is taken at
  *   the next start: the state starts empty and reduces the history and its own log together, each
@@ -167,6 +169,7 @@ import {
   marketHistory,
   marketNow,
   mediaEntryOf,
+  ownedFound,
   ownerKey,
   PINS,
   placesOf,
@@ -329,7 +332,7 @@ const base = statePlugin<Kept>({
           .describe("A recipe's: the recipe, the item it gave, its story").shape,
       })
       .describe(
-        "A thing first turned up in the game (#22): an item's first drop, inventory sighting or craft; a recipe's first craft"
+        "A thing first turned up in the game (#22): an item's first owner (its first drop, inventory sighting, craft, purchase or gift; `via` says which); a recipe's first craft"
       ),
     created: creationSchema
       .omit({ author: true })
@@ -965,10 +968,29 @@ const base = statePlugin<Kept>({
         },
       });
     },
+    // 0.63.0 discovers an item by its first owner, a purchase and a gift included: each item an
+    // inventory holds this season is found by its holder when the state last set it, unless found
+    // earlier (`ownedFound`). A migration, not a rebuild (a new `reducerVersion`): the log alone
+    // would lose what the exports' history and the seeds gave; a history taken again rebuilds it
+    // exactly. Nothing announced: a migration publishes nothing.
+    (store: Store) => {
+      const kept = store.read<{ state?: Partial<LoreState> }>('state');
+      const s = kept?.state;
+      if (
+        s?.discoveries === undefined ||
+        s.inventory === undefined ||
+        s.players === undefined ||
+        s.season === undefined
+      )
+        return;
+      const discoveries = ownedFound(s as LoreState);
+      if (discoveries === s.discoveries) return;
+      store.write('state', { ...kept, state: { ...s, discoveries } });
+    },
   ],
   queries: {
     discoveries: {
-      help: "Who discovered what this season (#22), the earliest first: each item's first drop for anyone, first sighting in an inventory, or first craft; each recipe's first craft, the item it gave and its story; of a kind, at or after a time, by a discoverer (username or id)",
+      help: "Who discovered what this season (#22), the earliest first: each item's first drop for anyone, first sighting in an inventory, or first craft, first purchase (the buyer), or first gift (the giver); each recipe's first craft, the item it gave and its story; of a kind, at or after a time, by a discoverer (username or id)",
       input: z.object({
         kind: z.enum(['item', 'recipe']).optional(),
         since: z.string().optional().describe('At or after (ISO)'),

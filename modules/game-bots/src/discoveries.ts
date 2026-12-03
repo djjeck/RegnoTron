@@ -2,10 +2,12 @@
  * Who discovered what this season (#22, docs/game-bots.md §6.6): the moment a thing first turns up
  * in the game, not the moment it was created (that one is `creations`, src/creations.ts). Pure.
  *
- * - **An item is discovered** by its first drop for anyone, its author included (a turn's gain, an
- *   item a used one found, a level-up's reward), its first sighting in anyone's inventory listing,
- *   or its first craft. A generator's outcome, a shop's listing, a gift or a place's requirements
- *   name it, but are no discovery: none of them puts it in a player's hands by chance.
+ * - **An item is discovered by its first owner,** whoever that is, whatever its rarity: by its
+ *   first drop for anyone, its author included (a turn's gain, an item a used one found, a
+ *   level-up's reward), its first sighting in anyone's inventory listing, its first craft, its first
+ *   purchase (the buyer), or its first gift (the giver, who owned it already; the receiver never is
+ *   the first). A shop's listing, a generator's outcome or a place's requirements name it, but own
+ *   it for no one: no discovery.
  * - **A recipe is discovered** the first time anyone crafts it: the recipe, as the state knows it by
  *   what it took or gave (`recipeMadeOf`; the bot's answer names none), the item it gave, and its
  *   story, the bot's `e …` line.
@@ -19,7 +21,14 @@
 import { z } from 'zod';
 
 /** How an item was discovered. */
-export const DISCOVERY_VIA = ['drop', 'level-up', 'inventory', 'craft'] as const;
+export const DISCOVERY_VIA = [
+  'drop',
+  'level-up',
+  'inventory',
+  'craft',
+  'purchase',
+  'gift',
+] as const;
 export type DiscoveryVia = (typeof DISCOVERY_VIA)[number];
 
 const by = z
@@ -32,7 +41,11 @@ const by = z
 export const itemDiscoverySchema = z.object({
   at: z.string().describe('When'),
   by,
-  via: z.enum(DISCOVERY_VIA).describe('How: a drop, a level-up, an inventory, a craft'),
+  via: z
+    .enum(DISCOVERY_VIA)
+    .describe(
+      "How its first owner came by it: a drop, a level-up, an inventory, a craft, a purchase (the buyer's), a gift (the giver's)"
+    ),
   chat: z.string().nullable().describe('Where'),
   message: z.string().nullable().describe("The bot's message that told it"),
   place: z

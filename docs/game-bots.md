@@ -1383,11 +1383,19 @@ game this season, and who found it** (`discoveries`, `src/discoveries.ts`): the 
 discovered, not the moment it is created (§6.4). A consumer that reports the news of a new item at
 its creation spoils the wait for it to drop; at its discovery, it is in the game already.
 
-- **An item is discovered** by its first drop for anyone, its author included (a turn's gain, an
-  item a used one found, a level-up's reward: `via` `drop` or `level-up`), its first sighting in
-  anyone's inventory listing (`inventory`), or its first craft (`craft`). A generator's outcome, the
-  shop's listing, a gift and a place's requirements name an item, but discover none: none of them
-  puts it in a player's hands by chance.
+- **An item is discovered by its first owner,** whoever that is, whatever its rarity (since 0.63.0):
+  its first drop for anyone, its author included (a turn's gain, an item a used one found, a
+  level-up's reward: `via` `drop` or `level-up`), its first sighting in anyone's inventory listing
+  (`inventory`), its first craft (`craft`), its first purchase (`purchase`, the buyer), or its first
+  gift (`gift`, the giver, who owned it already, at the gift's time; the receiver is never the first
+  owner). A shop's listing, a generator's outcome and a place's requirements name an item, but own
+  it for no one: no discovery. So an item the shop sells is discovered by its first buyer, and a
+  generator the players have owned all season is no news when a turn drops one. Before 0.63.0 a
+  purchase and a gift discovered nothing, and a drop could record an item many owned already.
+- **Rarities, classified** (`isSpecialRarity`, `src/rarity.ts`, since 0.63.0): a faction's ladder
+  step (`B<n>`, `M<n>`, `N<n>`) or a craft's (`L<n>`) is no special item's; any other (`X`, the
+  generators', `R+`, a letter alone, none told) is. The discoveries do not use it; other
+  repositories import it as `@regnotron/game-bots/rarity.ts`.
 - **A recipe is discovered** the first time anyone crafts it (`loregame.recipeMade`, §5.14): its
   `recipe`, as the state knows it by what it took or gave (`recipeMadeOf`: the bot's answer names
   none; none if no one recipe fits), the `item` it gave and its `rarity`, and its `story`.
@@ -1404,6 +1412,15 @@ its creation spoils the wait for it to drop; at its discovery, it is in the game
   new start drops those before it.
 - **Reads:** `state.discoveries({ kind?, since?, player? })`, the earliest first, each discoverer by
   the username the state last saw them with; `state.discovery({ kind, name })`, one.
-  **`loregame-state.discovery`** announces each, from live news alone (its `kind`, `name` and
-  entry).
+  **`loregame-state.discovery`** announces each, from live news alone (its `kind`, `name` and entry,
+  its `via` included: a consumer tells a purchase's from a drop's by it).
 - **Backfilled** by a rebuild from the exports (§6.5); the migration to 0.61.0 starts it empty.
+  **The migration to 0.63.0** (`ownedFound`) finds each item an inventory the state keeps holds (the
+  owner's and every player's) by its holder, at the time the state last set that holding, this
+  season's alone, unless found earlier: the earliest ownership the state still knows of, since a
+  holding keeps only when it was last set (its owner held it by then, if not earlier). Its `via` is
+  the holding's way (`purchase`, `level-up`, `craft`, `drop`), else `inventory`; it names no chat,
+  message or place (the state kept none) and announces nothing. It is a migration, not a rebuild (a
+  new `reducerVersion`): the state's log alone would lose what a history of the exports (§6.5) and
+  the seeds gave it. For the exact first owners, a history taken again (§6.5, tools/lore-history)
+  rebuilds the state, its discoveries by this rule.

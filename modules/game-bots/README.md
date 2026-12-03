@@ -327,7 +327,12 @@ since 0.61.0): each item's first drop for anyone, first sighting in an inventory
 craft, and each recipe's first craft, with the item it gave and its story (the bot's `e …` line),
 each with who found it and when. `state.discoveries({ kind?, since?, player? })` and
 `state.discovery({ kind, name })` read them; `loregame-state.discovery` announces each, from live
-news. The migration to 0.61.0 starts it empty; a rebuild from the exports fills it.
+news. The migration to 0.61.0 starts it empty; a rebuild from the exports fills it. Since 0.63.0
+**an item is discovered by its first owner**, whatever its rarity: a purchase (the buyer, `via`
+`purchase`) and a gift (the giver, `gift`) count too, a shop's listing never; the migration to
+0.63.0 finds each item an inventory holds by its holder, when the state last set it, unless found
+earlier. `src/rarity.ts` classifies rarities (`isSpecialRarity`: neither a ladder's step, `B<n>`,
+`M<n>`, `N<n>`, nor a craft's, `L<n>`), for other repositories; the discoveries do not use it.
 
 It can be **rebuilt from the exports** (docs/game-bots.md §6.5, since 0.60.0): a history in its
 store (`history.json`, tools/lore-history: every event the parser reads in the exports, with each

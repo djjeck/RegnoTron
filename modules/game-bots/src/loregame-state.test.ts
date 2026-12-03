@@ -14,10 +14,13 @@ import {
   foldReadiness,
   freshness,
   held,
+  type Holding,
+  initialPlayer,
   initialState,
   LORE_READINESS,
   type LoreState,
   markAt,
+  ownedFound,
   playerOf,
   recipeMadeOf,
   recipeOf,
@@ -1902,7 +1905,7 @@ describe('who discovered what (#22)', () => {
         items: [listed('un faro')],
         other: [],
       }),
-      // Named, never discovered: a generator's outcome, the shop, a gift.
+      // Named, never discovered: a generator's outcome; a gift the parser told only in part.
       ev('generated', 8, {
         playerName: 'erin',
         kind: 'item',
@@ -2073,6 +2076,216 @@ describe('who discovered what (#22)', () => {
     expect(
       announce(after, reduce(after, again), again).filter((a) => a.type === 'discovery')
     ).toEqual([]);
+  });
+});
+
+describe('an item, discovered by its first owner', () => {
+  const MIN = 60_000;
+  const at = (min: number) => new Date(T + min * MIN).toISOString();
+  const ev = (type: string, min: number, payload: Record<string, unknown>): BusEvent =>
+    ({
+      type: `loregame.${type}`,
+      t: T + min * MIN,
+      chat: '-1001',
+      owner: false,
+      ...payload,
+    }) as unknown as BusEvent;
+  const GENERATORE = 'un generatore di oggetti';
+  const season = (min: number) =>
+    ({ type: SEASON_EVENT, t: T + min * MIN, since: at(min) }) as unknown as BusEvent;
+  const shop = (min: number, items: { item: string; rarity: string; tags?: string[] }[]) =>
+    ev('shop', min, {
+      player: 'alice',
+      playerName: 'alice',
+      sagra: null,
+      items: items.map((i) => ({ tags: [], price: 100, bought: false, ...i })),
+      message: String(min),
+    });
+  const drop = (min: number, player: string, id: string, item: string, rarity: string) =>
+    ev('playerTurn', min, {
+      playerName: player,
+      playerId: id,
+      command: '/avventura',
+      outcome: { bot: 'LoreGameBot', kind: 'gain', item, rarity, tags: [] },
+      answer: String(min),
+    });
+  const listing = (min: number, player: string, item: string, rarity: string) =>
+    ev('inventory', min, {
+      playerName: player,
+      filter: null,
+      items: [{ item, qty: 3, rarity, tags: ['generatore'], level: null }],
+      cut: false,
+      page: null,
+      message: String(min),
+    });
+  const purchase = (min: number, player: string, item: string, rarity: string) =>
+    ev('purchase', min, { player, item, rarity, tags: [], price: 100, qty: 1 });
+  const gift = (min: number, item: string) =>
+    ev('gift', min, { player: 'carol', kind: 'item', to: 'bob', toOwner: false, item, qty: 1 });
+  const discoveries = (before: LoreState, e: BusEvent) =>
+    announce(before, reduce(before, e), e).filter((a) => a.type === 'discovery');
+
+  it('a generator a player owns already: another’s drop of one later is no news', () => {
+    for (const owned of [
+      listing(5, 'dave', GENERATORE, 'X'),
+      purchase(5, 'dave', GENERATORE, 'X'),
+    ]) {
+      const s = [season(0), owned].reduce(reduce, initialState());
+      const dropped = drop(60, 'bob', '2000', GENERATORE, 'X');
+      expect(discoveries(s, dropped)).toEqual([]);
+      expect(reduce(s, dropped).discoveries.items[GENERATORE]).toMatchObject({
+        at: at(5),
+        by: { name: 'dave' },
+      });
+    }
+  });
+
+  it('an item never owned is found by its first drop, and announced', () => {
+    const s = reduce(initialState(), season(0));
+    expect(discoveries(s, drop(5, 'bob', '2000', 'un uovo strano', 'R+'))).toMatchObject([
+      {
+        payload: {
+          kind: 'item',
+          name: 'un uovo strano',
+          via: 'drop',
+          at: at(5),
+          by: { id: '2000', name: 'bob' },
+        },
+      },
+    ]);
+  });
+
+  it('a purchase finds it by the buyer, a gift by the giver; a shop listing, nothing', () => {
+    const s = reduce(initialState(), season(0));
+    const listed = shop(1, [
+      { item: GENERATORE, rarity: 'X', tags: ['generatore'] },
+      { item: 'una pigna', rarity: 'B1' },
+    ]);
+    expect(reduce(s, listed).discoveries.items).toEqual({});
+    expect(discoveries(s, listed)).toEqual([]);
+    const bought = purchase(2, 'bob', 'una pigna', 'B1');
+    // Announced as any other: its `via` tells a purchase.
+    expect(discoveries(s, bought)).toMatchObject([
+      { payload: { name: 'una pigna', via: 'purchase', by: { name: 'bob' }, at: at(2) } },
+    ]);
+    const after = [listed, bought, gift(3, 'un elmo'), gift(4, 'una pigna')].reduce(reduce, s);
+    expect(after.discoveries.items['un elmo']).toMatchObject({
+      at: at(3),
+      by: { id: null, name: 'carol' },
+      via: 'gift',
+      chat: '-1001',
+    });
+    // Owned before: the gift is no news.
+    expect(after.discoveries.items['una pigna']).toMatchObject({ via: 'purchase' });
+    expect(Object.keys(after.discoveries.items).sort()).toEqual(['un elmo', 'una pigna']);
+    // A gift of coins finds nothing.
+    const coins = ev('gift', 5, {
+      player: 'carol',
+      kind: 'coins',
+      to: 'bob',
+      toOwner: false,
+      coins: 5,
+    });
+    expect(reduce(after, coins).discoveries).toBe(after.discoveries);
+  });
+
+  it('an L1 craft and a B2 drop are found as before', () => {
+    const s = [
+      season(0),
+      drop(1, 'bob', '2000', 'un ramo', 'B2'),
+      ev('recipeMade', 2, {
+        playerName: 'bob',
+        used: [{ item: 'un ramo', qty: 1, rarity: 'B2', tags: [], level: null }],
+        made: { item: 'un bastone', qty: 1, rarity: 'L1', tags: [], level: null },
+        answer: '2',
+      }),
+    ].reduce(reduce, initialState());
+    expect(s.discoveries.items['un ramo']).toMatchObject({ via: 'drop', at: at(1) });
+    expect(s.discoveries.items['un bastone']).toMatchObject({ via: 'craft', at: at(2) });
+  });
+
+  it('is found, by the migration to 0.63.0, at the earliest ownership the state knows', () => {
+    const base = reduce(initialState(), season(0));
+    const held = (date: string | null, via: Holding['via']): Holding => ({
+      qty: 2,
+      exact: true,
+      date,
+      via,
+      rarity: 'X',
+      tags: [],
+    });
+    const inventory = (items: Record<string, Holding>) => ({ ...base.inventory, items });
+    const s: LoreState = {
+      ...base,
+      owner: { as_of: null, name: 'alice', id: '1000' },
+      inventory: inventory({ 'un faro': held(at(20), 'level-up') }),
+      players: {
+        '2000': {
+          ...initialPlayer(at(0)),
+          name: 'bob',
+          inventory: inventory({
+            [GENERATORE]: held(at(30), 'listing'),
+            'un elmo': held(at(-10), 'purchase'),
+            'un vaso': held(null, 'drop'),
+          }),
+        },
+        dave: {
+          ...initialPlayer(at(0)),
+          inventory: inventory({
+            [GENERATORE]: held(at(10), 'purchase'),
+            'una rapa': held(at(40), 'recipe'),
+            'un sasso': held(at(50), 'used'),
+            'un dono': held(at(55), 'gift'),
+          }),
+        },
+      },
+      discoveries: {
+        items: {
+          // Recorded by a later drop: the earliest owner wins.
+          [GENERATORE]: {
+            at: at(600),
+            by: { id: '3000', name: 'carol' },
+            via: 'drop',
+            chat: '-1001',
+            message: '9',
+            place: null,
+          },
+          // Found earlier than any holding says: kept.
+          'un faro': {
+            at: at(1),
+            by: { id: '2000', name: 'bob' },
+            via: 'inventory',
+            chat: '-1001',
+            message: '8',
+            place: null,
+          },
+        },
+        recipes: {},
+      },
+    };
+    const d = ownedFound(s);
+    const none = { chat: null, message: null, place: null };
+    expect(d.items).toEqual({
+      [GENERATORE]: { at: at(10), by: { id: null, name: 'dave' }, via: 'purchase', ...none },
+      'un faro': s.discoveries.items['un faro'],
+      'una rapa': { at: at(40), by: { id: null, name: 'dave' }, via: 'craft', ...none },
+      'un sasso': { at: at(50), by: { id: null, name: 'dave' }, via: 'drop', ...none },
+      'un dono': { at: at(55), by: { id: null, name: 'dave' }, via: 'inventory', ...none },
+    });
+    // Nothing more to find: the same discoveries.
+    expect(ownedFound({ ...s, discoveries: d })).toBe(d);
+    // Without a season's start, every holding counts; the owner's are theirs.
+    const all = ownedFound({
+      ...s,
+      season: { since: null },
+      discoveries: { items: {}, recipes: {} },
+    }).items;
+    expect(all['un elmo']).toMatchObject({ at: at(-10), by: { id: '2000', name: 'bob' } });
+    expect(all['un faro']).toMatchObject({
+      at: at(20),
+      by: { id: '1000', name: 'alice' },
+      via: 'level-up',
+    });
   });
 });
 
