@@ -92,7 +92,8 @@
  *   them again, or `expired`), each for any player, from live news alone (not history).
  * - **Its config:** `pin`, by default `inventory.held` (how many items the owner holds) and
  *   `owner.as_of` (when it last changed), the line of its card; `season_start`, when the game's
- *   season began, which the players' high-water marks count from (#18, `season.since`).
+ *   season began, which the players' high-water marks count from (#18, `season.since`); a
+ *   sighting before it is never kept, and a read of the whole log applies it first (#25).
  * - **Its queries' answers are kept until the state changes** (MegaBotTron1999's D227): the shell
  *   hands a query the live state and copies its answer, so each query that works one out keeps it
  *   by the state's identity and its input (`keptByState`, src/kept.ts). The reducer never changes
@@ -146,6 +147,7 @@ import {
   foldReadiness,
   freshness,
   held,
+  highWaterOf,
   holdersOf,
   initialAccumulo,
   initialHealth,
@@ -168,12 +170,14 @@ import {
   ownerKey,
   PINS,
   placesOf,
+  type Player,
   playerOf,
   profileOf,
   recipeOf,
   recipesOf,
   reduce,
   SEASON_EVENT,
+  seenThisSeason,
   shopOf,
   SIGHTINGS_EVENT,
   stateSchema,
@@ -941,6 +945,26 @@ const base = statePlugin<Kept>({
         },
       });
     },
+    // 0.62.2 keeps no sighting before the season's start (#25): a step's span across it, a sighting
+    // of the season before merged with this one's, is kept from its last; one before it, dropped.
+    (store: Store) => {
+      const kept = store.read<{ state?: Record<string, unknown> }>('state');
+      if (kept?.state === undefined) return;
+      const since = (kept.state['season'] as { since?: string | null } | undefined)?.since ?? null;
+      const players = (kept.state['players'] ?? {}) as Record<string, Player>;
+      store.write('state', {
+        ...kept,
+        state: {
+          ...kept.state,
+          players: Object.fromEntries(
+            Object.entries(players).map(([key, p]) => {
+              const steps_seen = seenThisSeason(p.steps_seen, since);
+              return [key, { ...p, steps_seen, high_water: highWaterOf(steps_seen, since) }];
+            })
+          ),
+        },
+      });
+    },
   ],
   queries: {
     discoveries: {
@@ -1374,17 +1398,32 @@ async function create(ctx: PluginContext): Promise<Instance> {
     ctx.store.remove(STATE_DOC);
   }
   let merging = history;
+  /**
+   * A read of the whole log (a fresh state, or one rebuilt): the season's start the owner set,
+   * first, so that no sighting before it is ever merged into one of this season's (#25).
+   */
+  const seasonFirst = (cursor: LogCursor): LogTail['entries'] => {
+    const since = seasonStartOf(ctx.config as { season_start?: string });
+    if (since === null || Object.keys(cursor).length > 0) return [];
+    const entry = { type: SEASON_EVENT, t: ctx.clock.now(), since };
+    return [{ entry, at: undefined }] as unknown as LogTail['entries'];
+  };
   const events = Object.create(ctx.events, {
     after: {
       value: (cursor: LogCursor, options?: { types?: readonly string[] }): LogTail => {
         const tail = ctx.events.after(cursor, options);
-        if (merging === undefined) return tail;
+        const first = seasonFirst(cursor);
+        if (merging === undefined)
+          return first.length === 0 ? tail : { ...tail, entries: [...first, ...tail.entries] };
         const h = merging;
         merging = undefined;
         // A history's event has no place in the log: the cursor stays the log's.
         return {
           ...tail,
-          entries: mergeHistory(h, tail.entries, options?.types) as LogTail['entries'],
+          entries: [
+            ...first,
+            ...(mergeHistory(h, tail.entries, options?.types) as LogTail['entries']),
+          ],
         };
       },
     },

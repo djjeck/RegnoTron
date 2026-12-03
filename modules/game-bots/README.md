@@ -299,11 +299,12 @@ player reads before each command (`state.ready`, `state.commands`, `state.bot`).
 Its config is `pin`, the paths of the state its panel draws first (the first two make the line on
 its card; by default `inventory.held` and `owner.as_of`), and `season_start`, when the game's
 current season began: each player's **high-water mark** (`players.<key>.high_water`, the highest
-ladder step seen at since then, docs/game-bots.md §6.1) counts only what was seen since. The owner
-sets it at each reset of the game; without it, everything counts. `state.mark({ name?, at? })` gives
-a player's mark as of any time this season (`{ step, code, since }`), and a seed of the exports'
-sightings (tools/sightings-seed, `sightings-seed.json` in its store) reaches it back before the live
-log.
+ladder step seen at since then, docs/game-bots.md §6.1) counts only what was seen since: a sighting
+before it is not kept (since 0.62.2, #25: a reset's places are new), and a read of the whole log
+applies it first. The owner sets it at each reset of the game, to the reset's time; without it,
+everything counts. `state.mark({ name?, at? })` gives a player's mark as of any time this season
+(`{ step, code, since }`), and a seed of the exports' sightings (tools/sightings-seed,
+`sightings-seed.json` in its store) reaches it back before the live log.
 
 It keeps **who created what** this season (the section `creations`, docs/game-bots.md §6.4, since
 0.59.0): each thing a generator made (§5.13), by a unique id, its outcome's message

@@ -564,7 +564,7 @@ describe("the bot's health, kept by 0.50.0", () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.50.1's migration (and those after it), which run again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 7 }));
     const migrated = await bootState(dir2);
     expect(migrated.read('health')).toMatchObject({
       state: 'up',
@@ -2085,14 +2085,81 @@ describe("each player's high-water mark (#18)", () => {
       sections: expect.arrayContaining(['players']) as unknown,
     });
     await run.core.stop();
-    // The owner moves the start past it: no mark; then unsets it: everything counts again.
+    // The owner moves the start past it: no mark, the sighting dropped; unset, it stays dropped.
     const later = await bootState(d, { group: true, config: { season_start: '2026-11-07' } });
     expect(later.read('get', { path: 'players.bob.high_water' })).toBeNull();
+    expect(later.read('get', { path: 'players.bob.steps_seen' })).toEqual({});
     await later.core.stop();
     const none = await bootState(d, { group: true });
     expect(none.read('get', { path: 'season' })).toEqual({ since: null });
-    expect(none.read('get', { path: 'players.bob.high_water' })).toMatchObject({ code: 'B3' });
+    expect(none.read('get', { path: 'players.bob.high_water' })).toBeNull();
     await none.core.stop();
+  });
+});
+
+describe("a sighting before the season's start (#25)", () => {
+  const H = 60 * MIN;
+  const iso = (t: number) => new Date(t).toISOString();
+  const start = iso(T0 + H);
+  /** Bob's turn at B3, now. */
+  const atB3 = async (run: Awaited<ReturnType<typeof bootState>>): Promise<void> => {
+    const bobs = await run.group('bob', '/lore');
+    await run.group('LoreGameBot', gain('una pigna [B1]').replace('[B1]\n', '[B3]\n'), {
+      replyTo: bobs,
+    });
+  };
+
+  it('is never merged into a step seen this season, when the whole log is read again', async () => {
+    const d = path.join(dir, 'season-rebuild');
+    const run = await bootState(d, { group: true });
+    // B3 before the start, then twice after it.
+    await atB3(run);
+    run.clock.advance(2 * H);
+    await atB3(run);
+    run.clock.advance(H);
+    await atB3(run);
+    await run.core.stop();
+    // The state dropped: rebuilt from the whole log, the start the owner set known first.
+    const docs = path.join(d, 'data', 'instances', 'loregame-state');
+    fs.rmSync(path.join(docs, 'state.json'));
+    const again = await bootState(d, {
+      group: true,
+      at: T0 + 4 * H,
+      config: { season_start: start },
+    });
+    expect(again.read('get', { path: 'players.bob.steps_seen' })).toEqual({
+      B3: { first: iso(T0 + 2 * H), last: iso(T0 + 3 * H) },
+    });
+    expect(again.read('mark', { name: 'bob', at: iso(T0 + 90 * MIN) })).toBeNull();
+    await again.core.stop();
+  });
+
+  it('kept by 0.62.1 across the start, is kept from its last sighting', async () => {
+    const d = path.join(dir, 'season-062');
+    const run = await bootState(d, { group: true, config: { season_start: start } });
+    run.clock.advance(2 * H);
+    await atB3(run);
+    await run.core.stop();
+    const docs = path.join(d, 'data', 'instances', 'loregame-state');
+    const kept = JSON.parse(fs.readFileSync(path.join(docs, 'state.json'), 'utf8'));
+    // As 0.62.1 kept it: a B5 seen before the start and again since, merged; a B1 before it alone.
+    kept.state.players.bob.steps_seen = {
+      ...kept.state.players.bob.steps_seen,
+      B5: { first: iso(T0 - H), last: iso(T0 + 2 * H) },
+      B1: { first: iso(T0 - 2 * H), last: iso(T0 - 2 * H) },
+    };
+    fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
+    const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    const migrated = await bootState(d, { group: true, config: { season_start: start } });
+    expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
+      B3: { first: iso(T0 + 2 * H), last: iso(T0 + 2 * H) },
+      B5: { first: iso(T0 + 2 * H), last: iso(T0 + 2 * H) },
+    });
+    expect(migrated.read('get', { path: 'players.bob.high_water' })).toMatchObject({
+      code: 'B5',
+    });
+    await migrated.core.stop();
   });
 });
 
@@ -2110,7 +2177,7 @@ describe('the steps seen, kept by 0.57 by when last (#19)', () => {
     kept.state.players.bob.steps_seen = { B1: when };
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B1: { first: when, last: when },
@@ -2135,7 +2202,7 @@ describe('people, kept by 0.55 by their username (#17)', () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.56.0's migration (and those after it), which run again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
     const migrated = await bootState(dir2, { group: true, ids: true });
     expect(migrated.read('get', { path: 'owner' })).toMatchObject({ id: null });
     expect(migrated.read('get', { path: 'players.bob' })).toMatchObject({ name: 'bob', turns: 1 });
@@ -3661,7 +3728,7 @@ describe('who created what (#20)', () => {
     delete kept.state.creations;
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
     const migrated = await bootState(d);
     expect(migrated.read('creations')).toEqual([]);
     // Not running: an amendment says so.
@@ -3778,7 +3845,7 @@ describe('who discovered what (#22), kept by 0.60', () => {
     delete kept.state.discoveries;
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
     const migrated = await bootState(d);
     expect(migrated.read('discoveries')).toEqual([]);
     expect(migrated.read('discovery', { kind: 'item', name: 'un sasso' })).toBeNull();

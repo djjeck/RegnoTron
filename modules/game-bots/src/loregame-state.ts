@@ -2116,13 +2116,37 @@ export function stepOf(code: string): number | undefined {
 export type Seen = { first: string; last: string };
 
 /**
- * When a step's sightings count since `since` (#18, #19): from its first, or from the season's
- * start when it was first seen before it and seen again since; none if last seen before it.
+ * A step's sightings of the season that began at `since` (#18, #19): all, without one; none if
+ * last seen before it. A span across it (first seen before, seen again since) is this season's
+ * from its last alone: a reset makes every place new, so a sighting before it says nothing of when
+ * the player reached the step again, and the last is the one sure to be this season's.
  */
+export function thisSeason(seen: Seen, since: string | null): Seen | undefined {
+  if (since === null) return seen;
+  const start = Date.parse(since);
+  if (Date.parse(seen.last) < start) return undefined;
+  return Date.parse(seen.first) < start ? { first: seen.last, last: seen.last } : seen;
+}
+
+/** When a step's sightings count since `since`: from its first this season; none if none. */
 function countedFrom(seen: Seen, since: string | null): string | undefined {
-  if (since === null) return seen.first;
-  if (Date.parse(seen.last) < Date.parse(since)) return undefined;
-  return Date.parse(seen.first) < Date.parse(since) ? since : seen.first;
+  return thisSeason(seen, since)?.first;
+}
+
+/** `seen` with only the sightings of the season that began at `since`; the same if all are. */
+export function seenThisSeason(
+  seen: Record<string, Seen>,
+  since: string | null
+): Record<string, Seen> {
+  if (since === null) return seen;
+  let changed = false;
+  const kept: [string, Seen][] = [];
+  for (const [code, s] of Object.entries(seen)) {
+    const t = thisSeason(s, since);
+    if (t !== s) changed = true;
+    if (t !== undefined) kept.push([code, t]);
+  }
+  return changed ? Object.fromEntries(kept) : seen;
 }
 
 /**
@@ -2192,8 +2216,11 @@ function withSteps(
 ): LoreState {
   const p = Object.hasOwn(state.players, key) ? (state.players[key] as Player) : initialPlayer(at);
   let steps_seen = p.steps_seen;
-  for (const [code, s] of Object.entries(steps))
-    if (stepOf(code) !== undefined) steps_seen = seenAt(steps_seen, code, s.first, s.last);
+  // A sighting before the season's start is none of this season's (a reset's): never merged in.
+  for (const [code, seen] of Object.entries(steps)) {
+    const s = stepOf(code) === undefined ? undefined : thisSeason(seen, state.season.since);
+    if (s !== undefined) steps_seen = seenAt(steps_seen, code, s.first, s.last);
+  }
   if (steps_seen === p.steps_seen && Object.hasOwn(state.players, key)) return state;
   const high_water = highWaterOf(steps_seen, state.season.since);
   return { ...state, players: withKey(state.players, key, { ...p, steps_seen, high_water }) };
@@ -2213,19 +2240,20 @@ export function sightingOf(e: BusEvent): string | undefined {
 
 /**
  * Each player's high-water mark (#18, docs/game-bots.md §6.1): a turn's place, an arrival, a `/v`
- * or a profile's whereabouts is a step they were seen at, kept by its code with when last seen; the
- * mark is the highest seen since the season's start. A new start draws every mark again from what
- * was seen, those seen before it left out.
+ * or a profile's whereabouts is a step they were seen at, kept by its code with when first and last
+ * seen; the mark is the highest seen since the season's start. A sighting before the start is not
+ * kept, and a new start drops those before it (a span across it kept from its last: `thisSeason`),
+ * then draws every mark again.
  */
 function reduceHighWater(state: LoreState, e: BusEvent): LoreState {
   if (e.type === SEASON_EVENT) {
     const since = typeof e['since'] === 'string' ? e['since'] : null;
     if (since === state.season.since) return state;
     const players = Object.fromEntries(
-      Object.entries(state.players).map(([k, p]) => [
-        k,
-        { ...p, high_water: highWaterOf(p.steps_seen, since) },
-      ])
+      Object.entries(state.players).map(([k, p]) => {
+        const steps_seen = seenThisSeason(p.steps_seen, since);
+        return [k, { ...p, steps_seen, high_water: highWaterOf(steps_seen, since) }];
+      })
     );
     return { ...state, season: { since }, players };
   }

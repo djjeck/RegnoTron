@@ -1,6 +1,6 @@
 # The game bots RegnoTron reads
 
-Documented as of 30 Nov 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
+Documented as of 3 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
 has other game bots, each with its own game played one turn at a time. RegnoTron reads the turns of
 two of them, @LoreGameBot and @EpicLorelecBot, in `modules/game-bots/`: their reply grammars
 (`src/replies.ts`) and their parser plugins in `src/plugins/`. @InventoryBot's parser, the plugin
@@ -1189,19 +1189,26 @@ faction's player at `N1` with a ticket is at step 1.
   with when it was last seen, what the mark is drawn from. `state.player({ name })` gives both, by
   username or id; a rise is a change of `players` (`loregame-state.changed`).
 - **The season** is the owner's to tell: **the node's `season_start`** (a date, `2026-08-17`, read
-  as UTC midnight, or an ISO time). A sighting before it never counts; with none, every one does.
-  The state shows it as `season.since`. **Set it at each reset of the game** (§5.9: the reset of 17
-  August 2026): nothing in the bot's answers is read as one. When it changes, every mark is drawn
-  again at the next start, from the steps seen since it; one seen only before it is left out, so a
-  mark may be none until the player is seen again.
+  as UTC midnight, or an ISO time: give the reset's time, as a date counts the whole day). A
+  sighting before it is never kept (#25, game-bots 0.62.2); with none, every one is. The state shows
+  it as `season.since`. **Set it at each reset of the game** (§5.9: the reset of 17 August 2026):
+  nothing in the bot's answers is read as one. When it changes, every mark is drawn again at the
+  next start, the steps seen before it dropped, so a mark may be none until the player is seen
+  again; set back earlier, what was dropped returns only with a rebuild (§6.5). A read of the whole
+  log (a fresh state, a rebuild) applies it first.
 - The migration to 0.57.0 starts every mark empty: they fill in from the next sightings.
 - **The marks through time** (#19, game-bots 0.58.0): each step's sightings are kept by when
   **first** and **last** seen (`steps_seen.<code>: { first, last }`), so that the mark a player held
   at any time this season is known: the highest step first seen by then.
   **`state.mark({ name?, at? })`** answers it (`name` a username or an id, the owner's without one;
   `at` an ISO time or ms, now without one): `{ step, code, since }`, `since` when they first reached
-  it, or none before any. A step first seen before the season's start and seen again since counts
-  from the start. The migration to 0.58.0 takes a step kept by 0.57.0 as first seen when last.
+  it, or none before any. A reset makes every place new, so a step seen before the season's start
+  says nothing of when the player reached it again: such a sighting is never merged into the step's
+  this season (until 0.62.1 it was, and the step counted from the season's first day). A span across
+  the start (a seed's, or one kept by 0.62.1) is kept from its last sighting alone, the one sure to
+  be this season's; the migration to 0.62.2 does so, and a rebuild from a history (§6.5) gives each
+  step's exact first sighting again. The migration to 0.58.0 takes a step kept by 0.57.0 as first
+  seen when last.
 - **Seeded from the exports** (tools/sightings-seed): the players' steps seen in them, by Telegram
   id, merged at the next start into those kept (the earliest first, the latest last: a second seed,
   or what the live log holds already, adds nothing). An export gives ids and display names, never

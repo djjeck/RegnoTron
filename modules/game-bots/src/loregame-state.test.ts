@@ -1457,11 +1457,14 @@ describe('the high-water mark (#18)', () => {
     } as never);
     expect(s.season).toEqual({ since: '2026-11-06T13:00:00.000Z' });
     expect(mark(s)).toMatchObject({ step: 2, code: 'B2' });
-    // A sighting before the start never counts, whenever it is read.
+    // A sighting before the start is not kept, and the start dropped those before it.
     s = reduce(s, turnAt('M9', at));
     expect(mark(s)).toMatchObject({ step: 2 });
-    // No start: everything counts.
+    expect(Object.keys(s.players['2000']?.steps_seen ?? {})).toEqual(['B2']);
+    // No start: everything kept counts, and what comes.
     s = reduce(s, { type: SEASON_EVENT, t: at + 4 * H, since: null } as never);
+    expect(mark(s)).toMatchObject({ step: 2, code: 'B2' });
+    s = reduce(s, turnAt('M9', at));
     expect(mark(s)).toMatchObject({ step: 9, code: 'M9' });
     // A start after everything seen: no mark until the next sighting.
     s = reduce(s, {
@@ -1529,11 +1532,53 @@ describe('the marks through time, and a seed of sightings (#19)', () => {
     // Back at B1 later: the mark held is still B2's.
     expect(markAt(seen, null, at + 2 * H)).toMatchObject({ code: 'B2' });
     expect(markAt(seen, null)).toEqual({ step: 3, code: 'B3', since: iso(at + 3 * H) });
-    // A season that began after B2 was first seen, before it was seen again: held from the start.
-    expect(markAt(seen, iso(at + 30 * 60_000), at + 45 * 60_000)).toEqual({
-      step: 1,
-      code: 'B1',
-      since: iso(at + 30 * 60_000),
+    // A season that began after B1 was first seen, before it was seen again: held from that
+    // sighting alone, never from the start.
+    const start = iso(at + 30 * 60_000);
+    expect(markAt(seen, start, at + 45 * 60_000)).toBeNull();
+    expect(markAt(seen, start, at + 2 * H)).toEqual({ step: 2, code: 'B2', since: iso(at + H) });
+  });
+
+  it("never dates a step from a sighting before the season's start (a reset's)", () => {
+    // The reset at 19:21: Bob was at M7 two hours before it, of the season gone.
+    const reset = '2026-08-17T19:21:00.000Z';
+    const t = Date.parse(reset);
+    const old = turnAt('M7', t - 2 * H);
+    const season = { type: SEASON_EVENT, t, since: reset } as never;
+    const climb = [
+      turnAt('M1', t + H),
+      turnAt('M6', t + 90 * 24 * H),
+      turnAt('M7', t + 100 * 24 * H),
+    ];
+    const seenOf = (s: ReturnType<typeof initialState>) => s.players['2000']?.steps_seen ?? {};
+    const mid = t + 50 * 24 * H;
+    // The start known first (a rebuild), or set after it all (a live node's next start): M7 is
+    // first reached when seen again this season, never at its start; before, M1 is the mark.
+    for (const events of [
+      [season, old, ...climb],
+      [old, ...climb, season],
+      [old, season, ...climb],
+    ]) {
+      const s = events.reduce(reduce, initialState());
+      expect(seenOf(s)['M7']).toEqual({
+        first: iso(t + 100 * 24 * H),
+        last: iso(t + 100 * 24 * H),
+      });
+      expect(markAt(seenOf(s), reset, mid)).toEqual({ step: 1, code: 'M1', since: iso(t + H) });
+      expect(markAt(seenOf(s), reset)).toMatchObject({ code: 'M7', since: iso(t + 100 * 24 * H) });
+      expect(s.players['2000']?.high_water).toMatchObject({ code: 'M7' });
+    }
+    // A seed's span across the start: its last sighting alone is this season's.
+    const seeded = reduce(
+      reduce(initialState(), season),
+      seed({ '2000': { B3: [t - H, t + 10 * H], B2: [t - 3 * H, t - 2 * H] } })
+    );
+    expect(seenOf(seeded)).toEqual({ B3: { first: iso(t + 10 * H), last: iso(t + 10 * H) } });
+    // A kept span across it (0.62's), read: from its last too.
+    expect(markAt({ B4: { first: iso(t - H), last: iso(t + 5 * H) } }, reset)).toEqual({
+      step: 4,
+      code: 'B4',
+      since: iso(t + 5 * H),
     });
   });
 
