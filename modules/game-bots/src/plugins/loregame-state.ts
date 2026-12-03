@@ -93,6 +93,10 @@
  * - **Its config:** `pin`, by default `inventory.held` (how many items the owner holds) and
  *   `owner.as_of` (when it last changed), the line of its card; `season_start`, when the game's
  *   season began, which the players' high-water marks count from (#18, `season.since`).
+ * - **Its queries' answers are kept until the state changes** (MegaBotTron1999's D227): the shell
+ *   hands a query the live state and copies its answer, so each query that works one out keeps it
+ *   by the state's identity and its input (`keptByState`, src/kept.ts). The reducer never changes
+ *   the state it is handed, nor does a query.
  *
  * It never sends, and announces each change as `loregame-state.changed`, the sections changed; an
  * event its reducer refuses is recorded as `loregame-state.refused`.
@@ -125,6 +129,7 @@ import {
   keptAcross,
   mergeHistory,
 } from '#src/history.ts';
+import { keptByState } from '#src/kept.ts';
 import {
   type Accumulo,
   accumuloOf,
@@ -196,6 +201,9 @@ interface Store {
   read<T>(name: string): T | undefined;
   write(name: string, value: unknown): void;
 }
+
+/** Every item the owner holds, with its count: kept until the state changes (`src/kept.ts`). */
+const heldKept = keptByState((s: LoreState, _: undefined) => held(s));
 
 /** The state, as `statePlugin` keeps it: an object of sections. */
 type Kept = LoreState & Record<string, unknown>;
@@ -943,13 +951,17 @@ const base = statePlugin<Kept>({
         player: z.string().optional().describe('The discoverer: their id, or username in any case'),
       }),
       output: z.array(z.looseObject({ kind: z.string(), name: z.string(), at: z.string() })),
-      run: (s, input: Parameters<typeof discoveriesView>[1]) => discoveriesView(s, input),
+      run: keptByState((s: LoreState, input: Parameters<typeof discoveriesView>[1]) =>
+        discoveriesView(s, input)
+      ),
     },
     discovery: {
       help: "One discovery (#22): an item's by its exact name, a recipe's by its name (else the item it gave's); none if not discovered this season",
       input: z.object({ kind: z.enum(['item', 'recipe']), name: z.string() }),
       output: z.looseObject({ kind: z.string(), name: z.string(), at: z.string() }).nullable(),
-      run: (s, input: Parameters<typeof discoveryOf>[1]) => discoveryOf(s, input),
+      run: keptByState((s: LoreState, input: Parameters<typeof discoveryOf>[1]) =>
+        discoveryOf(s, input)
+      ),
     },
     creations: {
       help: 'Who created what this season (#20), the earliest first: each thing a generator made, its kind, name or story text, code, when, and its author; by a player (username or id), a kind, an exact name or story text, made since a time',
@@ -961,7 +973,9 @@ const base = statePlugin<Kept>({
         since: z.string().optional().describe('Made at or after (ISO)'),
       }),
       output: z.array(z.looseObject({ id: z.string(), kind: z.string() })),
-      run: (s, input: Parameters<typeof creationsOf>[1]) => creationsOf(s, input),
+      run: keptByState((s: LoreState, input: Parameters<typeof creationsOf>[1]) =>
+        creationsOf(s, input)
+      ),
     },
     creation: {
       help: "One creation (#20): by its id, or the season's earliest of a kind by its exact name or a story's text; none if not known (its author unknown)",
@@ -972,13 +986,15 @@ const base = statePlugin<Kept>({
         text: z.string().optional(),
       }),
       output: z.looseObject({ id: z.string(), kind: z.string() }).nullable(),
-      run: (s, input: Parameters<typeof creationOf>[1]) => creationOf(s, input),
+      run: keptByState((s: LoreState, input: Parameters<typeof creationOf>[1]) =>
+        creationOf(s, input)
+      ),
     },
     ban: {
       help: "A player's ban (the owner's unless named), when it ends: none if the state holds none; it may have ended by now",
       input: z.object({ player: z.string().optional() }),
       output: z.object({ until: z.string().nullable(), since: z.string() }).nullable(),
-      run: (s, input: { player?: string }) => banOf(s, input.player),
+      run: keptByState((s: LoreState, input: { player?: string }) => banOf(s, input.player)),
     },
     accumulo: {
       help: "The owner's accumulo: the turns counted, the bot's word that it is full (`ready`), and where the two disagreed",
@@ -1004,30 +1020,34 @@ const base = statePlugin<Kept>({
           .describe('When: an ISO time or ms; now without it'),
       }),
       output: z.object({ step: z.number(), code: z.string(), since: z.string() }).nullable(),
-      run: (s, input: { name?: string; at?: string | number }) => {
+      run: keptByState((s: LoreState, input: { name?: string; at?: string | number }) => {
         const p =
           input.name === undefined ? playerOf(s, ownerKey(s) ?? '') : playerOf(s, input.name);
         const at = typeof input.at === 'string' ? Date.parse(input.at) : input.at;
         return p === null ? null : markAt(p.steps_seen, s.season.since, at);
-      },
+      }),
     },
     player: {
       help: 'A player as the turns and answers the account reads tell (by username or id): their name and level in the game, their turns seen and unseen, their rest, their accumulo, their trainings, the XP seen and their level-ups; none if never heard of',
       input: z.object({ name: z.string() }),
       output: z.looseObject({ turns: z.number(), unseen: z.number() }).nullable(),
-      run: (s, input: { name: string }) => playerOf(s, input.name),
+      run: keptByState((s: LoreState, input: { name: string }) => playerOf(s, input.name)),
     },
     stat: {
       help: "A player's stat now (the owner's unless named), by its dotted path (xp, level, episode, coins, location, skills.Stoccaggio): its value, whether every change since their last profile was seen, and when it changed; none before a profile",
       input: z.object({ player: z.string().optional(), stat: z.string() }),
       output: z.object({ value: z.unknown(), exact: z.boolean(), as_of: z.string() }).nullable(),
-      run: (s, input: { player?: string; stat: string }) => statOf(s, input.stat, input.player),
+      run: keptByState((s: LoreState, input: { player?: string; stat: string }) =>
+        statOf(s, input.stat, input.player)
+      ),
     },
     profile: {
       help: "A player's last profile (/info), the owner's unless named: whole, or one stat by its dotted path (level, xp, coins, skills.Stoccaggio, equipment.weapon.level); none if not known",
       input: z.object({ player: z.string().optional(), stat: z.string().optional() }),
       output: z.unknown(),
-      run: (s, input: { player?: string; stat?: string }) => profileOf(s, input.player, input.stat),
+      run: keptByState((s: LoreState, input: { player?: string; stat?: string }) =>
+        profileOf(s, input.player, input.stat)
+      ),
     },
     bans: {
       help: 'Every banned player, with when their ban ends and when it was told',
@@ -1038,7 +1058,9 @@ const base = statePlugin<Kept>({
       help: "A player's inventory (the owner's unless named): each item's count, rarity, tags and whether it is exact, and when a whole listing (/zaino) last set it; none for a player the state does not know",
       input: z.object({ player: z.string().optional() }),
       output: z.looseObject({ held: z.number(), listed: z.string().nullable() }).nullable(),
-      run: (s, input: { player?: string }) => inventoryOfPlayer(s, input.player),
+      run: keptByState((s: LoreState, input: { player?: string }) =>
+        inventoryOfPlayer(s, input.player)
+      ),
     },
     places: {
       help: "The game's places, by code: the level and the items entering each takes, one each, where one can go from it, and its pictures (`media`, newest last: each its id, for `media({ id })`, its kind, type and size, and where it was seen)",
@@ -1053,7 +1075,7 @@ const base = statePlugin<Kept>({
     market: {
       help: "The market now: the companies there are, by id, each its name (emoji included) and latest value, its change and direction, how it was told, and when; and the bot's updates, the interval their times teach, the last on schedule, the next due, and those missed",
       output: z.looseObject({ as_of: z.string().nullable() }),
-      run: (s) => marketNow(s),
+      run: keptByState((s: LoreState) => marketNow(s)),
     },
     marketHistory: {
       help: "Each company's values through time, by id: those there are (those gone too with `gone`, kept two weeks after their newest value; one if named: its id, or a name it has or had), with its name and when it was gone (if it is), its points oldest first, between `since` and `until` (ISO; all without): each point's time, value, change, percentage, and how it was told (`update`, `forced`, `listing`)",
@@ -1071,14 +1093,20 @@ const base = statePlugin<Kept>({
           points: z.array(z.looseObject({ t: z.string(), value: z.number() })),
         })
       ),
-      run: (s, input: { company?: string; since?: string; until?: string; gone?: boolean }) =>
-        marketHistory(s, input),
+      run: keptByState(
+        (
+          s: LoreState,
+          input: { company?: string; since?: string; until?: string; gone?: boolean }
+        ) => marketHistory(s, input)
+      ),
     },
     investments: {
       help: "A player's open investments (the owner's unless named), by the company's id: its name, what is invested, the value it was entered at, its worth as last told, and `now`, its worth at the company's latest value; none for a player the state does not know",
       input: z.object({ player: z.string().optional() }),
       output: z.record(z.string(), z.looseObject({ now: z.number().nullable() })).nullable(),
-      run: (s, input: { player?: string }) => investmentsOf(s, input.player),
+      run: keptByState((s: LoreState, input: { player?: string }) =>
+        investmentsOf(s, input.player)
+      ),
     },
     shop: {
       help: "The shop's items for its day (the same for every player; `today`: its day is today's, in Italy), each with its rarity, tags and price, and whether the player (the owner unless named) has bought it, as their own listing of the day marked it (none: not known). `at` (ISO) is when `today` is told of, now by default",
@@ -1110,7 +1138,9 @@ const base = statePlugin<Kept>({
       help: "A recipe, by its name or a part of it (as /ricetta, ignoring case, when one recipe alone has it): what it takes and gives, and a player's own (the owner's unless named): how many items they lack and which, as last told; none if no one recipe is named so",
       input: z.object({ name: z.string(), player: z.string().optional() }),
       output: z.looseObject({ name: z.string(), player: z.unknown() }).nullable(),
-      run: (s, input: { name: string; player?: string }) => recipeOf(s, input.name, input.player),
+      run: keptByState((s: LoreState, input: { name: string; player?: string }) =>
+        recipeOf(s, input.name, input.player)
+      ),
     },
     trip: {
       help: 'A trip planned (the owner\'s unless a player is named) to a place, by its code: the way from where they are through the places known, and each step\'s level, the items it takes (one each, up or down alike) and those they are known to lack or not known to hold, the guardians it asks and whether one has been made at each (by anyone; a neutral place asks none of a ticket holder), and for a neutral place whether "Neutralizzato" holds (not asked of "Il Neutrale"); ok true, false, or none when it cannot be told. `at` (ISO) is when, now by default',
@@ -1138,7 +1168,7 @@ const base = statePlugin<Kept>({
         top: z.boolean(),
         unknown: z.string().nullable(),
       }),
-      run: (s, input: { player?: string }) => reachOf(s, input.player),
+      run: keptByState((s: LoreState, input: { player?: string }) => reachOf(s, input.player)),
     },
     holders: {
       help: 'Who holds an item, by its exact name: each player the state knows of (the owner too), with how many and whether it is exact, most first',
@@ -1151,14 +1181,14 @@ const base = statePlugin<Kept>({
           exact: z.boolean(),
         })
       ),
-      run: (s, input: { item: string }) => holdersOf(s, input.item),
+      run: keptByState((s: LoreState, input: { item: string }) => holdersOf(s, input.item)),
     },
     count: {
       help: 'How many of an item the owner holds, as the state estimates it',
       input: z.object({ name: z.string() }),
       output: z.number(),
       run: (s, input: { name: string }) => {
-        const all = held(s);
+        const all = heldKept(s, undefined);
         return Object.hasOwn(all, input.name) ? (all[input.name] as number) : 0;
       },
     },
@@ -1170,7 +1200,7 @@ const base = statePlugin<Kept>({
     held: {
       help: 'Every item the owner holds, with its count',
       output: z.record(z.string(), z.number()),
-      run: (s) => held(s),
+      run: (s) => heldKept(s, undefined),
     },
   },
 });

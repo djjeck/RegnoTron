@@ -35,6 +35,9 @@ for the overview.
   - A read answers at once from memory; nothing slow runs on the main thread; long work is a job.
   - Reconcile by the log's cursor, never by a record's time; an event with `playback` is applied,
     never acted on.
+  - A state query runs on the live state (D227): it never changes it, and a reducer never changes
+    the state it is handed, returning a new object for a change. A query that works its answer out
+    keeps it until the state changes (`keptByState`, `modules/game-bots/src/kept.ts`).
 - The shell's reference, in the submodule: `vendor/MegaBotTron1999/docs/bot-os.md` (the principles
   and decisions; D49 is the module format) and `vendor/MegaBotTron1999/docs/bot-os-api.md` (the
   plugin API). Check every design choice against them.

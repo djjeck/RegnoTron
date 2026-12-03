@@ -2,12 +2,46 @@ import { parseManifest, readAnswer } from '@megabottron1999/core';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initialPlayer, initialState, reduce } from '#src/loregame-state.ts';
 import { mediaIdOf } from '#src/media.ts';
 import { bootState, GROUP, MIN, OWNER_ID, T0 } from '#test/state-run.ts';
 import { loregamePlugin } from './loregame.ts';
 import { loregameStatePlugin, plugins } from './loregame-state.ts';
+
+/** `v`, frozen through: a change of it in place throws. */
+function deepFreeze<T>(v: T): T {
+  if (typeof v === 'object' && v !== null && !Object.isFrozen(v)) {
+    Object.freeze(v);
+    for (const x of Object.values(v)) deepFreeze(x);
+  }
+  return v;
+}
+
+// The reducer never changes the state it is handed, and the state it returns is never changed by a
+// query or a later event (MegaBotTron1999's D224, D227): every state of these tests is frozen, so
+// that a change in place throws, and the queries' answers kept by the state's identity hold.
+vi.mock('#src/loregame-state.ts', async (load) => {
+  const m = await load<typeof import('#src/loregame-state.ts')>();
+  return {
+    ...m,
+    reduce: (s: Parameters<typeof m.reduce>[0], e: Parameters<typeof m.reduce>[1]) =>
+      deepFreeze(m.reduce(deepFreeze(s), e)),
+  };
+});
+
+/** How many times a player's reach was worked out (the walk), its answers kept by the state. */
+const walks = vi.hoisted(() => ({ n: 0 }));
+vi.mock('#src/reach.ts', async (load) => {
+  const m = await load<typeof import('#src/reach.ts')>();
+  return {
+    ...m,
+    reachOf: (...args: Parameters<typeof m.reachOf>) => {
+      walks.n += 1;
+      return m.reachOf(...args);
+    },
+  };
+});
 
 let dir: string;
 beforeEach(() => {
@@ -1810,6 +1844,18 @@ describe('the places, as /vai and /v answer', () => {
       unknown: null,
     });
     expect(run.read('reach', { player: 'dave' })).toMatchObject({ unknown: 'alignment' });
+    // Kept until the state changes (MegaBotTron1999's D227): asked again of the same state, the
+    // walk is not made again, and each caller gets its own copy of the answer.
+    const walked = walks.n;
+    const kept = run.read('reach');
+    expect(run.read('reach')).toEqual(kept);
+    expect(run.read('reach')).not.toBe(kept);
+    expect(walks.n).toBe(walked);
+    // A change of the state (her stone listed gone) is a new walk, once.
+    await play('/zaino', 'alice, hai:\n> una pigna [B3] x1');
+    expect(run.read('reach')).toMatchObject({ path: [], next: { code: 'B2' } });
+    expect(run.read('reach')).toMatchObject({ path: [] });
+    expect(walks.n).toBe(walked + 1);
     // A neutral place: open only while "Neutralizzato" lasts; and what N1 takes is not known.
     expect(run.read('trip', { to: 'N1', at })).toMatchObject({
       steps: [{ code: 'N1', neutral: true, neutral_ok: false, as_of: null }],

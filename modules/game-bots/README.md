@@ -351,6 +351,16 @@ not read yet, so a count only rises and `exact` stays false. A turn cut off at T
 have gained what the reply lost: it changes no count, and marks the inventory `uncertain` in
 `state.freshness`.
 
+**Its queries are cheap to ask again** (since 0.62.1; MegaBotTron1999's D227, its plugin guide's
+rules 2.5 to 2.7): the shell runs a query on the live state and copies its answer, and each query
+that works its answer out (`reach`, `recipe`, `player`, `stat`, `profile`, `inventory`, `holders`,
+`creations`, `creation`, `discoveries`, `discovery`, `mark`, `ban`, `market`, `marketHistory`,
+`investments`, `held`, `count`) keeps it by the state's identity and its input (`src/kept.ts`),
+until the state changes: its reducer returns a new state for a change and never changes the one it
+is handed, and no query changes it. Those that hand a section back as it is (`places`, `recipes`,
+`catalogue`, `shopSeen`, …) cost nothing to answer; `shop` and `trip`, which depend on the time
+asked, are worked out at each call.
+
 | Interface                                                                                       | Answers                                                                                                                                  |
 | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `state.get({ path? })`                                                                          | The state, or the value at a dotted path (`inventory.items`)                                                                             |
