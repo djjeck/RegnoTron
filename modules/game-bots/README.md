@@ -176,10 +176,12 @@ or later**, whose manifests know `resetsAt`.
 
 **The generators.** A generator's confirmation, replying to its player's command, and its outcome, a
 message of its own, are paired by the name it repeats (a story's, or an item made usable, by the
-oldest waiting in its chat), and published as `loregame.generated`: the generator leaves its
-player's inventory, what it made or gave enters it, its reward and cost move their coins, a guardian
-made is recorded at their place, and a season made takes its faction's season generators. The moving
-box opened (`/usa`) is `loregame.used`: the box out, what it held in (docs/game-bots.md §5.13, §6).
+oldest waiting in its chat, a story's of its place first, a player's latest only: since 0.63.1), and
+published as `loregame.generated`: every `/genera…` command's outcome the season's exports hold,
+with its author (docs/game-bots.md §5.13). The generator leaves its player's inventory, what it made
+or gave enters it, its reward and cost move their coins, a guardian made is recorded at their place,
+and a season made takes its faction's season generators. The moving box opened (`/usa`) is
+`loregame.used`: the box out, what it held in (docs/game-bots.md §5.13, §6).
 
 **The recipes.** A player's list of recipes (`/ricetta`), a recipe's answer (`/ricetta <name>`: what
 they lack, and what they hold of what it takes) and a recipe made are published as

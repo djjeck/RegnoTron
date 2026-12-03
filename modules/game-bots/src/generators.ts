@@ -18,8 +18,9 @@
  *   assemblato e ottenuto 1x <item>!"; "Hai duplicato <item>!". It may end in a reward, "Hai
  *   ottenuto <n>₭!". `GenerationWatch` pairs it with the confirmation it answers: by the name it
  *   repeats, or, for a story or an item made usable, which name nothing, the oldest waiting in its
- *   chat. The outcome takes from its confirmation what it does not say: the name of an item made
- *   usable, a story's text (#20).
+ *   chat (a story's of its place first; a player's latest confirmation only). The outcome takes
+ *   from its confirmation what it does not say: the name of an item made usable, a story's text
+ *   (#20).
  *
  * Each generator used is one of its kind consumed: "un generatore di oggetti" … (`GENERATORS`).
  */
@@ -47,6 +48,12 @@ export interface GenerationAsked {
   name: string | null;
   /** A story's text, as its confirmation recites it (#20); none for another kind. */
   text: string | null;
+  /**
+   * A story's place, by the code its confirmation names before its text (`una storia [B3] per …`,
+   * `… per la stagione <place> [M2] che recita …`), which its outcome repeats; none if it names
+   * none (`per tutte le stagioni`), or for another kind.
+   */
+  code: string | null;
   /** Coins it costs (equipment), 0 else. */
   cost: number;
 }
@@ -103,36 +110,46 @@ function storyText(text: string): string | null {
   return recited === '' ? null : recited;
 }
 
+/**
+ * A story's place's code, as its confirmation names it before its text (the last `[<code>]` before
+ * its first colon, "che recita:"'s or a season's), if it does.
+ */
+function storyCode(text: string): string | null {
+  const head = /^[^:\n]*/u.exec(text)?.[0] ?? '';
+  return [...head.matchAll(/\[([A-Z]+\d+)\]/gu)].at(-1)?.[1] ?? null;
+}
+
 /** The confirmation `raw` is, if one (its first line: a story's text follows). */
 export function parseGenerationAsked(raw: string): GenerationAsked | undefined {
   const text = raw.normalize('NFC').trim();
+  const none = { text: null, code: null, cost: 0 };
   let m: RegExpExecArray | null;
   if (
     (m = /^Stai per generare l'oggetto (.+?)(?: per la stagione .+)?\. Sei sicuro\?$/su.exec(text))
   )
-    return { kind: 'item', name: m[1] as string, text: null, cost: 0 };
+    return { kind: 'item', name: m[1] as string, ...none };
   if ((m = /^Stai per generare il guardiano (.+)\. Sei sicuro\?$/su.exec(text)))
-    return { kind: 'guardian', name: m[1] as string, text: null, cost: 0 };
+    return { kind: 'guardian', name: m[1] as string, ...none };
   if ((m = /^Stai per generare la stagione (.+)\. Sei sicuro\?$/su.exec(text)))
-    return { kind: 'season', name: m[1] as string, text: null, cost: 0 };
+    return { kind: 'season', name: m[1] as string, ...none };
   if (/^Stai per (?:generare una (?:nuova )?storia|aggiungere una storia) /u.test(text))
-    return { kind: 'story', name: null, text: storyText(text), cost: 0 };
+    return { kind: 'story', name: null, text: storyText(text), code: storyCode(text), cost: 0 };
   if ((m = /^Stai per rendere usabile l'oggetto (.+?)\. /su.exec(text)))
-    return { kind: 'utility', name: m[1] as string, text: null, cost: 0 };
+    return { kind: 'utility', name: m[1] as string, ...none };
   if (
     (m =
       /^Stai per assemblare l'equipaggiamento (.+?)\. L'assemblaggio consuma il generatore e (\d[\d.]*) ?₭\./su.exec(
         text
       ))
   )
-    return { kind: 'equipment', name: m[1] as string, text: null, cost: num(m[2] as string) };
+    return { kind: 'equipment', name: m[1] as string, ...none, cost: num(m[2] as string) };
   if (
     (m =
       /^Stai per duplicare (?:l'equipaggiamento (.+)|un equipaggiamento assemblato) dal tuo inventario\./su.exec(
         text
       ))
   )
-    return { kind: 'blueprint', name: m[1] ?? null, text: null, cost: 0 };
+    return { kind: 'blueprint', name: m[1] ?? null, ...none };
   return undefined;
 }
 
@@ -215,8 +232,15 @@ export interface PlayerGenerated extends Generated {
 /**
  * The generators' outcomes, each paired with the confirmation it answers (§5.13): one naming what
  * was made, by that name (a confirmation's item, its full text for a blueprint); a story, or an
- * item made usable, the oldest of its kind waiting in that chat. One no confirmation waits for is
- * no one's.
+ * item made usable, which name nothing, the oldest of its kind waiting in that chat, a story's of
+ * its place (the code both name, when its confirmation names one). One no confirmation waits for
+ * is no one's.
+ *
+ * A player asked again for a story, or an item made usable, in the same chat is waited for once,
+ * by their latest confirmation: the earlier was left, or cancelled (`Operazione annullata.`, which
+ * replies to nothing, so names no one), and its text is not the one made [M: of the season's 60
+ * stories, the oldest alone credited 2 to another player than the one confirmed seconds before,
+ * and gave 6 a text their player had left; docs/game-bots.md §5.13].
  */
 export class GenerationWatch {
   private waiting: Waiting[] = [];
@@ -229,6 +253,15 @@ export class GenerationWatch {
   ): boolean {
     const asked = parseGenerationAsked(m.text);
     if (asked === undefined) return false;
+    const unnamed = asked.kind === 'story' || asked.kind === 'utility';
+    if (unnamed)
+      this.waiting = this.waiting.filter(
+        (w) =>
+          w.chat !== m.chat ||
+          w.kind !== asked.kind ||
+          w.player !== who.player ||
+          w.owner !== who.owner
+      );
     this.waiting.push({ ...asked, chat: m.chat, ...who, t });
     return true;
   }
@@ -245,7 +278,11 @@ export class GenerationWatch {
         return w.name === null || (made.name !== null && w.name.startsWith(made.name));
       return w.name === made.name;
     };
-    const i = this.waiting.findIndex(fits);
+    // A story's of its place first, else any: a code told otherwise is no reason to lose it.
+    const placed = this.waiting.findIndex(
+      (w) => fits(w) && (made.kind !== 'story' || w.code === null || w.code === made.code)
+    );
+    const i = placed < 0 ? this.waiting.findIndex(fits) : placed;
     if (i < 0) return undefined;
     const [w] = this.waiting.splice(i, 1) as [Waiting];
     // An item made usable is named by its confirmation alone (#20).

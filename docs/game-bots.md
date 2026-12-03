@@ -715,14 +715,22 @@ carries each purchase read: `playerName`, `playerId`, `owner`, `item`, `rarity`,
 
 ### 5.13 Generators and `/usa`
 
-A generator (`[X] [generatore]`, sold at the shop, §5.12) is used by its command, `/generaoggetto`,
-`/generastoria`, `/generaguardiano`, `/generastagione`, `/generautilizzo`, `/assembla`, `/duplica`
-[M], and a conversation of questions; then the bot asks to confirm what it is about to make,
-replying to the player's command (so it is theirs), with a button:
+A generator (`[X] [generatore]`, sold at the shop, §5.12) is used by its command, as players type
+it: `/generaoggetto`, `/generastoria`, `/generaguardiano`, `/generastagione`, `/generautilizzo`,
+`/generaequipaggiamento` (equipment assembled), `/generablueprint` (a blueprint duplicated) and
+`/generaricetta` (a recipe, §5.14) [M: every `/genera…` command of the season's exports the bot
+answered is one of these eight; it answers no other, its players' misspellings and jokes included].
+Each is a conversation of questions (`Inserisci il nome …`, `Seleziona una stagione.`, an emoji, a
+picture, a script), which may end in a refusal (`Non possiedi l'oggetto!`, a name too long or short,
+`L'oggetto esiste già!`, `Devi avere almeno <n> ₭!`, a level or faction not allowed), none read;
+then the bot asks to confirm what it is about to make, replying to the player's command (so it is
+theirs), with a button:
 
 - `Stai per generare l'oggetto <name>[ per la stagione …]. Sei sicuro?`, `… il guardiano <name>. …`,
   `… la stagione <name>. …`, `Stai per generare una nuova storia che recita: …` (or
-  `una storia [<code>] per <faction> …`, `Stai per aggiungere una storia per la stagione …`);
+  `una storia [<code>] per <faction> …`,
+  `Stai per aggiungere una storia per la stagione <place> [<code>] …`,
+  `… per tutte le stagioni 🌍 …`, which names no code);
 - `Stai per rendere usabile l'oggetto <name>. …`;
 - `Stai per assemblare l'equipaggiamento <name>. L'assemblaggio consuma il generatore e <n>₭. …`,
   the only one that costs coins beside its generator;
@@ -742,10 +750,16 @@ season made ends in `Tutti i generatori di stagione de <faction> … sono stati 
 season generator of that faction's players is gone. The parser pairs an outcome with the
 confirmation it answers (`src/generators.ts`): by the name it repeats (an equipment's or a
 blueprint's by the name it starts with), or, for a story or an item made usable, which name nothing,
-the oldest of its kind waiting in its chat; a confirmation waits 15 minutes. An outcome nothing
-waits for is no one's. Each generator used is one of its kind consumed (`un generatore di oggetti`,
-`… di storie`, `… di guardiani`, `… di stagioni`, `… di utilizzi`, `… di equipaggiabili`,
-`… di blueprint`).
+the oldest of its kind waiting in its chat, a story's of the place its outcome names first (since
+game-bots 0.63.1: the code both name, else any); a confirmation waits 15 minutes. A player's new
+confirmation of a story or a use in the same chat replaces their earlier one (since 0.63.1): the
+earlier was left or cancelled (`Operazione annullata.`, replying to nothing, names no one), and its
+text is not the one made [M: of the season's 60 stories, the oldest alone credited 2 to another
+player than the one whose confirmation came seconds before (one of another place, one behind a
+player's earlier confirmation they had asked again), and gave 6 a text their player had left]. An
+outcome nothing waits for is no one's. Each generator used is one of its kind consumed
+(`un generatore di oggetti`, `… di storie`, `… di guardiani`, `… di stagioni`, `… di utilizzi`,
+`… di equipaggiabili`, `… di blueprint`).
 
 **`/usa <item>`** uses an item. Of the game's own, only two are consumed [M]: the neutrality ticket
 (§5.9) and the moving box, `uno scatolone da trasloco 📦`, whose answer names its player and what it
@@ -754,20 +768,26 @@ usable (`/generautilizzo`) runs its script and stays, as many times as it is use
 
 Over the exports, `npm run lore-check` reads 730 confirmations (392 items, 156 stories, 72
 equipment, 56 guardians, 36 made usable, 9 seasons, 9 blueprints) and 641 outcomes (the others
-cancelled), every one paired with its player; and 47 boxes opened, every one read.
-**`loregame.generated`** carries each outcome paired: `playerName`, `playerId`, `owner`, `kind`
-(`item`, `story`, `guardian`, `season`, `utility`, `equipment`, `blueprint`), `name`, `code` (an
-item's rarity, a guardian's level, a season's or a story's code), `gained` (the item it gave:
-equipment assembled, a blueprint's copy; `item`, `rarity`, `tags`, `level`), `reward` and `cost` in
-coins, and `removed` (the faction whose season generators went), and `answer`, the outcome's message
-id (its photo, §6.2). Since game-bots 0.59.0 (#20) it carries `text` too, a story's, as its
-confirmation recites it: in quotes and a full stop before its question [M: every one since the
-reset, 60 stories], `… che recita: "<text>". Sei sicuro?`, for a new story
-(`Stai per generare una nuova storia …`) and one added to a place's
-(`Stai per aggiungere una storia per <place> …`, since 0.59.1); the text as its player wrote it,
-lines and inner quotes kept. An item made usable is named by its confirmation (`name`), its outcome
-naming none. **`loregame.used`** carries each box opened: `playerName`, `playerId`, `owner`, `item`
-and `found` (each `item`, `rarity`, `tags`, `level`).
+cancelled), every one paired with its player; and 47 boxes opened, every one read. Over this
+season's alone (since the reset of 17 August 2026, the group and the owner's private chat, measured
+on 3 Dec 2026): 444 confirmations (180 items, 104 equipment, 71 stories, 43 made usable, 29
+guardians, 9 blueprints, 8 seasons) and 375 outcomes (164 items, 90 equipment, 60 stories, 25 made
+usable, 21 guardians, 8 seasons, 7 blueprints), every one paired with its player, and 6 recipes
+created of 6 (§5.14); each confirmation no outcome answered was cancelled, refused (a name taken,
+coins lacking) or left. A creation made in another player's private chat with the bot is never seen:
+its author is the amendment's (§6.4). **`loregame.generated`** carries each outcome paired:
+`playerName`, `playerId`, `owner`, `kind` (`item`, `story`, `guardian`, `season`, `utility`,
+`equipment`, `blueprint`), `name`, `code` (an item's rarity, a guardian's level, a season's or a
+story's code), `gained` (the item it gave: equipment assembled, a blueprint's copy; `item`,
+`rarity`, `tags`, `level`), `reward` and `cost` in coins, and `removed` (the faction whose season
+generators went), and `answer`, the outcome's message id (its photo, §6.2). Since game-bots 0.59.0
+(#20) it carries `text` too, a story's, as its confirmation recites it: in quotes and a full stop
+before its question [M: every one since the reset, 60 stories],
+`… che recita: "<text>". Sei sicuro?`, for a new story (`Stai per generare una nuova storia …`) and
+one added to a place's (`Stai per aggiungere una storia per <place> …`, since 0.59.1); the text as
+its player wrote it, lines and inner quotes kept. An item made usable is named by its confirmation
+(`name`), its outcome naming none. **`loregame.used`** carries each box opened: `playerName`,
+`playerId`, `owner`, `item` and `found` (each `item`, `rarity`, `tags`, `level`).
 
 ### 5.14 The recipes
 

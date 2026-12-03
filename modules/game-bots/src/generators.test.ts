@@ -16,6 +16,7 @@ describe('a generator’s confirmation', () => {
       kind: 'item',
       name: 'una pigna',
       text: null,
+      code: null,
       cost: 0,
     });
     expect(
@@ -29,20 +30,32 @@ describe('a generator’s confirmation', () => {
       kind: 'season',
       name: 'Fango',
     });
-    for (const story of [
-      'Stai per generare una nuova storia che recita: Un drago dorme.',
-      'Stai per generare una storia [B3] per Il Bene che recita: Un drago dorme.',
-      'Stai per aggiungere una storia per la stagione Fango: Un drago dorme.',
-      'Stai per generare una nuova storia che recita:\nUn drago dorme.\n\nSei sicuro?',
+    // Each with its place's code, where it names one before its text.
+    for (const [story, code] of [
+      ['Stai per generare una nuova storia che recita: Un drago dorme.', null],
+      ['Stai per generare una storia [B3] per Il Bene che recita: Un drago dorme.', 'B3'],
+      ['Stai per aggiungere una storia per la stagione Fango: Un drago dorme.', null],
+      ['Stai per generare una nuova storia che recita:\nUn drago dorme.\n\nSei sicuro?', null],
       // As the bot writes it: in quotes, a full stop, its question.
-      'Stai per generare una nuova storia che recita: "Un drago dorme.". Sei sicuro?',
-      'Stai per aggiungere una storia per Il Bosco Inventato ⛅️ [B1] che recita: "Un drago dorme.". Sei sicuro?',
-      'Stai per aggiungere una storia per tutte le stagioni 🌍 che recita: "Un drago dorme.". Sei sicuro?',
-    ])
+      ['Stai per generare una nuova storia che recita: "Un drago dorme.". Sei sicuro?', null],
+      [
+        'Stai per aggiungere una storia per Il Bosco Inventato ⛅️ [B1] che recita: "Un drago dorme.". Sei sicuro?',
+        'B1',
+      ],
+      [
+        'Stai per aggiungere una storia per la stagione Il Bosco 2 [M2] che recita: "Un drago dorme [B9].". Sei sicuro?',
+        'M2',
+      ],
+      [
+        'Stai per aggiungere una storia per tutte le stagioni 🌍 che recita: "Un drago dorme.". Sei sicuro?',
+        null,
+      ],
+    ] as const)
       expect(parseGenerationAsked(story)).toEqual({
         kind: 'story',
         name: null,
-        text: 'Un drago dorme.',
+        text: story.includes('[B9]') ? 'Un drago dorme [B9].' : 'Un drago dorme.',
+        code,
         cost: 0,
       });
     // A story's text runs over lines as its player wrote it; one reciting nothing has none.
@@ -66,7 +79,7 @@ describe('a generator’s confirmation', () => {
       parseGenerationAsked(
         "Stai per assemblare l'equipaggiamento un mestolo. L'assemblaggio consuma il generatore e 1.500₭. Sei sicuro?"
       )
-    ).toEqual({ kind: 'equipment', name: 'un mestolo', text: null, cost: 1500 });
+    ).toEqual({ kind: 'equipment', name: 'un mestolo', text: null, code: null, cost: 1500 });
     expect(
       parseGenerationAsked(
         "Stai per duplicare l'equipaggiamento un mestolo [M4] dal tuo inventario. Sei sicuro?"
@@ -173,6 +186,71 @@ describe('pairing an outcome with its confirmation', () => {
     expect(
       w.answer({ chat: 'g', text: 'Oggetto reso usabile con successo!' }, T + 1)
     ).toMatchObject({ kind: 'utility', name: 'una pigna', player: 'bob', text: null });
+  });
+
+  it('a story by its place first, else the oldest waiting', () => {
+    const w = new GenerationWatch();
+    const story = (code: string, text: string) =>
+      `Stai per aggiungere una storia per la stagione Il Bosco [${code}] che recita: "${text}". Sei sicuro?`;
+    w.asked({ chat: 'g', text: story('B1', 'Uno.') }, carol, T);
+    w.asked({ chat: 'g', text: story('M2', 'Due.') }, bob, T + 1);
+    expect(
+      w.answer({ chat: 'g', text: `${MADE}una nuova storia [M2] per Il Bosco!` }, T + 2)
+    ).toMatchObject({ player: 'bob', text: 'Due.', code: 'M2' });
+    // A code no confirmation names: the oldest still.
+    w.asked({ chat: 'g', text: story('M2', 'Tre.') }, bob, T + 3);
+    expect(
+      w.answer({ chat: 'g', text: `${MADE}una nuova storia [N1] per Altrove!` }, T + 4)
+    ).toMatchObject({ player: 'carol', text: 'Uno.' });
+    // One naming no place fits any, before one of another place.
+    w.asked(
+      {
+        chat: 'g',
+        text: 'Stai per aggiungere una storia per tutte le stagioni 🌍 che recita: "Ovunque.". Sei sicuro?',
+      },
+      carol,
+      T + 5
+    );
+    expect(w.answer({ chat: 'g', text: `${MADE}una nuova storia [🌍]!` }, T + 6)).toMatchObject({
+      player: 'carol',
+      text: 'Ovunque.',
+    });
+  });
+
+  it('a player asking again for a story or a use is waited for by their latest', () => {
+    const w = new GenerationWatch();
+    const story = (text: string) =>
+      `Stai per generare una nuova storia che recita: "${text}". Sei sicuro?`;
+    w.asked({ chat: 'g', text: story('Prima.') }, bob, T);
+    w.asked({ chat: 'g', text: story('Altra.') }, carol, T + 1);
+    w.asked({ chat: 'h', text: story('Altrove.') }, bob, T + 1);
+    w.asked({ chat: 'g', text: story('Seconda.') }, bob, T + 2);
+    expect(w.answer({ chat: 'g', text: `${MADE}una nuova storia [B1]!` }, T + 3)).toMatchObject({
+      player: 'carol',
+    });
+    expect(w.answer({ chat: 'g', text: `${MADE}una nuova storia [B1]!` }, T + 4)).toMatchObject({
+      player: 'bob',
+      text: 'Seconda.',
+    });
+    expect(w.answer({ chat: 'g', text: `${MADE}una nuova storia [B1]!` }, T + 5)).toBeUndefined();
+    expect(w.answer({ chat: 'h', text: `${MADE}una nuova storia [B1]!` }, T + 5)).toMatchObject({
+      text: 'Altrove.',
+    });
+    const use = (name: string) => `Stai per rendere usabile l'oggetto ${name}. Lo script …`;
+    w.asked({ chat: 'g', text: use('una pigna') }, bob, T);
+    w.asked({ chat: 'g', text: use('un sasso') }, bob, T + 1);
+    expect(
+      w.answer({ chat: 'g', text: 'Oggetto reso usabile con successo!' }, T + 2)
+    ).toMatchObject({ name: 'un sasso' });
+    expect(w.answer({ chat: 'g', text: 'Oggetto reso usabile con successo!' }, T + 3)).toBe(
+      undefined
+    );
+    // Items, named, keep each confirmation: the outcome says which.
+    w.asked({ chat: 'g', text: "Stai per generare l'oggetto una pigna. Sei sicuro?" }, bob, T);
+    w.asked({ chat: 'g', text: "Stai per generare l'oggetto un sasso. Sei sicuro?" }, bob, T + 1);
+    expect(w.answer({ chat: 'g', text: `${MADE}una pigna [B1]!` }, T + 2)).toMatchObject({
+      player: 'bob',
+    });
   });
 
   it('an equipment or a blueprint by the name it starts with, its cost carried', () => {
