@@ -14,6 +14,8 @@
  * - **It reopens** when the bot answers a message of theirs with a refusal that keeps a flow open
  *   (`… Riprova.`, `Usa i bottoni qui sopra …`, `Manda …`): a stuck picker, whatever the bot did
  *   before.
+ * - **It waits for input** while open at a prompt, a picker or a retry (`waitsForInput`): a command
+ *   the owner sends then is the flow's input, not a turn (the parser does not count it as sent).
  *
  * A message of the bot's replying to a player's message is theirs; in private, the owner's. One
  * replying to nothing, in a chat of many, goes to the flow it can continue: a retry to the flow of
@@ -129,6 +131,9 @@ interface Whose {
   command?: Said;
 }
 
+/** The steps at which an open flow waits for its player's input. */
+const WAITING: ReadonlySet<Flow['step']> = new Set(['prompt', 'picker', 'retry']);
+
 /** Whether `s` can be a step of `f`'s flow. */
 const fits = (s: GeneratorStep, f: Flow): boolean =>
   s.flows.length === 0 || f.flow === null || s.flows.includes(f.flow);
@@ -156,6 +161,16 @@ export class FlowWatch {
   /** A player's flow, the owner's unless named, if it knows one. */
   flowOf(player?: string): Flow | undefined {
     return this.flows.get(player ?? OWNER);
+  }
+
+  /**
+   * Whether a player's flow, the owner's unless named, waits for their input: open at a prompt, a
+   * picker or a retry. The bot then takes their next message, a command too, as the flow's input
+   * (not after the confirmation, nor while it works on a file: `progress`).
+   */
+  waitsForInput(player?: string): boolean {
+    const f = this.flowOf(player);
+    return f?.open === true && WAITING.has(f.step);
   }
 
   /** A command the owner's account sent (`actions.sent`), which it never hears come back. */

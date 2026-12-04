@@ -455,6 +455,15 @@ const STEPS: readonly (readonly [readonly FlowKind[], FlowStep, RegExp])[] = [
   // /generaricetta: its ingredient picker (a filter line since late November), confirmed.
   [['recipe'], 'picker', /^Seleziona ingredienti per la ricetta\n/u],
   [['recipe'], 'picker', /^Ingredienti confermati \(\d+\/\d+\)\.$/u],
+  // Its filter menus (`Filtra livello 🔍`), edits of the picker: the categories, then a category's
+  // filters, by its label (a ladder, `Il Bene 😇`, or `Creabili [L<n>] ⚒️`), a line ending in its
+  // emoji, with a page line or not.
+  [['recipe'], 'picker', /^Filtra ingredienti\n\nScegli una categoria:$/u],
+  [
+    ['recipe'],
+    'picker',
+    /^\p{Lu}[^\n]* (?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|️|‍)+\n\nScegli un filtro:(?:\nPagina \d+\/\d+)?$/u,
+  ],
   [['recipe'], 'retry', /^Usa i bottoni qui sopra per selezionare gli ingredienti\.$/u],
   [['recipe'], 'prompt', /^Inserisci il nome dell'oggetto che verrà creato\.$/u],
   [['recipe'], 'prompt', /^Inserisci il nome della ricetta\.$/u],

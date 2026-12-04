@@ -78,7 +78,10 @@
  * takes their messages, from any chat, as its input, a command too. The parser follows every
  * player's (`src/flows.ts`), across the chats it reads, and publishes `loregame.flow` when one opens
  * or closes, never at each step; it keeps them across restarts, as the bans. `loregame-state` holds
- * every command of the owner's readiness while the owner's is open, as during a ban.
+ * every command of the owner's readiness while the owner's is open, as during a ban. A command the
+ * owner sends while theirs waits for input (open at a prompt, a picker or a retry) is its input, not
+ * a turn (since 0.66.1): the shell's parser never hears it, so no `loregame.sent` is published, and
+ * no watch waits for its answer; one a player sends then is treated so too, with a warning.
  */
 import { type Inbound, type Plugin } from '@megabottron1999/core';
 import {
@@ -1029,8 +1032,31 @@ export const loregamePlugin: Plugin = {
     ],
   },
   create: async (ctx) => {
-    const instance = await parser.create(ctx);
+    const keptFlows = ctx.store.read<{ flows?: unknown }>(FLOWS_DOC)?.flows;
+    const flows = new FlowWatch(LOREGAMEBOT, Array.isArray(keptFlows) ? (keptFlows as Flow[]) : []);
+    /**
+     * A command the owner sends while their generator flow waits for input (#27): the bot takes it
+     * as the flow's input, so it is no turn. Asked before the flows hear it (a message of the
+     * owner's never moves a flow).
+     */
+    const flowInput = (m: Inbound): boolean =>
+      m.own === true && m.text.trim().startsWith('/') && flows.waitsForInput();
+    // The shell's parser never hears such a command: it publishes no `loregame.sent`, so the
+    // readiness never counts it, and no answer of the bot's pairs with it.
     const chat = ctx.connector('chat');
+    const instance = await parser.create({
+      ...ctx,
+      connector: (port) =>
+        port === 'chat'
+          ? {
+              ...chat,
+              onMessage: (h) =>
+                chat.onMessage((m) => {
+                  if (!flowInput(m)) h(m);
+                }),
+            }
+          : ctx.connector(port),
+    });
     /**
      * The stable id of the person a username names (D167): the account's own for the owner, else
      * whoever the account's people directory knows by it; none for a name it never saw.
@@ -1083,8 +1109,6 @@ export const loregamePlugin: Plugin = {
       LOREGAMEBOT,
       ctx.store.read<{ bans: [string, number][] }>(BANS_DOC)?.bans
     );
-    const keptFlows = ctx.store.read<{ flows?: unknown }>(FLOWS_DOC)?.flows;
-    const flows = new FlowWatch(LOREGAMEBOT, Array.isArray(keptFlows) ? (keptFlows as Flow[]) : []);
     const asked = new AccumuloWatch(LOREGAMEBOT);
     const players = new PlayerWatch(LOREGAMEBOT);
     // The bot's health (§5.16): fed what is heard live and the sends, ticked while a silence may
@@ -1348,13 +1372,13 @@ export const loregamePlugin: Plugin = {
     /**
      * The market (§5.11): every message heard by each watch (a player's command waits; the bot's
      * answer is paired); the values quoted, anyone's; what is a player's, theirs, as it came or,
-     * its command heard after it, late (#16).
+     * its command heard after it, late (#16). `input`: the owner's, a generator flow's input.
      */
-    const market = (m: Inbound, self: string | undefined): void => {
-      const listed = marketAsked.answer(m, self);
-      const invested = invests.answer(m, self);
-      const cashed = cashouts.answer(m, self);
-      const force = forced.answer(m, self);
+    const market = (m: Inbound, self: string | undefined, input: boolean): void => {
+      const listed = marketAsked.answer(m, self, input);
+      const invested = invests.answer(m, self, input);
+      const cashed = cashouts.answer(m, self, input);
+      const force = forced.answer(m, self, input);
       for (const w of [marketAsked, invests, cashouts])
         for (const late of w.takeLate()) marketOf(late.message, late.answer.reply, late.answer);
       if (m.own === true || m.senderUsername?.toLowerCase() !== LOREGAMEBOT.toLowerCase()) return;
@@ -1383,6 +1407,8 @@ export const loregamePlugin: Plugin = {
     };
     chat.onMessage((m) => {
       const old = m.playback ? { playback: true as const } : {};
+      // A command of the owner's taken as their flow's input: the answers' watches wait on none.
+      const input = flowInput(m);
       if (!m.playback) changed(health.hear(m));
       // While an owner's /accumulo or /allenati waits for its answer, each message of the bot's in
       // that chat is logged (its id, a reply or not, never its text), with what the watch made of
@@ -1413,7 +1439,7 @@ export const loregamePlugin: Plugin = {
       const self = chat.self();
       const turn = players.hear(m, self);
       if (turn !== undefined) publish(PLAYER_TURN_EVENT, { chat: m.chat, ...turn, ...old }, m.time);
-      const any = asked.answer(m, self);
+      const any = asked.answer(m, self, input);
       if (any !== undefined) accumuloOf(m, any);
       for (const late of asked.takeLate()) accumuloOf(late.message, late.answer);
       const logHeard = (made: string): void =>
@@ -1422,7 +1448,7 @@ export const loregamePlugin: Plugin = {
         );
       // Any player's training, the owner's in any chat: `loregame-state` folds the owner's success
       // into the readiness (the shell pairs it in private alone).
-      const training = trained.answer(m, self);
+      const training = trained.answer(m, self, input);
       if (waiting.length > 0)
         logHeard(
           any !== undefined
@@ -1433,10 +1459,10 @@ export const loregamePlugin: Plugin = {
         );
       if (training !== undefined) trainingOf(m, training);
       for (const late of trained.takeLate()) trainingOf(late.message, late.answer);
-      market(m, self);
+      market(m, self, input);
       // A gift, its giver's (the answer names the receiver alone, and replies to nothing), or the
       // owner's notice of one received; each of the owner's once, answer and notice (§5.10).
-      const gift = gifts.answer(m, self);
+      const gift = gifts.answer(m, self, input);
       if (gift !== undefined) giftOf(m, gift);
       for (const late of gifts.takeLate()) giftOf(late.message, late.answer);
       // A profile, its player's: it names them (§5.5).
@@ -1650,13 +1676,21 @@ export const loregamePlugin: Plugin = {
           // The account never hears its own sends: the watches learn of the player's here, as the
           // parser does, to pair their answers.
           sent: (sent: SentCommand) => {
-            turns.actions.sent(sent);
+            // A player sends nothing while the owner's flow is open (the readiness holds every
+            // command); one sent all the same while it waits for input is its input, as the
+            // owner's by hand: no turn, no answer waited for (#27).
+            const input = flows.waitsForInput();
+            if (input)
+              ctx.log.warn(
+                `${sent.command ?? 'a turn'} #${sent.id ?? '?'} was sent in ${sent.chat} while the owner's /genera… flow waited for input: its input, not counted as sent`
+              );
+            else turns.actions.sent(sent);
             changed(health.sent(sent));
-            asked.sent(sent);
-            trained.sent(sent);
+            asked.sent(sent, input);
+            trained.sent(sent, input);
             flows.sent(sent, chat.self());
-            gifts.sent(sent);
-            for (const w of [marketAsked, invests, cashouts]) w.sent(sent);
+            gifts.sent(sent, input);
+            for (const w of [marketAsked, invests, cashouts]) w.sent(sent, input);
             // An answer heard before its send was told (#16): paired now.
             for (const late of asked.takeLate()) accumuloOf(late.message, late.answer);
             for (const late of trained.takeLate()) trainingOf(late.message, late.answer);
@@ -1664,7 +1698,10 @@ export const loregamePlugin: Plugin = {
             for (const w of [marketAsked, invests, cashouts])
               for (const late of w.takeLate())
                 marketOf(late.message, late.answer.reply, late.answer);
-            if (asked.isCommand(sent.command ?? '') || trained.isCommand(sent.command ?? ''))
+            if (
+              !input &&
+              (asked.isCommand(sent.command ?? '') || trained.isCommand(sent.command ?? ''))
+            )
               ctx.log.info(
                 `waits for the answer to ${sent.command} #${sent.id ?? '?'} in ${sent.chat}`
               );

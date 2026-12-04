@@ -197,7 +197,11 @@ replying to nothing goes to the flow it can continue (docs/game-bots.md §5.13);
 could is ambiguous, none chosen. It publishes `loregame.flow` (`chat`, `playerName`, `playerId`,
 `owner`, `open`, `flow`, `step`, `message`) only when one opens or closes, and keeps the flows
 across a restart (its store's `flows`), as the bans. The group's edge must deliver every sender, as
-for the bans.
+for the bans. Since 0.66.1, a command the owner sends while their flow waits for input (open at a
+prompt, a picker or a retry) is the flow's input, not a turn: no `loregame.sent` is published for
+it, and no watch waits for its answer; a player's send then is treated the same, with a warning. The
+recipe picker's filter menus (`Filtra ingredienti …`, `<category>\n\nScegli un filtro:`) are its
+picker's states.
 
 **The recipes.** A player's list of recipes (`/ricetta`), a recipe's answer (`/ricetta <name>`: what
 they lack, and what they hold of what it takes) and a recipe made are published as

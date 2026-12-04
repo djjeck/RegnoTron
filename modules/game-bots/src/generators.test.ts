@@ -495,6 +495,12 @@ const STEPS: [string, FlowKind | null, FlowStep][] = [
     'recipe',
     'picker',
   ],
+  // A filter applied (`Resetta filtri 🔄` among its buttons), a page with nothing to select.
+  [
+    `${INGREDIENTS}\nFiltro attivo: Il Male 👿\nSelezionati: 0/7 (minimo 3)\n\nNessun oggetto selezionabile in questa pagina.`,
+    'recipe',
+    'picker',
+  ],
   ['Ingredienti confermati (3/7).', 'recipe', 'picker'],
   ['Usa i bottoni qui sopra per selezionare gli ingredienti.', 'recipe', 'retry'],
   ["Inserisci il nome dell'oggetto che verrà creato.", 'recipe', 'prompt'],
@@ -518,7 +524,68 @@ const STEPS: [string, FlowKind | null, FlowStep][] = [
   ],
 ];
 
+// The recipe picker's filter menus (`Filtra livello 🔍`), edits of the picker, for a player of
+// each ladder: the categories (the two ladders not theirs, the craftable), then a category's
+// filters, with a page line or not. Their buttons as the bot shows them; the places invented.
+const LADDERS = ['Il Bene 😇', 'Il Male 👿', 'Il Neutrale 👤'];
+const CRAFTABLE = 'Creabili [L2] ⚒️';
+const FILTER_MENUS: { ladder: string; text: string; buttons: string[][] }[] = LADDERS.flatMap(
+  (ladder) => {
+    const others = LADDERS.filter((l) => l !== ladder);
+    const filters = (category: string): string[][] =>
+      category === CRAFTABLE
+        ? [['[L1] ⚒️', '[L2] ⚒️'], ['⬅️ Indietro']]
+        : [
+            ['Il Bosco Inventato ⛅️ [B1]', 'La Palude Finta 🐸 [B2]'],
+            ['◀️', '▶️'],
+            ['⬅️ Indietro'],
+          ];
+    return [
+      {
+        ladder,
+        text: 'Filtra ingredienti\n\nScegli una categoria:',
+        buttons: [others, [CRAFTABLE], ['⬅️ Indietro']],
+      },
+      ...[...others, CRAFTABLE].flatMap((category) => [
+        { ladder, text: `${category}\n\nScegli un filtro:`, buttons: filters(category) },
+        {
+          ladder,
+          text: `${category}\n\nScegli un filtro:\nPagina 2/3`,
+          buttons: filters(category),
+        },
+      ]),
+    ];
+  }
+);
+
 describe('a step of a generator’s flow (#27)', () => {
+  it('reads the recipe picker’s filter menus as its picker, for a player of each ladder', () => {
+    expect(FILTER_MENUS).toHaveLength(21);
+    for (const m of FILTER_MENUS)
+      expect(generatorStepOf(m), `${m.ladder}: ${m.text}`).toMatchObject({
+        flow: 'recipe',
+        flows: ['recipe'],
+        step: 'picker',
+        ends: false,
+      });
+    // Any category so labelled, not the three ladders alone.
+    expect(generatorStepOf('Il Caos 🌀\n\nScegli un filtro:')).toMatchObject({ step: 'picker' });
+    // Nothing that only resembles them.
+    for (const text of [
+      'Scegli un filtro:',
+      'Scegli una categoria:',
+      'Filtra ingredienti',
+      'Il Bene\n\nScegli un filtro:',
+      'il bene 😇\n\nScegli un filtro:',
+      'Il Bene 😇\nScegli un filtro:',
+      'Il Bene 😇\n\nScegli un filtro:\nPagina 2',
+      'Il Bene 😇\n\nScegli un filtro: la stagione',
+      'Una riga\nIl Bene 😇\n\nScegli un filtro:',
+      'Filtra ingredienti\n\nScegli una categoria:\nPagina 1/2',
+    ])
+      expect(generatorStepOf(text), text).toBeUndefined();
+  });
+
   it('reads every template of every flow: its flow, its step, whether it ends it', () => {
     for (const [text, flow, step] of STEPS) {
       const s = generatorStepOf(text);

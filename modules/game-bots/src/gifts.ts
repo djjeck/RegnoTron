@@ -121,8 +121,8 @@ export class GiftWatch extends AnswerWatch<Gift> {
   }
 
   /** Any player's gift, if `m` tells one: as `AnswerWatch.answer`, and the owner's once. */
-  override answer(m: Heard, self: string | undefined): PlayerGift | undefined {
-    const sent = super.answer(m, self);
+  override answer(m: Heard, self: string | undefined, input = false): PlayerGift | undefined {
+    const sent = super.answer(m, self, input);
     const gift: PlayerGift | undefined =
       sent === undefined ? this.received(m, self) : { ...sent, toOwner: same(sent.reply.to, self) };
     return gift === undefined ? undefined : this.owned(gift, m.time);

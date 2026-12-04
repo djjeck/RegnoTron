@@ -285,6 +285,33 @@ describe('a player’s generator flow (#27)', () => {
     });
   });
 
+  it('waits for input while open at a prompt, a picker or a retry; not at its progress or after', () => {
+    const c = chat();
+    expect(c.watch.waitsForInput()).toBe(false);
+    const cmd = c.owner('/generautilizzo');
+    c.bot("Inserisci il nome dell'oggetto che vuoi rendere usabile.", DM, cmd);
+    expect(c.watch.waitsForInput()).toBe(true);
+    c.bot('Non è stato trovato nessun oggetto non usabile con questo nome. Riprova.', DM, cmd);
+    expect(c.watch.waitsForInput()).toBe(true);
+    c.bot('Elaborazione del file in corso...', DM, cmd);
+    expect(c.watch.flowOf()).toMatchObject({ open: true, step: 'progress' });
+    expect(c.watch.waitsForInput()).toBe(false);
+    c.bot(
+      "Stai per rendere usabile l'oggetto una pigna. Questa operazione non può essere annullata e lo script non potrà più essere modificato. Sei sicuro?",
+      DM,
+      cmd
+    );
+    expect(c.watch.waitsForInput()).toBe(false);
+    // A picker; another player's flow is theirs alone.
+    const recipe = c.owner('/generaricetta');
+    c.bot(INGREDIENTS, DM, recipe);
+    expect(c.watch.waitsForInput()).toBe(true);
+    c.bot('Operazione annullata.');
+    expect(c.watch.waitsForInput()).toBe(false);
+    c.bot(PROMPT, GROUP, c.player('bob', '/generaoggetto'));
+    expect([c.watch.waitsForInput(), c.watch.waitsForInput('bob')]).toEqual([false, true]);
+  });
+
   it('names the owner by their sends too, and keeps the flows across a restart', () => {
     const c = chat(undefined, undefined);
     c.watch.sent({ chat: GROUP, id: 'sent-1', command: '/generaguardiano', t: T0 }, 'alice');

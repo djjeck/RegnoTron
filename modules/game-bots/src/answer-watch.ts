@@ -231,10 +231,12 @@ export class AnswerWatch<R> {
   /**
    * A command the owner's account sent, as the shell's player tells its parser (`actions.sent`):
    * the account never hears its own sends come back, so the watch would not know it waits.
+   * `input`: sent while the owner's generator flow waited for input (#27), it is the flow's input,
+   * and waits for no answer.
    */
-  sent(s: { chat: string; id?: string; t: number; command?: string }): void {
+  sent(s: { chat: string; id?: string; t: number; command?: string }, input = false): void {
     this.clock.said(s.chat, s.id, s.t);
-    if (s.command === undefined || !this.isCommand(s.command)) return;
+    if (input || s.command === undefined || !this.isCommand(s.command)) return;
     this.wait({ chat: s.chat, id: s.id, owner: true, player: '', time: s.t });
   }
 
@@ -317,15 +319,17 @@ export class AnswerWatch<R> {
   /**
    * Any player's answer, if `m` is the bot's answer to a player's command: the owner's named
    * `self` (their username once the account knows it), a player without a username no one's.
+   * `input`: `m` is the owner's, sent while their generator flow waited for input (#27): the flow's
+   * input, which waits for no answer.
    */
-  answer(m: Heard, self: string | undefined): PlayerAnswer<R> | undefined {
+  answer(m: Heard, self: string | undefined, input = false): PlayerAnswer<R> | undefined {
     this.self = self;
     this.clock.hear(m);
     this.asked = this.asked.filter((a) => !this.past(a));
     this.age(m);
     const inPrivate = isPrivate(m);
     if (m.own === true || m.senderUsername?.toLowerCase() !== this.bot) {
-      if (this.isCommand(m.text)) {
+      if (!input && this.isCommand(m.text)) {
         const owner = m.own === true || inPrivate;
         this.wait({
           chat: m.chat,

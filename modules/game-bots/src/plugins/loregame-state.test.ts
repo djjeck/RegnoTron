@@ -4136,6 +4136,7 @@ const ITEM_PROMPT = "Inserisci il nome dell'oggetto.";
 const ITEM_CONFIRM =
   "Stai per generare l'oggetto una pigna per la stagione Il Bosco Inventato ⛅️ [B1]. Sei sicuro?";
 const FLOW_WHY = 'the owner is in a /genera… flow';
+const ITEM_PICKER = 'Seleziona una stagione.\nAttualmente selezionata: Il Bosco Inventato ⛅️ [B1].';
 
 describe('a generator’s flow (#27)', () => {
   it('holds every command while the owner is in one, with no end, and lifts it when it closes', async () => {
@@ -4235,6 +4236,62 @@ describe('a generator’s flow (#27)', () => {
     ]);
     expect(again.ready()['/lore']).toMatchObject({ ready: true });
     await again.core.stop();
+  });
+
+  it('counts no command of the owner’s as sent while their flow waits for input, but after it', async () => {
+    const run = await bootState(path.join(dir, 'flow-input-a'));
+    const sent = () => run.of('loregame.sent').map((e) => e['command']);
+    await run.owner('/generaoggetto');
+    await run.bot(ITEM_PROMPT);
+    const before = sent();
+    // At the prompt, a command is the item's name: no turn sent, none answered.
+    await run.owner('/avventura');
+    await run.bot(`${ITEM_PICKER}\nPagina 1/2`);
+    expect(sent()).toEqual(before);
+    // At the picker, refused: its input too.
+    await run.owner('/lore');
+    await run.bot('Usa i bottoni qui sopra per selezionare la stagione.');
+    expect(sent()).toEqual(before);
+    expect(run.of('loregame.turn')).toEqual([]);
+    // After the confirmation the bot answers commands as commands: a turn again.
+    await run.bot(ITEM_CONFIRM);
+    await run.owner('/lore');
+    expect(sent()).toEqual([...before, '/lore']);
+    expect(run.of('loregame.sent').at(-1)).toMatchObject({ byHand: true });
+    await run.core.stop();
+  });
+
+  it('takes the owner’s command in the group as their private flow’s input, a player’s send too', async () => {
+    const run = await bootState(path.join(dir, 'flow-input-b'), { group: true });
+    await run.owner('/generaoggetto');
+    await run.bot(ITEM_PROMPT);
+    // As live: typed in the group, the command becomes the name; the picker follows in private.
+    await run.group('', '/avventura', { own: true });
+    await run.bot(ITEM_PICKER);
+    // An /accumulo of theirs at the picker waits for no answer: the next one, of its own, is the
+    // player's who asked after them.
+    await run.group('', '/acc', { own: true });
+    await run.group('bob', '/acc');
+    await run.group('LoreGameBot', USED);
+    expect(run.of('loregame.playerAccumulo')).toMatchObject([{ playerName: 'bob', owner: false }]);
+    expect(run.of('loregame.accumulo')).toEqual([]);
+    // A player's send, which the hold should have stopped: its input as well.
+    const r = await run.core.controls.act('loregame', 'sent', {
+      chat: GROUP,
+      id: 'sent-1',
+      t: run.clock.now(),
+      command: '/lore',
+    });
+    expect(r).not.toHaveProperty('error');
+    expect(run.of('loregame.sent')).toEqual([]);
+    // Closed; another player's flow waiting changes nothing of the owner's commands.
+    await run.bot('Operazione annullata.');
+    const bobs = await run.group('bob', '/generaoggetto');
+    await run.group('LoreGameBot', ITEM_PROMPT, { replyTo: bobs });
+    expect(run.read('get', { path: 'players.bob.flow' })).toMatchObject({ flow: 'item' });
+    await run.group('', '/lore@LoreGameBot', { own: true });
+    expect(run.of('loregame.sent')).toMatchObject([{ command: '/lore', byHand: true }]);
+    await run.core.stop();
   });
 
   it('kept by 0.65: no flow open, the owner’s nor any player’s', async () => {
