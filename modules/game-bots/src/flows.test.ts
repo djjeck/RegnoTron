@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Heard } from '#src/bans.ts';
-import { FLOW_ACTIVE_MS, type FlowHeard, FlowWatch, JUST_WROTE_MS } from './flows.ts';
+import { type Flow, FLOW_ACTIVE_MS, type FlowHeard, FlowWatch, JUST_WROTE_MS } from './flows.ts';
 
 // Invented players, items and places; the bot's own words are the game's (#27).
 const DM = '@LoreGameBot';
@@ -338,5 +338,57 @@ describe('a player’s generator flow (#27)', () => {
     const kept = c.watch.kept();
     expect(kept).toHaveLength(1000);
     expect(kept.some((f) => f.player === 'p0')).toBe(false);
+  });
+});
+
+describe('the flows, each by their key (game-bots 0.67.1)', () => {
+  it('keeps a player by their id, else their username, and moves the username to the id once known', () => {
+    const watch = new FlowWatch('LoreGameBot', [], (u, id) => id ?? u);
+    let n = 0;
+    const hear = (m: Omit<Heard, 'id' | 'time'>) => {
+      const id = String(++n);
+      return [id, watch.hear({ ...m, id, time: T0 + n * 1000 }, '1000')] as const;
+    };
+    // Bob, by the id his message carries; Carol, by her username alone.
+    const [bobs] = hear({
+      chat: GROUP,
+      senderUsername: 'bob',
+      senderId: '2000',
+      text: '/generaoggetto',
+    });
+    expect(
+      hear({ chat: GROUP, senderUsername: 'LoreGameBot', text: PROMPT, replyTo: bobs })[1]
+    ).toMatchObject({ news: { player: '2000', owner: false } });
+    const [carols] = hear({ chat: GROUP, senderUsername: 'carol', text: '/generaoggetto' });
+    hear({ chat: GROUP, senderUsername: 'LoreGameBot', text: PROMPT, replyTo: carols });
+    // The owner's, its player the key the parser gives.
+    const [mine] = hear({ chat: DM, senderUsername: 'alice', own: true, text: '/generaoggetto' });
+    expect(
+      hear({ chat: DM, senderUsername: 'LoreGameBot', text: PROMPT, replyTo: mine })[1]
+    ).toMatchObject({ news: { player: '1000', owner: true } });
+    expect(watch.usernames()).toEqual(['carol']);
+    // Carol's id known: her flow moves to it, and a reply to her command is hers by it.
+    expect(watch.link('3000', 'Carol')).toBe(true);
+    expect(watch.flowOf('3000')).toMatchObject({ player: '3000', open: true });
+    expect(watch.flowOf('carol')).toBeUndefined();
+    expect(watch.link('3000', 'carol')).toBe(false);
+    expect(
+      hear({
+        chat: GROUP,
+        senderUsername: 'LoreGameBot',
+        text: CONFIRM('una pigna'),
+        replyTo: carols,
+      })[1]
+    ).toMatchObject({ of: { player: '3000' }, news: { open: false, player: '3000' } });
+    // Kept by both: the id's wins; the owner's flow kept by their username moves to their id.
+    const kept = new FlowWatch('LoreGameBot', [
+      { ...(watch.flowOf('3000') as Flow), player: 'dave' },
+      { ...(watch.flowOf('2000') as Flow), player: '4000' },
+      { ...(watch.flowOf() as Flow), player: 'alice' },
+    ]);
+    expect(kept.link('4000', 'dave')).toBe(true);
+    expect(kept.flowOf('4000')).toMatchObject({ open: true });
+    expect(kept.link('1000', 'alice')).toBe(true);
+    expect(kept.flowOf()).toMatchObject({ player: '1000', owner: true });
   });
 });

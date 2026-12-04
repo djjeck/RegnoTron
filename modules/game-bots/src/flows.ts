@@ -27,6 +27,11 @@
  * flows could continue is **ambiguous**: counted (`FlowHeard.ambiguous`), never guessed.
  *
  * The flood guard (`Stai calmo maschio...`) answers a command before reading it: it changes no flow.
+ *
+ * **Each player by their key** (game-bots 0.67.1): their stable id whenever it is known (the
+ * message's sender's, or the people directory's, `keyOf`), else their username alone; the owner's
+ * flow under its own key, its `player` the key the parser gives as `self` (the account's id once
+ * known). A flow kept by a username moves to the id once known (`link`).
  */
 import { isPrivate } from '@megabottron1999/turns/turn-parser.ts';
 import { type Heard } from '#src/bans.ts';
@@ -40,6 +45,7 @@ import {
   parseGenerated,
   parseGenerationAsked,
 } from '#src/generators.ts';
+import { isId } from '#src/player-ref.ts';
 
 /** How long before a retry replying to nothing its player wrote in its chat: "just wrote" [M]. */
 export const JUST_WROTE_MS = 10_000;
@@ -146,11 +152,52 @@ export class FlowWatch {
   /** The `/genera…` commands the bot has not answered yet, newest last. */
   private pending: Said[] = [];
   private readonly flows: Map<string, Flow>;
+  private readonly keyOf: (username: string, id: string | undefined) => string;
 
-  /** `kept`: the flows it knew at its last stop (`kept()`). */
-  constructor(bot: string, kept: readonly Flow[] = []) {
+  /**
+   * `kept`: the flows it knew at its last stop (`kept()`); `keyOf`: a sender's key, their id if
+   * known (by default, the message's own), else their username.
+   */
+  constructor(
+    bot: string,
+    kept: readonly Flow[] = [],
+    keyOf: (username: string, id: string | undefined) => string = (u, id) => id ?? u
+  ) {
     this.bot = bot.toLowerCase();
     this.flows = new Map(kept.map((f) => [f.owner ? OWNER : f.player, f]));
+    this.keyOf = keyOf;
+  }
+
+  /** The usernames it keeps a player's flow by, alone (no id known yet); the owner's included. */
+  usernames(): string[] {
+    return [...this.flows.values()].map((f) => f.player).filter((p) => p !== '' && !isId(p));
+  }
+
+  /**
+   * Every flow and message it keeps of `username` (any case) kept by `id` instead, now that the id
+   * is known; the id's flow wins if both were kept. Whether a flow kept changed.
+   */
+  link(id: string, username: string): boolean {
+    const lower = username.toLowerCase();
+    const named = (p: string): boolean => !isId(p) && p.toLowerCase() === lower;
+    let changed = false;
+    for (const [key, f] of [...this.flows]) {
+      if (!named(f.player)) continue;
+      changed = true;
+      if (key === OWNER) {
+        this.flows.set(key, { ...f, player: id });
+        continue;
+      }
+      this.flows.delete(key);
+      if (!this.flows.has(id)) this.flows.set(id, { ...f, player: id });
+    }
+    // The messages remembered, in place: the pending commands are the same objects.
+    for (const s of [...this.said.values(), ...[...this.writers.values()].flat(), ...this.pending])
+      if (named(s.player)) {
+        s.player = id;
+        if (s.key !== OWNER) s.key = id;
+      }
+    return changed;
   }
 
   /** The flows it knows, to keep. */
@@ -192,7 +239,7 @@ export class FlowWatch {
   hear(m: Heard, self: string | undefined): FlowHeard {
     if (m.own === true || m.senderUsername?.toLowerCase() !== this.bot) {
       const owner = m.own === true || isPrivate(m);
-      const player = owner ? (self ?? '') : (m.senderUsername ?? '');
+      const player = owner ? (self ?? '') : this.keyOf(m.senderUsername ?? '', m.senderId);
       if (m.id !== undefined && (owner || player !== ''))
         this.remember({
           key: owner ? OWNER : player,

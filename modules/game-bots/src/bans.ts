@@ -10,9 +10,15 @@
  *
  * The bot also lifts bans early [M] and says nothing when it does: a reply that is anything but a
  * ban, to a player known banned, ends their ban here (`BanWatch`).
+ *
+ * **Each player by their key** (game-bots 0.67.1): their stable id whenever it is known (the
+ * message's sender's, or the people directory's, `keyOf`), else their username alone; the owner by
+ * the key the parser gives (the account's id once known). A ban kept by a username moves to the id
+ * once known (`link`), as the state's do (src/player-ref.ts).
  */
 import { type Inbound, ME } from '@megabottron1999/core';
 import { isPrivate } from '@megabottron1999/turns/turn-parser.ts';
+import { isId } from '#src/player-ref.ts';
 import { parseLoreGameBot } from '#src/replies.ts';
 
 /** How many messages' senders are remembered per watch. */
@@ -56,11 +62,39 @@ export class BanWatch {
   private readonly senders = new Senders();
   private readonly banned: Map<string, number>;
   private readonly bot: string;
+  private readonly keyOf: (username: string, id: string | undefined) => string;
 
-  /** `kept`: the bans it knew at its last stop, `[player, until]` (a name may be anything). */
-  constructor(bot: string, kept: readonly (readonly [string, number])[] = []) {
+  /**
+   * `kept`: the bans it knew at its last stop, `[player, until]` (a key: an id, or a username, which
+   * may be anything); `keyOf`: a sender's key, their id if known (by default, the message's own).
+   */
+  constructor(
+    bot: string,
+    kept: readonly (readonly [string, number])[] = [],
+    keyOf: (username: string, id: string | undefined) => string = (u, id) => id ?? u
+  ) {
     this.bot = bot.toLowerCase();
     this.banned = new Map(kept);
+    this.keyOf = keyOf;
+  }
+
+  /** The usernames it keeps a ban by, alone (no id known yet). */
+  usernames(): string[] {
+    return [...this.banned.keys()].filter((k) => !isId(k));
+  }
+
+  /**
+   * The ban kept by `username` (any case) kept by `id` instead, now that the id is known; the id's
+   * wins if both were kept. Whether anything moved.
+   */
+  link(id: string, username: string): boolean {
+    const lower = username.toLowerCase();
+    const k = [...this.banned.keys()].find((x) => !isId(x) && x.toLowerCase() === lower);
+    if (k === undefined || k === id) return false;
+    const until = this.banned.get(k) as number;
+    this.banned.delete(k);
+    if (!this.banned.has(id)) this.banned.set(id, until);
+    return true;
   }
 
   /** The bans it knows, to keep. */
@@ -74,7 +108,7 @@ export class BanWatch {
     return until !== undefined && until > now ? until : undefined;
   }
 
-  /** The player who is the account's owner: its username once known, else the shell's name for it. */
+  /** The owner's key, as hear is given it: the parser's (the account's id once known), else ME. */
   static owner(self: string | undefined): string {
     return self ?? ME;
   }
@@ -82,7 +116,7 @@ export class BanWatch {
   hear(m: Heard, self: string | undefined): BanNews | undefined {
     const owner = BanWatch.owner(self);
     if (m.own === true || m.senderUsername?.toLowerCase() !== this.bot) {
-      const who = m.own === true ? owner : (m.senderUsername ?? '');
+      const who = m.own === true ? owner : this.keyOf(m.senderUsername ?? '', m.senderId);
       if (!isPrivate(m) && m.id !== undefined && who !== '')
         this.senders.remember(m.chat, m.id, who);
       return undefined;

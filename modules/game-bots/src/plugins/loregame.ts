@@ -83,7 +83,7 @@
  * a turn (since 0.66.1): the shell's parser never hears it, so no `loregame.sent` is published, and
  * no watch waits for its answer; one a player sends then is treated so too, with a warning.
  */
-import { type Inbound, type Plugin } from '@megabottron1999/core';
+import { type Inbound, ME, type Plugin } from '@megabottron1999/core';
 import {
   isPrivate,
   type SentCommand,
@@ -125,7 +125,7 @@ import {
   type Requirements,
   REQUIREMENTS_COMMANDS,
 } from '#src/places.ts';
-import { type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
+import { isId, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 import { PlayerWatch } from '#src/players.ts';
 import { parseProfile } from '#src/profile.ts';
 import { parseRecipeMade, parseRecipeNeeds, parseRecipes, RecipeWatch } from '#src/recipes.ts';
@@ -1028,8 +1028,21 @@ export const loregamePlugin: Plugin = {
     ],
   },
   create: async (ctx) => {
+    /**
+     * A person's key in the parser's own stores and watches (game-bots 0.67.1): their stable id,
+     * the message's sender's or the people directory's for their username, whenever it is known;
+     * else their username alone, swapped for the id once known (`linked`).
+     */
+    const keyOf = (username: string, id: string | undefined): string =>
+      id ?? (username === '' ? '' : (chat.person?.(username)?.id ?? username));
+    /** The owner's key: the account's id once known, else its username, else the shell's name. */
+    const ownerKey = (): string => chat.selfId() ?? BanWatch.owner(chat.self());
     const keptFlows = ctx.store.read<{ flows?: unknown }>(FLOWS_DOC)?.flows;
-    const flows = new FlowWatch(LOREGAMEBOT, Array.isArray(keptFlows) ? (keptFlows as Flow[]) : []);
+    const flows = new FlowWatch(
+      LOREGAMEBOT,
+      Array.isArray(keptFlows) ? (keptFlows as Flow[]) : [],
+      keyOf
+    );
     /**
      * A command the owner sends while their generator flow waits for input (#27): the bot takes it
      * as the flow's input, so it is no turn. Asked before the flows hear it (a message of the
@@ -1069,6 +1082,8 @@ export const loregamePlugin: Plugin = {
      * the username alone; none for no name and no id (the owner, while the account knows neither).
      */
     const refOf = (name: string, owner: unknown): PlayerRef | null => {
+      // A key the parser keeps a person by is their id already.
+      if (isId(name)) return { id: name };
       const id = idOf(name, owner);
       if (id !== null) return { id };
       return name === '' ? null : { username: name };
@@ -1107,8 +1122,45 @@ export const loregamePlugin: Plugin = {
     );
     const watch = new BanWatch(
       LOREGAMEBOT,
-      ctx.store.read<{ bans: [string, number][] }>(BANS_DOC)?.bans
+      ctx.store.read<{ bans: [string, number][] }>(BANS_DOC)?.bans,
+      keyOf
     );
+    /**
+     * The usernames the bans and the flows are kept by alone, swapped for the id once known
+     * (game-bots 0.67.1): `pairs`' (a sender's id and username, the account's), and with `all`,
+     * each the people directory now knows the id of. The stores kept again if anything moved.
+     */
+    const linked = (
+      pairs: readonly (readonly [string | undefined, string | undefined])[],
+      all: boolean
+    ) => {
+      const known = [...pairs];
+      if (all)
+        for (const u of new Set([...watch.usernames(), ...flows.usernames()]))
+          known.push([chat.person?.(u)?.id, u]);
+      let bans = false;
+      let kept = false;
+      for (const [id, username] of known) {
+        if (id === undefined || username === undefined || username === '') continue;
+        bans = watch.link(id, username) || bans;
+        kept = flows.link(id, username) || kept;
+      }
+      if (bans) ctx.store.write(BANS_DOC, { bans: watch.entries() });
+      if (kept) ctx.store.write(FLOWS_DOC, { flows: flows.kept() });
+    };
+    /** The account's own id, and the usernames it was kept by before it was known. */
+    const ownPairs = (): [string | undefined, string | undefined][] => {
+      const id = chat.selfId();
+      return id === undefined
+        ? []
+        : [
+            [id, chat.self()],
+            [id, ME],
+          ];
+    };
+    // At its start, what the directory knows already; at the first message, what it knows then.
+    linked(ownPairs(), true);
+    let first = true;
     const asked = new AccumuloWatch(LOREGAMEBOT);
     const players = new PlayerWatch(LOREGAMEBOT);
     // The bot's health (§5.16): fed what is heard live and the sends, ticked while a silence may
@@ -1135,8 +1187,8 @@ export const loregamePlugin: Plugin = {
         due - ctx.clock.now()
       );
     };
-    /** Whose each inventory listing is, by its message, as its first page named them. */
-    const listings = new Map<string, string>();
+    /** Whose each inventory listing is, by its message, as its first page named them: their key. */
+    const listings = new Map<string, { player: string; owner: boolean }>();
     /**
      * An inventory listing (`/zaino`, `/i`), a page of it, or a page its buttons turned (an edit,
      * D144): published for its player, as its first page names them, or as the first page of the same
@@ -1146,22 +1198,33 @@ export const loregamePlugin: Plugin = {
       const listing = parseInventory(m.text);
       if (listing === undefined) return;
       const key = `${m.chat}\n${m.id ?? ''}`;
-      const player =
-        listing.player ??
-        listings.get(key) ??
-        (answerTo(m, INVENTORY_COMMAND, self) ?? answerTo(m, INVENTORY_ALIAS, self))?.player;
-      if (player === undefined || player === '') return;
+      /** The listing's player by their key (the owner's, theirs), from the username it names. */
+      const whoOf = (name: string): { player: string; owner: boolean } => {
+        const owner = self !== undefined && name.toLowerCase() === self.toLowerCase();
+        return { player: owner ? ownerKey() : keyOf(name, undefined), owner };
+      };
+      const told = listing.player ?? undefined;
+      const named =
+        told ??
+        (listings.has(key)
+          ? undefined
+          : (answerTo(m, INVENTORY_COMMAND, self) ?? answerTo(m, INVENTORY_ALIAS, self))?.player);
+      const whose =
+        told !== undefined
+          ? whoOf(told)
+          : (listings.get(key) ?? (named === undefined || named === '' ? undefined : whoOf(named)));
+      if (whose === undefined || whose.player === '') return;
       if (m.id !== undefined) {
         listings.delete(key);
-        listings.set(key, player);
+        listings.set(key, whose);
         if (listings.size > KEPT_LISTINGS) listings.delete(listings.keys().next().value as string);
       }
       publish(
         INVENTORY_EVENT,
         {
           chat: m.chat,
-          player,
-          owner: self !== undefined && player.toLowerCase() === self.toLowerCase(),
+          player: whose.player,
+          owner: whose.owner,
           filter: listing.filter,
           items: listing.items,
           cut: listing.cut,
@@ -1415,7 +1478,12 @@ export const loregamePlugin: Plugin = {
       // it: an answer the parser does not pair shows whether it arrived at all.
       const bots = m.own !== true && m.senderUsername?.toLowerCase() === LOREGAMEBOT.toLowerCase();
       const waiting = bots ? [...asked.ownerWaiting(m.chat), ...trained.ownerWaiting(m.chat)] : [];
-      const news = watch.hear(m, chat.self());
+      // A sender's username swapped for their id wherever kept alone (game-bots 0.67.1).
+      const pairs = ownPairs();
+      if (m.own !== true && m.senderId !== undefined) pairs.push([m.senderId, m.senderUsername]);
+      linked(pairs, first);
+      first = false;
+      const news = watch.hear(m, ownerKey());
       if (news !== undefined) {
         if (news.type === 'ban')
           publish(
@@ -1432,7 +1500,7 @@ export const loregamePlugin: Plugin = {
         ctx.store.write(BANS_DOC, { bans: watch.entries() });
       }
       // Every player's generator flow (§5.13, #27): published when it opens or closes.
-      const flow = flows.hear(m, chat.self());
+      const flow = flows.hear(m, ownerKey());
       if (flow.changed === true) ctx.store.write(FLOWS_DOC, { flows: flows.kept() });
       if (flow.news !== undefined)
         publish(FLOW_EVENT, { chat: m.chat, ...flow.news, message: m.id ?? null, ...old }, m.time);
@@ -1688,7 +1756,7 @@ export const loregamePlugin: Plugin = {
             changed(health.sent(sent));
             asked.sent(sent, input);
             trained.sent(sent, input);
-            flows.sent(sent, chat.self());
+            flows.sent(sent, ownerKey());
             gifts.sent(sent, input);
             for (const w of [marketAsked, invests, cashouts]) w.sent(sent, input);
             // An answer heard before its send was told (#16): paired now.

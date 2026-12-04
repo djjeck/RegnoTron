@@ -1489,6 +1489,15 @@ id alone, and their username is looked up when shown, never stored beside the id
   kept them by, or the username a player kept by id had last), else by their username alone; each
   player's `name` and the owner's `name` and `id` dropped; a ban and the day's purchases kept by a
   username the state knew the id of, by that id.
+- **The parser's own stores** (since game-bots 0.67.1): the bans it keeps across restarts (`bans`)
+  and the players' flows (`flows`, each flow's `player`) key each person by their id whenever it is
+  known (the message's sender's, the account's own for the owner, or the people directory's for a
+  username the bot's text gives), else by their username alone, swapped for the id once known: when
+  that person's message is heard, at the parser's start and at its first message for every username
+  the directory knows by then; the id's entry wins if both were kept. So are the inventory listings
+  it remembers, to name a later page's player. A store kept by an earlier version (by username) is
+  re-keyed so, at the start: it keeps its shape, and the directory a re-key needs is the account's,
+  which a store's migration cannot read. The events are as in 0.67.0.
 - **Exports** give each sender's id and display name, never a username, so nothing is seeded by id
   from them.
 

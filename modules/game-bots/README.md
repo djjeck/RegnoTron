@@ -48,6 +48,12 @@ state and the log read the new form alone: an instance's existing event log must
 before the node reads it again; the node's own migration translates the state it keeps
 (docs/game-bots.md §6.3).
 
+**The parser's own stores by id (0.67.1).** The bans and the flows the parser keeps across restarts,
+and the inventory listings it remembers, key each person by their id whenever it is known (the
+sender's, the account's own, the people directory's), else by their username alone, swapped for the
+id once known; a store kept by 0.67.0 is re-keyed at the parser's start and as people are heard. No
+event changes (docs/game-bots.md §6.3).
+
 An instance that ran `inventorybot` from this module (0.1.0) moved it to InventoryBotTron by the
 steps in this README's git history (game-bots 0.1.1).
 

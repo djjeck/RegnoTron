@@ -140,3 +140,35 @@ describe('the bans it watches', () => {
     expect(w.until('constructor', T)).toBeUndefined();
   });
 });
+
+describe('the bans, each by their key (game-bots 0.67.1)', () => {
+  it('keeps a player by their id, else their username, and moves the username to the id once known', () => {
+    // The directory knows Carol's id; Bob's message carries his.
+    const ids: Record<string, string> = { carol: '3000' };
+    const w = new BanWatch('LoreGameBot', [['dave', BANNED_UNTIL]], (u, id) => id ?? ids[u] ?? u);
+    const bob = said('bob', '/lore', { senderId: '2000' });
+    w.hear(bob, '1000');
+    expect(w.hear(reply(bob, END), '1000')).toMatchObject({ type: 'ban', player: '2000' });
+    const carol = said('carol', '/lore');
+    w.hear(carol, '1000');
+    expect(w.hear(reply(carol, END), '1000')).toMatchObject({ player: '3000', owner: false });
+    // The owner, by the key the parser gives.
+    const mine = said('alice', '/lore', { own: true });
+    w.hear(mine, '1000');
+    expect(w.hear(reply(mine, END), '1000')).toMatchObject({ player: '1000', owner: true });
+    expect(w.usernames()).toEqual(['dave']);
+    // Dave's id known: his ban moves to it, told once; none to move, nothing.
+    expect(w.link('4000', 'DAVE')).toBe(true);
+    expect(w.until('4000', T)).toBe(BANNED_UNTIL);
+    expect(w.until('dave', T)).toBeUndefined();
+    expect(w.link('4000', 'dave')).toBe(false);
+    expect(w.link('2000', '2000')).toBe(false);
+    // Kept by both: the id's wins.
+    const both = new BanWatch('LoreGameBot', [
+      ['erin', T + HOUR],
+      ['5000', BANNED_UNTIL],
+    ]);
+    expect(both.link('5000', 'erin')).toBe(true);
+    expect(both.entries()).toEqual([['5000', BANNED_UNTIL]]);
+  });
+});

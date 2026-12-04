@@ -4586,3 +4586,45 @@ describe('a player named by a query, at query time', () => {
     expect(idsIn({ members: [{ player: { id: '3' } }, { player: null }] })).toEqual(['3']);
   });
 });
+
+describe("the parser's own stores, each player by their key (game-bots 0.67.1)", () => {
+  it('keeps a ban and a flow by id, moves one kept by username to it, and publishes the same', async () => {
+    const d = path.join(dir, 'parser-keys');
+    const run = await bootState(d, { group: true, ids: true });
+    const parserDoc = (name: string): unknown =>
+      JSON.parse(
+        fs.readFileSync(path.join(d, 'data', 'instances', 'loregame', `${name}.json`), 'utf8')
+      );
+    // Bob, seen with his id: his ban kept by it.
+    const bobs = await run.group('bob', '/lore', { senderId: '2000' });
+    await run.group('LoreGameBot', BAN, { replyTo: bobs });
+    expect(parserDoc('bans')).toEqual({ bans: [['2000', BAN_END]] });
+    expect(run.of('loregame.ban').at(-1)).toMatchObject({ player: { id: '2000' } });
+    // The owner's flow, under the account's id.
+    await run.owner('/generaoggetto');
+    await run.bot(ITEM_PROMPT);
+    expect(parserDoc('flows')).toMatchObject({ flows: [{ player: OWNER_ID, owner: true }] });
+    expect(run.of('loregame.flow').at(-1)).toMatchObject({ player: { id: OWNER_ID } });
+    await run.core.stop();
+    // As 0.67.0 kept them: by username. Carol, whose id the directory learns, moves to it.
+    const docs = path.join(d, 'data', 'instances', 'loregame');
+    fs.writeFileSync(
+      path.join(docs, 'bans.json'),
+      JSON.stringify({
+        bans: [
+          ['carol', BAN_END],
+          ['bob', BAN_END],
+        ],
+      })
+    );
+    const again = await bootState(d, { group: true, ids: true });
+    await again.group('carol', 'ciao a tutti', { senderId: '3000' });
+    const bans = (parserDoc('bans') as { bans: [string, number][] }).bans;
+    expect(bans.map(([k]) => k).sort()).toEqual(['3000', 'bob']);
+    // Her ban, served again: lifted, by her id.
+    const carols = await again.group('carol', '/lore', { senderId: '3000' });
+    await again.group('LoreGameBot', 'Storia\nHai ottenuto un sasso [B1]!', { replyTo: carols });
+    expect(again.of('loregame.unban')).toMatchObject([{ player: { id: '3000' } }]);
+    await again.core.stop();
+  });
+});
