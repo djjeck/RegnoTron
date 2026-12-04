@@ -297,6 +297,209 @@ export class GenerationWatch {
   }
 }
 
+/**
+ * A generator's conversation (docs/game-bots.md §5.13, §5.14, #27): one of the eight `/genera…`
+ * commands, by the kind it makes; a recipe's too.
+ */
+export type FlowKind = GeneratedKind | 'recipe';
+
+/** Each flow's command, as a player types it (`@LoreGameBot` may follow). */
+export const FLOW_COMMANDS: Record<FlowKind, string> = {
+  item: '/generaoggetto',
+  story: '/generastoria',
+  guardian: '/generaguardiano',
+  season: '/generastagione',
+  utility: '/generautilizzo',
+  equipment: '/generaequipaggiamento',
+  blueprint: '/generablueprint',
+  recipe: '/generaricetta',
+};
+
+const BY_COMMAND = new Map(
+  Object.entries(FLOW_COMMANDS).map(([kind, command]) => [command, kind as FlowKind])
+);
+
+/** The flow a player's message starts, if it is one of the eight commands (to the bot, or bare). */
+export function flowCommandOf(text: string): FlowKind | undefined {
+  const m = /^(\/\w+)(?:@(\w+))?(?:\s|$)/u.exec(text.trim());
+  if (m === null || (m[2] !== undefined && m[2].toLowerCase() !== 'loregamebot')) return undefined;
+  return BY_COMMAND.get((m[1] as string).toLowerCase());
+}
+
+/**
+ * A step of a flow, as the bot's message tells it: a question (`prompt`), a picker edited in place
+ * by its buttons (`picker`), a refusal that keeps the flow open (`retry`, `… Riprova.`), work in
+ * progress (`progress`), the question before its button (`confirmation`), a refusal that ends it
+ * (`refusal`), `Operazione annullata.` (`cancel`), or what it made (`outcome`).
+ */
+export type FlowStep =
+  'prompt' | 'picker' | 'retry' | 'progress' | 'confirmation' | 'refusal' | 'cancel' | 'outcome';
+
+/** What a message of the bot's is in a generator's flow (`generatorStepOf`). */
+export interface GeneratorStep {
+  /** The flow it is a step of; none for a format several flows share. */
+  flow: FlowKind | null;
+  /** The flows it may be a step of: `[flow]`, or those sharing it (every flow: `[]`). */
+  flows: readonly FlowKind[];
+  step: FlowStep;
+  /** The flow is over, in the bot's eyes: a refusal that ends it, a cancel, an outcome. */
+  ends: boolean;
+  /** It is the flow's last message, its creation. */
+  outcome: boolean;
+}
+
+/** The flood guard, the bot's answer to a command sent too soon after another: a flow never starts. */
+export const FLOOD_GUARD = 'Stai calmo maschio...';
+
+/**
+ * Every format of the flows but their confirmations and outcomes (`parseGenerationAsked`,
+ * `parseGenerated`, the recipe's): its flows (every flow: none named), its step, and the text it
+ * matches, NFC. The older wordings this season's exports hold are here too: a backfill replays them.
+ */
+const STEPS: readonly (readonly [readonly FlowKind[], FlowStep, RegExp])[] = [
+  // Shared by every flow.
+  [[], 'cancel', /^Operazione annullata\.$/u],
+  [[], 'refusal', /^Non possiedi l'oggetto!$/u],
+  [[], 'refusal', /^Stai calmo maschio\.\.\.$/u],
+  [[], 'refusal', /^Devi avere almeno \d[\d.]* ?₭!$/u],
+  [[], 'refusal', /^Devi essere almeno di livello \d+!$/u],
+  // A player not registered, whatever the command (the season before's exports).
+  [[], 'refusal', /^Non sei registrato! /u],
+  // Shared by some.
+  [
+    ['item', 'guardian', 'season', 'equipment', 'recipe'],
+    'retry',
+    /^La lunghezza del nome dev'essere superiore a \d+ caratteri e inferiore a \d+! Riprova\.$/u,
+  ],
+  [['guardian', 'season'], 'retry', /^Non puoi usare emoji nel nome! Riprova\.$/u],
+  [['guardian', 'season'], 'retry', /^Manda solo emoji! Riprova\.$/u],
+  [['guardian', 'season'], 'retry', /^Manda un'immagine valida!$/u],
+  [['utility', 'blueprint'], 'retry', /^Troppi oggetti trovati con quel nome \(/u],
+  // The season picker, its page line and its one-line form older (`/generaoggetto`, `/generastoria`).
+  [
+    ['item', 'story'],
+    'picker',
+    /^Seleziona una stagione\.[\n ]Attualmente selezionata: .+?\.?(?:\nPagina \d+\/\d+)?$/su,
+  ],
+  [['item', 'story'], 'retry', /^Usa i bottoni qui sopra per selezionare la stagione\.$/u],
+  // /generaoggetto
+  [['item'], 'prompt', /^Inserisci il nome dell'oggetto\.$/u],
+  [['item'], 'refusal', /^Non puoi generare oggetti in questa stagione!$/u],
+  [['item'], 'refusal', /^L'oggetto esiste già!$/u],
+  [['item'], 'retry', /^Manda il nome dell'oggetto!$/u],
+  // /generastoria
+  [['story'], 'prompt', /^Inserisci il testo della storia\.$/u],
+  [
+    ['story'],
+    'retry',
+    /^La lunghezza della storia dev'essere superiore a \d+ caratteri e inferiore a \d+! Riprova\.$/u,
+  ],
+  [
+    ['story'],
+    'prompt',
+    /^Vuoi aggiungere un'immagine alla storia\? Manda una foto \(max \d+ ?MB\)\.$/u,
+  ],
+  [['story'], 'retry', /^Manda una foto o tocca "Salta immagine"\.$/u],
+  [['story'], 'refusal', /^Non puoi generare storie in questa stagione!$/u],
+  // /generaguardiano
+  [['guardian'], 'prompt', /^Inserisci il nome del guardiano senza emoji\.$/u],
+  [['guardian'], 'prompt', /^Inserisci l'emoji del guardiano\.$/u],
+  [['guardian'], 'prompt', /^Manda un'immagine per il guardiano \(massimo \d+ ?MB\)\.$/u],
+  [['guardian'], 'retry', /^Manda il nome del guardiano!$/u],
+  [['guardian'], 'refusal', /^Non puoi generare un guardiano per questa fazione!$/u],
+  // /generastagione
+  [['season'], 'prompt', /^Inserisci il nome della stagione senza emoji\.$/u],
+  [['season'], 'prompt', /^Inserisci l'emoji della stagione\.$/u],
+  [['season'], 'prompt', /^Manda un'immagine per la stagione \(massimo \d+ ?MB\)\.$/u],
+  [['season'], 'refusal', /^Puoi generare una nuova stagione solo da \[[A-Z]+\d+\]!$/u],
+  [['season'], 'refusal', /^Non puoi generare una stagione per questa fazione!$/u],
+  // /generautilizzo; its older wordings (`da te creato`; scripts alone, then audio too).
+  [
+    ['utility'],
+    'prompt',
+    /^Inserisci il nome dell'oggetto (?:da te creato )?che vuoi rendere usabile\.$/u,
+  ],
+  [
+    ['utility'],
+    'retry',
+    /^Non è stato trovato nessun oggetto non usabile (?:da te creato )?con questo nome\. Riprova\.$/u,
+  ],
+  [
+    ['utility'],
+    'prompt',
+    /^Manda (?:un messaggio, una foto, un file audio o dello|il file audio o dello|il file dello) script TypeScript\. Verrà fatta una prova di esecuzione senza argomenti(?: solo per gli script)?\.$/u,
+  ],
+  [['utility'], 'retry', /^Manda il file dello script in formato \.ts(?: o un file audio)?!$/u],
+  [['utility'], 'progress', /^Elaborazione del file in corso\.\.\.$/u],
+  [
+    ['utility'],
+    'progress',
+    /^Script compilato con successo! Di seguito il risultato di esecuzione/u,
+  ],
+  [['utility'], 'retry', /^Errore durante la compilazione dello script, riprova: /u],
+  [
+    ['utility'],
+    'retry',
+    /^Il file supera la dimensione massima (?:di caricamento )?di \d+ ?MB! Riprova\.$/u,
+  ],
+  // /generaequipaggiamento
+  [['equipment'], 'prompt', /^Inserisci il nome dell'equipaggiamento\.$/u],
+  // /generablueprint
+  [['blueprint'], 'prompt', /^Inserisci il nome dell'equipaggiamento assemblato da duplicare\.$/u],
+  [
+    ['blueprint'],
+    'retry',
+    /^Non hai nessun oggetto con questo nome nel tuo inventario\. Riprova\.$/u,
+  ],
+  [['blueprint'], 'retry', /^L'oggetto non è equipaggiabile! Riprova\.$/u],
+  // /generaricetta: its ingredient picker (a filter line since late November), confirmed.
+  [['recipe'], 'picker', /^Seleziona ingredienti per la ricetta\n/u],
+  [['recipe'], 'picker', /^Ingredienti confermati \(\d+\/\d+\)\.$/u],
+  [['recipe'], 'retry', /^Usa i bottoni qui sopra per selezionare gli ingredienti\.$/u],
+  [['recipe'], 'prompt', /^Inserisci il nome dell'oggetto che verrà creato\.$/u],
+  [['recipe'], 'prompt', /^Inserisci il nome della ricetta\.$/u],
+  [['recipe'], 'retry', /^Manda il nome della ricetta!$/u],
+  [['recipe'], 'prompt', /^Inserisci la descrizione della ricetta\.$/u],
+  [
+    ['recipe'],
+    'retry',
+    /^La lunghezza della descrizione dev'essere tra \d+ e \d+ caratteri! Riprova\.$/u,
+  ],
+];
+
+/** A recipe's preview, its confirmation: its `/ricetta` line, its card, its cost. */
+const RECIPE_CARD = /^\/ricetta [\s\S]+?\n\n@\S+, prendi in mano:\n[\s\S]*\nCosto: [\d.]+ ?₭$/u;
+/** A recipe created, its outcome. */
+const RECIPE_CREATED =
+  /^La tua idea si materializza\.\.\. hai creato la ricetta .+! Hai consumato/su;
+
+const stepOf = (flows: readonly FlowKind[], step: FlowStep): GeneratorStep => ({
+  flow: flows.length === 1 ? (flows[0] as FlowKind) : null,
+  flows,
+  step,
+  ends: step === 'refusal' || step === 'cancel' || step === 'outcome',
+  outcome: step === 'outcome',
+});
+
+/**
+ * The step of a generator's flow a message of the bot's is (docs/game-bots.md §5.13, #27), if one:
+ * every template of the season's exports and of the live runs, each picker's states (its pages, the
+ * place or ingredients selected, its filter, the picker left without buttons at its confirmation),
+ * the older wordings. Its text NFC first (`lo script`'s confirmations write `può` with a combining
+ * accent). Pure.
+ */
+export function generatorStepOf(message: string | { text: string }): GeneratorStep | undefined {
+  const text = (typeof message === 'string' ? message : message.text).normalize('NFC').trim();
+  for (const [flows, step, re] of STEPS) if (re.test(text)) return stepOf(flows, step);
+  const asked = parseGenerationAsked(text);
+  if (asked !== undefined) return stepOf([asked.kind], 'confirmation');
+  if (RECIPE_CARD.test(text)) return stepOf(['recipe'], 'confirmation');
+  const made = parseGenerated(text);
+  if (made !== undefined) return stepOf([made.kind], 'outcome');
+  if (RECIPE_CREATED.test(text)) return stepOf(['recipe'], 'outcome');
+  return undefined;
+}
+
 /** The moving box (`/usa`), as an inventory names it: consumed, its contents gained [M]. */
 export const BOX = 'uno scatolone da trasloco 📦';
 

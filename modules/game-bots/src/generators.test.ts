@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FLOOD_GUARD,
+  FLOW_COMMANDS,
+  flowCommandOf,
+  type FlowKind,
+  type FlowStep,
   GENERATION_WAIT_MS,
   GenerationWatch,
+  generatorStepOf,
   parseBox,
   parseGenerated,
   parseGenerationAsked,
@@ -306,5 +312,258 @@ describe('the moving box', () => {
     expect(parseBox('bob, apri lo scatolone 📦 e trovi:\nniente')).toBeUndefined();
     expect(parseBox('bob, apri lo scatolone 📦 e trovi:\n> una pigna')).toBeUndefined();
     expect(parseBox('Ciao')).toBeUndefined();
+  });
+});
+
+// Every step of every flow, the bot's words as the game's, the names invented (#27).
+const PICKER = 'Seleziona una stagione.\nAttualmente selezionata: Il Bosco Inventato ⛅️ [B1].';
+const INGREDIENTS = 'Seleziona ingredienti per la ricetta';
+const STEPS: [string, FlowKind | null, FlowStep][] = [
+  // Shared by every flow.
+  ['Operazione annullata.', null, 'cancel'],
+  ["Non possiedi l'oggetto!", null, 'refusal'],
+  [FLOOD_GUARD, null, 'refusal'],
+  ['Devi avere almeno 50 ₭!', null, 'refusal'],
+  ['Devi avere almeno 1.000 ₭!', null, 'refusal'],
+  ['Devi essere almeno di livello 5!', null, 'refusal'],
+  [
+    'Non sei registrato! Usa /registrami per registrarti o /help per informazioni sul gioco.',
+    null,
+    'refusal',
+  ],
+  // Shared by some.
+  [
+    "La lunghezza del nome dev'essere superiore a 3 caratteri e inferiore a 40! Riprova.",
+    null,
+    'retry',
+  ],
+  ['Non puoi usare emoji nel nome! Riprova.', null, 'retry'],
+  ['Manda solo emoji! Riprova.', null, 'retry'],
+  ["Manda un'immagine valida!", null, 'retry'],
+  [
+    'Troppi oggetti trovati con quel nome (pigna)\n  - una pigna [B1]\n  - una pigna d’oro [B2]',
+    null,
+    'retry',
+  ],
+  // The season picker: each page, a place tapped, everywhere, without its page line, on one line.
+  [`${PICKER}\nPagina 1/3`, null, 'picker'],
+  [`${PICKER}\nPagina 3/3`, null, 'picker'],
+  [
+    'Seleziona una stagione.\nAttualmente selezionata: Tutte le stagioni 🌍.\nPagina 2/3',
+    null,
+    'picker',
+  ],
+  [PICKER, null, 'picker'],
+  ['Seleziona una stagione. Attualmente selezionata: Il Bosco Inventato ⛅️ [B1]', null, 'picker'],
+  ['Usa i bottoni qui sopra per selezionare la stagione.', null, 'retry'],
+  // /generaoggetto
+  ["Inserisci il nome dell'oggetto.", 'item', 'prompt'],
+  ["Manda il nome dell'oggetto!", 'item', 'retry'],
+  ['Non puoi generare oggetti in questa stagione!', 'item', 'refusal'],
+  ["L'oggetto esiste già!", 'item', 'refusal'],
+  [
+    "Stai per generare l'oggetto una pigna per la stagione Il Bosco Inventato ⛅️ [B1]. Sei sicuro?",
+    'item',
+    'confirmation',
+  ],
+  ["Stai per generare l'oggetto una pigna. Sei sicuro?", 'item', 'confirmation'],
+  [`${MADE}una pigna [B1]!\n\nHai ottenuto 10₭!`, 'item', 'outcome'],
+  // /generastoria
+  ['Inserisci il testo della storia.', 'story', 'prompt'],
+  [
+    "La lunghezza della storia dev'essere superiore a 100 caratteri e inferiore a 700! Riprova.",
+    'story',
+    'retry',
+  ],
+  ["Vuoi aggiungere un'immagine alla storia? Manda una foto (max 3MB).", 'story', 'prompt'],
+  ['Manda una foto o tocca "Salta immagine".', 'story', 'retry'],
+  ['Non puoi generare storie in questa stagione!', 'story', 'refusal'],
+  [
+    'Stai per aggiungere una storia per Il Bosco Inventato ⛅️ [B1] che recita: "Un drago dorme.". Sei sicuro?',
+    'story',
+    'confirmation',
+  ],
+  [
+    'Stai per aggiungere una storia per tutte le stagioni 🌍 che recita: "Un drago dorme.". Sei sicuro?',
+    'story',
+    'confirmation',
+  ],
+  [
+    'Stai per generare una storia [B1] per Il Bene che recita: "Un drago dorme.". Sei sicuro?',
+    'story',
+    'confirmation',
+  ],
+  [`${MADE}una nuova storia [B1] per Il Bene!\n\nHai ottenuto 10₭!`, 'story', 'outcome'],
+  [
+    `${MADE}una nuova storia [🌍] per tutte le stagioni 🌍!\n\nHai ottenuto 10₭!`,
+    'story',
+    'outcome',
+  ],
+  // /generaguardiano
+  ['Inserisci il nome del guardiano senza emoji.', 'guardian', 'prompt'],
+  ["Inserisci l'emoji del guardiano.", 'guardian', 'prompt'],
+  ["Manda un'immagine per il guardiano (massimo 3MB).", 'guardian', 'prompt'],
+  ['Manda il nome del guardiano!', 'guardian', 'retry'],
+  ['Non puoi generare un guardiano per questa fazione!', 'guardian', 'refusal'],
+  ['Stai per generare il guardiano Gino 🐸. Sei sicuro?', 'guardian', 'confirmation'],
+  [`${MADE}il guardiano Gino 🐸 [L3]!\n\nHai ottenuto 10₭!`, 'guardian', 'outcome'],
+  // /generastagione
+  ['Puoi generare una nuova stagione solo da [B5]!', 'season', 'refusal'],
+  ['Non puoi generare una stagione per questa fazione!', 'season', 'refusal'],
+  ['Inserisci il nome della stagione senza emoji.', 'season', 'prompt'],
+  ["Inserisci l'emoji della stagione.", 'season', 'prompt'],
+  ["Manda un'immagine per la stagione (massimo 3MB).", 'season', 'prompt'],
+  ['Stai per generare la stagione Fango 🟤. Sei sicuro?', 'season', 'confirmation'],
+  [
+    `${MADE}la stagione Fango 🟤 [B6]!\n\nHai ottenuto 10₭!\n\nTutti i generatori di stagione de Il Bene sono stati rimossi!`,
+    'season',
+    'outcome',
+  ],
+  // /generautilizzo, and its older wordings.
+  ["Inserisci il nome dell'oggetto che vuoi rendere usabile.", 'utility', 'prompt'],
+  ["Inserisci il nome dell'oggetto da te creato che vuoi rendere usabile.", 'utility', 'prompt'],
+  ['Non è stato trovato nessun oggetto non usabile con questo nome. Riprova.', 'utility', 'retry'],
+  [
+    'Non è stato trovato nessun oggetto non usabile da te creato con questo nome. Riprova.',
+    'utility',
+    'retry',
+  ],
+  [
+    'Manda un messaggio, una foto, un file audio o dello script TypeScript. Verrà fatta una prova di esecuzione senza argomenti solo per gli script.',
+    'utility',
+    'prompt',
+  ],
+  [
+    'Manda il file audio o dello script TypeScript. Verrà fatta una prova di esecuzione senza argomenti.',
+    'utility',
+    'prompt',
+  ],
+  [
+    'Manda il file dello script TypeScript. Verrà fatta una prova di esecuzione senza argomenti.',
+    'utility',
+    'prompt',
+  ],
+  ['Manda il file dello script in formato .ts!', 'utility', 'retry'],
+  ['Manda il file dello script in formato .ts o un file audio!', 'utility', 'retry'],
+  ['Elaborazione del file in corso...', 'utility', 'progress'],
+  [
+    'Script compilato con successo! Di seguito il risultato di esecuzione: \n\nciao',
+    'utility',
+    'progress',
+  ],
+  ['Errore durante la compilazione dello script, riprova: un errore', 'utility', 'retry'],
+  ['Il file supera la dimensione massima di 3MB! Riprova.', 'utility', 'retry'],
+  ['Il file supera la dimensione massima di caricamento di 20MB! Riprova.', 'utility', 'retry'],
+  [
+    "Stai per rendere usabile l'oggetto una pigna. Questa operazione non può essere annullata e l'audio non potrà più essere modificato. Sei sicuro?",
+    'utility',
+    'confirmation',
+  ],
+  ['Oggetto reso usabile con successo!', 'utility', 'outcome'],
+  ['Script installato con successo!', 'utility', 'outcome'],
+  // /generaequipaggiamento
+  ["Inserisci il nome dell'equipaggiamento.", 'equipment', 'prompt'],
+  [
+    "Stai per assemblare l'equipaggiamento una spada. L'assemblaggio consuma il generatore e 50₭. Sei sicuro?",
+    'equipment',
+    'confirmation',
+  ],
+  [
+    'Il tuo equipaggiamento prende forma... hai assemblato e ottenuto 1x una spada (1 - 3) [B1] [equipaggiabile 🗡]!',
+    'equipment',
+    'outcome',
+  ],
+  // /generablueprint
+  ["Inserisci il nome dell'equipaggiamento assemblato da duplicare.", 'blueprint', 'prompt'],
+  ['Non hai nessun oggetto con questo nome nel tuo inventario. Riprova.', 'blueprint', 'retry'],
+  ["L'oggetto non è equipaggiabile! Riprova.", 'blueprint', 'retry'],
+  [
+    "Stai per duplicare l'equipaggiamento una spada (1 - 3) [B1] [equipaggiabile 🗡] dal tuo inventario. Il blueprint verra' consumato. Sei sicuro?",
+    'blueprint',
+    'confirmation',
+  ],
+  [
+    "Stai per duplicare un equipaggiamento assemblato dal tuo inventario. Il blueprint verra' consumato. Sei sicuro?",
+    'blueprint',
+    'confirmation',
+  ],
+  ['Hai duplicato una spada (1 - 3) [B1] [equipaggiabile 🗡]!', 'blueprint', 'outcome'],
+  // /generaricetta: its picker, filtered or not, its ingredients listed, the limit, confirmed.
+  [`${INGREDIENTS}\nSelezionati: 0/7 (minimo 3)\n\nPagina 1/4`, 'recipe', 'picker'],
+  [
+    `${INGREDIENTS}\nFiltro attivo: Nessuno\nSelezionati: 3/7 (minimo 3)\n\nIngredienti selezionati (per tier):\n▫️ una pigna\n⚠️ Limite massimo di oggetti [L2] raggiunto\n\nPagina 2/4`,
+    'recipe',
+    'picker',
+  ],
+  ['Ingredienti confermati (3/7).', 'recipe', 'picker'],
+  ['Usa i bottoni qui sopra per selezionare gli ingredienti.', 'recipe', 'retry'],
+  ["Inserisci il nome dell'oggetto che verrà creato.", 'recipe', 'prompt'],
+  ['Inserisci il nome della ricetta.', 'recipe', 'prompt'],
+  ['Manda il nome della ricetta!', 'recipe', 'retry'],
+  ['Inserisci la descrizione della ricetta.', 'recipe', 'prompt'],
+  [
+    "La lunghezza della descrizione dev'essere tra 100 e 700 caratteri! Riprova.",
+    'recipe',
+    'retry',
+  ],
+  [
+    '/ricetta La zuppa\n\n@alice, prendi in mano:\n- una pigna [B1] x1\n- un sasso [B1] x1\n- un mestolo [B2] x1\n\ne una zuppa calda.\n\nOttieni: 1x una zuppa [L2]!\n\nCosto: 60₭',
+    'recipe',
+    'confirmation',
+  ],
+  [
+    'La tua idea si materializza... hai creato la ricetta La zuppa! Hai consumato 60₭.',
+    'recipe',
+    'outcome',
+  ],
+];
+
+describe('a step of a generator’s flow (#27)', () => {
+  it('reads every template of every flow: its flow, its step, whether it ends it', () => {
+    for (const [text, flow, step] of STEPS) {
+      const s = generatorStepOf(text);
+      expect(s, text).toMatchObject({ flow, step });
+      expect(s?.ends, text).toBe(step === 'refusal' || step === 'cancel' || step === 'outcome');
+      expect(s?.outcome, text).toBe(step === 'outcome');
+      // The flows it may be of: its own, those that share it, or every flow.
+      if (flow !== null) expect(s?.flows).toEqual([flow]);
+    }
+    expect(generatorStepOf('Operazione annullata.')?.flows).toEqual([]);
+    expect(generatorStepOf(`${PICKER}\nPagina 1/3`)?.flows).toEqual(['item', 'story']);
+    // A message of its own, or its text.
+    expect(generatorStepOf({ text: ' Inserisci la descrizione della ricetta. ' })).toMatchObject({
+      flow: 'recipe',
+      step: 'prompt',
+    });
+  });
+
+  it('reads a text whose accents are combining marks, as `lo script`’s confirmation writes it', () => {
+    const nfd =
+      "Stai per rendere usabile l'oggetto una pigna. Questa operazione non pu\u006f\u0300 essere annullata e lo script non potr\u0061\u0300 piu\u0300 essere modificato. Sei sicuro?";
+    expect(nfd).not.toBe(nfd.normalize('NFC'));
+    expect(generatorStepOf(nfd)).toMatchObject({ flow: 'utility', step: 'confirmation' });
+  });
+
+  it('is none for what is no step of a flow', () => {
+    for (const text of [
+      'Hai ottenuto un sasso [B1]!',
+      'Inserisci il nome',
+      'Riprova fra 4 minuti.',
+      `${MADE}qualcosa`,
+      '',
+    ])
+      expect(generatorStepOf(text), text).toBeUndefined();
+  });
+
+  it('tells the eight commands, bare or to the bot, and none else', () => {
+    for (const [kind, command] of Object.entries(FLOW_COMMANDS)) {
+      expect(flowCommandOf(command)).toBe(kind);
+      expect(flowCommandOf(`${command}@LoreGameBot`)).toBe(kind);
+      expect(flowCommandOf(`${command.toUpperCase()} qualcosa`)).toBe(kind);
+    }
+    expect(flowCommandOf('/generaoggetto@AltroBot')).toBeUndefined();
+    expect(flowCommandOf('/generaoggettoo')).toBeUndefined();
+    expect(flowCommandOf('/generapizza')).toBeUndefined();
+    expect(flowCommandOf('generaoggetto')).toBeUndefined();
   });
 });

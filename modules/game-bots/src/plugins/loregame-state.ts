@@ -97,6 +97,10 @@
  *   clears nothing. Seen live, the node tells the owner (`ctx.notify`) and stops (`ctx.stop`); at a
  *   start with no history to take and the state stale, it does so again. A rebuild from exports
  *   that include the reset recovers it, then the owner clears the stop.
+ * - **Generator flows** (#27, docs/game-bots.md §5.13): `loregame.flow` keeps each player's flow
+ *   open (`players.<key>.flow`, the owner's `owner.flow`: `{ flow, since, chat }`, or none), and
+ *   the owner's holds every command of the readiness until it closes, as a ban does. Added, none
+ *   open, by the migration to 0.66.0.
  * - **Its events:** `loregame-state.banned` (a player's ban set or changed, with its end and
  *   whether they are the owner) and `loregame-state.unbanned` (ended: `lifted`, as the bot served
  *   them again, or `expired`), each for any player, from live news alone (not history).
@@ -1005,6 +1009,24 @@ const base = statePlugin<Kept>({
       store.write('state', {
         ...kept,
         state: { ...kept.state, season: { ...season, stale: false } },
+      });
+    },
+    // 0.66.0 follows each player's /genera… flow (#27): none open, the owner's nor anyone's, until
+    // the parser tells one. A migration, not a rebuild: no event of the log before it is a flow's.
+    (store: Store) => {
+      const kept = store.read<{ state?: Record<string, unknown> }>('state');
+      if (kept?.state === undefined) return;
+      const owner = (kept.state['owner'] ?? {}) as Record<string, unknown>;
+      const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
+      store.write('state', {
+        ...kept,
+        state: {
+          ...kept.state,
+          owner: { ...owner, flow: owner['flow'] ?? null },
+          players: Object.fromEntries(
+            Object.entries(players).map(([key, p]) => [key, { ...p, flow: p['flow'] ?? null }])
+          ),
+        },
       });
     },
   ],

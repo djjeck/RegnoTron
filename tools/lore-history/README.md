@@ -7,7 +7,10 @@ reduces the history and its own event log together, so that it reaches back befo
 fills a gap in it the exports cover, and adds what the parser of the day reads that the live one did
 not. A message the live log saw edited stays the log's (since game-bots 0.60.2: an export holds its
 last version alone), and who sent a message is the live account's where the log knows their id. Run
-it again, on fresh exports, whenever there is more to backfill.
+it again, on fresh exports, whenever there is more to backfill. A generator's flow (`loregame.flow`,
+docs/game-bots.md §5.13) is left out (since game-bots 0.66.0): it is the live parser's, which keeps
+those it follows, and one the exports left open would hold the owner's commands with nothing to lift
+it; the state takes the flows from its live log alone.
 
 ```sh
 npm run lore-history -- <export folder>… --owner "<your display name>" --username <your username> \

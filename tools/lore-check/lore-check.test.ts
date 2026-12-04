@@ -521,3 +521,57 @@ describe('the lore check', () => {
     expect(parseArgs([...args, '--bot'])).toBe('--bot needs a value');
   });
 });
+
+describe('the flows check (#27)', () => {
+  it('counts the bot’s messages of each flow by step, those unread and ambiguous, and the flows', () => {
+    const run = {
+      inbounds: [
+        // The owner's item flow, in private: a prompt, a picker, its confirmation, its outcome.
+        ...asked(0, 'alice', '/generaoggetto', "Inserisci il nome dell'oggetto.", {
+          chat: DM,
+          private: true,
+          own: true,
+        }),
+        say(1, 'LoreGameBot', "Stai per generare l'oggetto una pigna. Sei sicuro?", {
+          chat: DM,
+          private: true,
+        }),
+        say(2, 'LoreGameBot', 'La tua idea si materializza... hai generato una pigna [B1]!', {
+          chat: DM,
+          private: true,
+        }),
+        // Bob's recipe in the group, its picker replying to nothing; Carol's too, both open.
+        say(10, 'bob', '/generaricetta'),
+        say(10, 'LoreGameBot', 'Ingredienti confermati (3/7).'),
+        say(11, 'carol', '/generaricetta'),
+        say(11, 'LoreGameBot', 'Ingredienti confermati (3/7).'),
+        // A cancel either could be: ambiguous.
+        say(12, 'LoreGameBot', 'Operazione annullata.'),
+        // An answer to a /genera… it cannot read; an error leaked answering a flow's input.
+        ...asked(13, 'dave', '/generastagione', 'Un messaggio qualunque'),
+        ...asked(14, 'bob', 'ecco', "Bad replay, expected op 'editMessageText'"),
+        // A shared refusal to no flow: outside.
+        say(15, 'LoreGameBot', 'Devi essere almeno di livello 5!'),
+      ],
+      steps: [],
+      drift: { read: 0, unread: 0 },
+      name: (p: string) => p,
+      state: {},
+    };
+    const f = CHECKS.find((c) => c.id === 'flows')?.run(run);
+    const row = (label: string) => f?.rows.find(([k]) => k.startsWith(label))?.[1];
+    expect(f?.title).toBe('Flows');
+    expect(row('/genera… commands typed')).toBe('4 (recipe ×2, item ×1, season ×1)');
+    expect(row('the bot’s messages')).toBe('8');
+    expect(row('by flow and step')).toBe(
+      'recipe picker ×2, item prompt ×1, item confirmation ×1, item outcome ×1'
+    );
+    expect(row('given to their player by')).toBe('private ×2, order ×2, reply ×1');
+    expect(row('unrecognised')).toBe('1 (Un messaggio qualunque ×1)');
+    expect(row('errors the bot leaked')).toBe('1');
+    expect(row('ambiguous')).toBe('1 (shared cancel ×1)');
+    expect(row('steps outside')).toBe('1 (shared refusal ×1)');
+    expect(row('flows opened')).toBe('3 (recipe ×2, item ×1), the owner’s 1');
+    expect(row('flows closed')).toBe('1 (confirmation ×1)');
+  });
+});

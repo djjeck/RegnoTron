@@ -96,6 +96,7 @@ describe('the loregame state', () => {
       'loregame.recipeMade',
       'loregame.media',
       'loregame.health',
+      'loregame.flow',
     ]);
   });
 
@@ -207,7 +208,12 @@ describe('the loregame state’s bans', () => {
       bob: { until: '2026-11-06T17:00:00.000Z', since: '2026-11-06T12:00:00.000Z' },
       alice: { until: '2026-11-06T13:00:00.000Z', since: '2026-11-06T12:01:00.000Z' },
     });
-    expect(s.owner).toEqual({ as_of: '2026-11-06T12:01:00.000Z', name: 'alice', id: null });
+    expect(s.owner).toEqual({
+      as_of: '2026-11-06T12:01:00.000Z',
+      name: 'alice',
+      id: null,
+      flow: null,
+    });
     expect(stateSchema.safeParse(s).success).toBe(true);
     expect(banOf(s)).toMatchObject({ until: '2026-11-06T13:00:00.000Z' });
     expect(banOf(s, 'bob')).toMatchObject({ until: '2026-11-06T17:00:00.000Z' });
@@ -989,7 +995,10 @@ describe('a purchase at the shop (§5.12)', () => {
     });
     expect(s.catalogue['una pigna']).toMatchObject({ rarity: 'B1', via: 'shop' });
     // The owner's, once their name is known; nothing of a player unnamed.
-    const owner = { ...initialState(), owner: { as_of: null, name: 'alice', id: null } };
+    const owner = {
+      ...initialState(),
+      owner: { as_of: null, name: 'alice', id: null, flow: null },
+    };
     const mine = reduce(owner, bought({ player: 'alice', owner: true }));
     expect(mine.inventory.items['una pigna']).toMatchObject({ qty: 1, via: 'purchase' });
     expect(reduce(initialState(), bought({ player: '', owner: false })).players).toEqual({});
@@ -1257,7 +1266,10 @@ describe('the recipes (§5.14)', () => {
   });
 
   it('reads a recipe of the owner’s, or of no one known', () => {
-    const owner = { ...initialState(), owner: { as_of: null, name: 'alice', id: null } };
+    const owner = {
+      ...initialState(),
+      owner: { as_of: null, name: 'alice', id: null, flow: null },
+    };
     const mine = reduce(owner, { ...listed(1, 2), player: 'alice', owner: true } as BusEvent);
     expect(Object.keys(mine.recipes)).toEqual(['La zuppa', 'La zuppa fredda']);
     // The owner unnamed: the game's recipes alone; a player unnamed, nothing.
@@ -1651,7 +1663,7 @@ describe('the marks through time, and a seed of sightings (#19)', () => {
   it("takes the owner's id from a seed, and the owner's steps under their key", () => {
     let s: ReturnType<typeof initialState> = {
       ...initialState(),
-      owner: { as_of: null, name: 'alice', id: null },
+      owner: { as_of: null, name: 'alice', id: null, flow: null },
     };
     s = reduce(s, {
       type: 'loregame.playerTurn',
@@ -1745,7 +1757,7 @@ describe('who created what (#20)', () => {
   });
 
   it('the owner’s, by the account’s id and username', () => {
-    const s0 = { ...initialState(), owner: { as_of: null, name: 'alice', id: '1000' } };
+    const s0 = { ...initialState(), owner: { as_of: null, name: 'alice', id: '1000', flow: null } };
     const s = reduce(s0, generated({ owner: true, playerName: 'alice', playerId: '1000' }));
     expect(creationsOf(s, { player: 'ALICE' })).toMatchObject([
       { author: { playerName: 'alice', playerId: '1000' } },
@@ -2251,7 +2263,7 @@ describe('an item, discovered by its first owner', () => {
     const inventory = (items: Record<string, Holding>) => ({ ...base.inventory, items });
     const s: LoreState = {
       ...base,
-      owner: { as_of: null, name: 'alice', id: '1000' },
+      owner: { as_of: null, name: 'alice', id: '1000', flow: null },
       inventory: inventory({ 'un faro': held(at(20), 'level-up') }),
       players: {
         '2000': {
@@ -2417,5 +2429,57 @@ describe('a recipe created, and where each discovery happened (#24)', () => {
       'La zuppa fredda 🥣',
       'una ciotola sbeccata',
     ]);
+  });
+});
+
+describe('a generator’s flow, kept (#27)', () => {
+  const flow = (o: Record<string, unknown>, t = T): BusEvent =>
+    ({
+      type: 'loregame.flow',
+      t,
+      chat: '-1001',
+      open: true,
+      flow: 'recipe',
+      step: 'picker',
+      owner: false,
+      message: '7',
+      ...o,
+    }) as unknown as BusEvent;
+  const at = new Date(T).toISOString();
+
+  it('keeps the owner’s as the state’s own, another’s in their record, none once closed', () => {
+    const s0 = initialState();
+    const mine = reduce(s0, flow({ owner: true, playerName: 'alice', playerId: null }));
+    expect(mine.owner.flow).toEqual({ flow: 'recipe', since: at, chat: '-1001' });
+    // The owner's record among the players is not where it is kept.
+    expect(playerOf(mine, 'alice')?.flow ?? null).toBeNull();
+    const closed = reduce(mine, flow({ owner: true, open: false, step: 'cancel' }));
+    expect(closed.owner.flow).toBeNull();
+    // Closed again: nothing to change.
+    expect(reduce(closed, flow({ owner: true, open: false }))).toBe(closed);
+    const bob = reduce(s0, flow({ playerName: 'bob', playerId: null, flow: null }));
+    expect(bob.players['bob']?.flow).toEqual({ flow: null, since: at, chat: '-1001' });
+    expect(reduce(bob, flow({ playerName: 'bob', open: false }))?.players['bob']?.flow).toBeNull();
+    // A close of a player never seen, or of one with none open, or no one's: nothing.
+    expect(reduce(s0, flow({ playerName: 'carol', open: false }))).toBe(s0);
+    const idle = reduce(bob, flow({ playerName: 'bob', open: false }));
+    expect(reduce(idle, flow({ playerName: 'bob', open: false }))).toBe(idle);
+    expect(reduce(s0, flow({ playerName: '' }))).toBe(s0);
+    expect(reduce(s0, flow({ open: 'yes', playerName: 'bob' }))).toBe(s0);
+  });
+
+  it('holds every command of the owner’s readiness while theirs is open, never another’s', () => {
+    const r0 = LORE_READINESS.initial();
+    const held = foldReadiness(r0, flow({ owner: true }));
+    expect(LORE_READINESS.ready(held, T)['/lore']).toMatchObject({
+      ready: false,
+      why: 'the owner is in a /genera… flow',
+    });
+    expect(
+      LORE_READINESS.ready(foldReadiness(held, flow({ owner: true, open: false })), T)['/lore']
+    ).toMatchObject({
+      ready: true,
+    });
+    expect(foldReadiness(r0, flow({ playerName: 'bob' }))).toBe(r0);
   });
 });

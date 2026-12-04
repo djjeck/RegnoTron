@@ -1,0 +1,315 @@
+import { describe, expect, it } from 'vitest';
+import { type Heard } from '#src/bans.ts';
+import { FLOW_ACTIVE_MS, type FlowHeard, FlowWatch, JUST_WROTE_MS } from './flows.ts';
+
+// Invented players, items and places; the bot's own words are the game's (#27).
+const DM = '@LoreGameBot';
+const GROUP = '-1001';
+const T0 = Date.parse('2026-12-04T12:00:00Z');
+const PROMPT = "Inserisci il nome dell'oggetto.";
+const PICKER = 'Seleziona una stagione.\nAttualmente selezionata: Il Bosco Inventato ⛅️ [B1].';
+const CONFIRM = (item: string) =>
+  `Stai per generare l'oggetto ${item} per la stagione Il Bosco Inventato ⛅️ [B1]. Sei sicuro?`;
+const MADE = (item: string) =>
+  `La tua idea si materializza... hai generato ${item} [B1]!\n\nHai ottenuto 10₭!`;
+const INGREDIENTS =
+  'Seleziona ingredienti per la ricetta\nSelezionati: 0/7 (minimo 3)\n\nPagina 1/4';
+const BUTTONS = 'Usa i bottoni qui sopra per selezionare gli ingredienti.';
+
+/** A chat of the account's: players' messages and the bot's, each a second after the last. */
+function chat(kept?: ReturnType<FlowWatch['kept']>, self: string | undefined = 'alice') {
+  const watch = new FlowWatch('LoreGameBot', kept);
+  let n = 0;
+  let t = T0;
+  const hear = (m: Omit<Heard, 'id' | 'time'>): [string, FlowHeard] => {
+    t += 1000;
+    const id = String(++n);
+    return [id, watch.hear({ ...m, id, time: t }, self)];
+  };
+  return {
+    watch,
+    later: (ms: number) => (t += ms),
+    /** The owner's message, in private unless in `chat`. */
+    owner: (text: string, where = DM) =>
+      hear({ chat: where, senderUsername: 'alice', own: true, text })[0],
+    /** Another player's, in the group. */
+    player: (who: string, text: string) => hear({ chat: GROUP, senderUsername: who, text })[0],
+    /** The bot's, replying to `replyTo` if given. */
+    bot: (text: string, where = DM, replyTo?: string) =>
+      hear({
+        chat: where,
+        senderUsername: 'LoreGameBot',
+        text,
+        ...(replyTo === undefined ? {} : { replyTo }),
+      })[1],
+  };
+}
+
+describe('a player’s generator flow (#27)', () => {
+  it('opens at a prompt answering their /genera…, moves with each step, closes at the confirmation', () => {
+    const c = chat();
+    const cmd = c.owner('/generaoggetto');
+    expect(c.bot(PROMPT, DM, cmd)).toMatchObject({
+      of: { player: 'alice', owner: true, flow: 'item', how: 'reply' },
+      toCommand: 'item',
+      news: { open: true, flow: 'item', step: 'prompt', player: 'alice', owner: true },
+      changed: true,
+    });
+    c.owner('una pigna');
+    // Every step replies to the command; the picker's edits are none of the flow's.
+    expect(c.bot(`${PICKER}\nPagina 1/3`, DM, cmd)).not.toHaveProperty('news');
+    expect(c.watch.flowOf()).toMatchObject({ open: true, step: 'picker', chat: DM });
+    expect(c.bot(CONFIRM('una pigna'), DM, cmd)).toMatchObject({
+      news: { open: false, flow: 'item', step: 'confirmation' },
+    });
+    // The outcome replies to nothing: the flow confirmed, already closed.
+    expect(c.bot(MADE('una pigna'))).toMatchObject({ of: { owner: true, flow: 'item' } });
+    expect(c.bot(MADE('una pigna'))).not.toHaveProperty('of');
+    expect(c.watch.flowOf()).toMatchObject({ open: false, step: 'ended' });
+  });
+
+  it('closes on a cancel, an ending refusal, an outcome, or an answer to a command that is no step', () => {
+    const c = chat();
+    // A retry keeps it open; its cancel, replying to nothing, closes it.
+    let cmd = c.owner('/generablueprint');
+    c.bot("Inserisci il nome dell'equipaggiamento assemblato da duplicare.", DM, cmd);
+    c.owner('una spada');
+    c.bot('Non hai nessun oggetto con questo nome nel tuo inventario. Riprova.', DM, cmd);
+    expect(c.bot('Operazione annullata.')).toMatchObject({
+      news: { open: false, flow: 'blueprint', step: 'cancel' },
+    });
+    // A refusal before any prompt opens nothing.
+    cmd = c.owner('/generastagione');
+    expect(c.bot('Puoi generare una nuova stagione solo da [B5]!', DM, cmd)).toMatchObject({
+      of: { flow: 'season' },
+    });
+    expect(c.watch.flowOf()).toMatchObject({ open: false });
+    // An ending refusal after a step.
+    cmd = c.owner('/generaequipaggiamento');
+    c.bot("Inserisci il nome dell'equipaggiamento.", DM, cmd);
+    expect(c.bot('Devi avere almeno 50 ₭!')).toMatchObject({
+      news: { open: false, flow: 'equipment', step: 'refusal' },
+    });
+    // An outcome, its confirmation missed.
+    cmd = c.owner('/generaguardiano');
+    c.bot('Inserisci il nome del guardiano senza emoji.', DM, cmd);
+    expect(
+      c.bot(`La tua idea si materializza... hai generato il guardiano Gino 🐸 [L3]!`)
+    ).toMatchObject({ news: { open: false, flow: 'guardian', step: 'outcome' } });
+    // Any command of theirs answered as a command: they are free.
+    cmd = c.owner('/generaoggetto');
+    c.bot(PROMPT, DM, cmd);
+    const lore = c.owner('/lore');
+    expect(c.bot('Hai ottenuto un sasso [B1]!', DM, lore)).toMatchObject({
+      answered: { player: 'alice', owner: true },
+      news: { open: false, flow: 'item', step: null },
+    });
+    // Closed, a refusal replying to nothing in private is no step of theirs; another's answer
+    // to a command, closed already, says nothing new.
+    expect(c.bot("L'oggetto esiste già!")).toEqual({
+      step: expect.objectContaining({ step: 'refusal' }),
+    });
+    expect(c.bot('Hai ottenuto un sasso [B1]!', DM, c.owner('/lore'))).not.toHaveProperty('news');
+  });
+
+  it('reopens when the bot answers a message of theirs with a retry, in any chat: a stuck picker', () => {
+    const c = chat();
+    const cmd = c.owner('/generaricetta');
+    // The recipe's picker replies to nothing: the owner's, whose /generaricetta waits.
+    expect(c.bot(INGREDIENTS)).toMatchObject({
+      news: { open: true, flow: 'recipe', step: 'picker' },
+    });
+    expect(c.watch.flowOf()).toMatchObject({ command: `${DM}\n${cmd}` });
+    expect(c.bot('Operazione annullata.')).toMatchObject({ news: { open: false } });
+    // The picker stuck: their message in the group answered with its refusal, replying to nothing.
+    c.owner('ciao', GROUP);
+    expect(c.bot(BUTTONS, GROUP)).toMatchObject({
+      of: { player: 'alice', owner: true, how: 'writer' },
+      news: { open: true, flow: 'recipe', step: 'retry' },
+    });
+    // A retry replying to their message, open already: no news.
+    const again = c.owner('ancora', GROUP);
+    expect(c.bot(BUTTONS, GROUP, again)).not.toHaveProperty('news');
+    // Their command answered as one, in the group: closed.
+    const info = c.owner('/info', GROUP);
+    expect(c.bot('👤 alice\nLivello 3', GROUP, info)).toMatchObject({
+      news: { open: false, step: null },
+    });
+    // A retry replying to a message of theirs, closed: reopened, its flow the one they had.
+    const text = c.owner('ciao', GROUP);
+    expect(
+      c.bot(
+        "La lunghezza del nome dev'essere superiore a 3 caratteri e inferiore a 40! Riprova.",
+        GROUP,
+        text
+      )
+    ).toMatchObject({
+      news: { open: true, flow: 'recipe', step: 'retry' },
+    });
+  });
+
+  it('starts a fresh flow when the player asks again and the bot answers the new command', () => {
+    const c = chat();
+    const first = c.owner('/generaoggetto');
+    c.bot(PROMPT, DM, first);
+    const second = c.owner('/generastoria');
+    expect(c.bot('Inserisci il testo della storia.', DM, second)).toMatchObject({
+      news: { open: true, flow: 'story', step: 'prompt' },
+    });
+    // The open flow's next step, replying to its own command: the new one was its input, no news.
+    c.owner('/generaguardiano');
+    expect(
+      c.bot("Vuoi aggiungere un'immagine alla storia? Manda una foto (max 3MB).", DM, second)
+    ).not.toHaveProperty('news');
+    expect(c.watch.flowOf()).toMatchObject({ open: true, flow: 'story', step: 'prompt' });
+  });
+
+  it('changes no flow on the flood guard, which never read the command', () => {
+    const c = chat();
+    const cmd = c.owner('/generaoggetto');
+    c.bot(PROMPT, DM, cmd);
+    const again = c.owner('/generaoggetto');
+    expect(c.bot('Stai calmo maschio...', DM, again)).toEqual({
+      step: expect.objectContaining({ step: 'refusal' }),
+      toCommand: 'item',
+      of: { player: 'alice', owner: true, flow: 'item', how: 'reply' },
+    });
+    expect(c.bot('Stai calmo maschio...', DM, c.owner('/lore'))).toEqual({
+      step: expect.objectContaining({ step: 'refusal' }),
+    });
+    expect(c.watch.flowOf()).toMatchObject({ open: true });
+  });
+
+  it('gives a message replying to nothing in the group to the flow it can continue, or counts it ambiguous', () => {
+    const c = chat();
+    // Each recipe picker to the player whose /generaricetta waits there.
+    c.player('bob', '/generaricetta');
+    expect(c.bot(INGREDIENTS, GROUP)).toMatchObject({
+      of: { player: 'bob', how: 'order' },
+      news: { open: true },
+    });
+    c.player('carol', '/generaricetta@LoreGameBot');
+    expect(c.bot(INGREDIENTS, GROUP)).toMatchObject({
+      of: { player: 'carol' },
+      news: { open: true },
+    });
+    // A page of a picker open there, no command waiting: two flows at it, ambiguous.
+    expect(c.bot(INGREDIENTS, GROUP)).toEqual({ step: expect.anything(), ambiguous: 2 });
+    // A retry to the player who just wrote, theirs open.
+    c.later(JUST_WROTE_MS);
+    c.player('bob', 'ciao');
+    expect(c.bot(BUTTONS, GROUP)).toMatchObject({ of: { player: 'bob', how: 'writer' } });
+    c.player('carol', 'ciao');
+    expect(c.bot(BUTTONS, GROUP)).toMatchObject({ ambiguous: 2 });
+    // A cancel, two flows open there: ambiguous, neither closed.
+    expect(c.bot('Operazione annullata.', GROUP)).toMatchObject({ ambiguous: 2 });
+    expect(c.watch.flowOf('bob')?.open).toBe(true);
+    // Two picker refusals waiting: the writer's, though they had no flow (reopened, none known).
+    c.later(JUST_WROTE_MS + 1);
+    c.player('dave', 'buongiorno');
+    expect(c.bot('Usa i bottoni qui sopra per selezionare la stagione.', GROUP)).toMatchObject({
+      of: { player: 'dave' },
+      news: { open: true, flow: null, step: 'retry', player: 'dave', owner: false },
+    });
+    // No one wrote just before: no one's.
+    c.later(JUST_WROTE_MS + 1);
+    expect(c.bot(BUTTONS, GROUP)).not.toHaveProperty('of');
+    // Two who wrote, neither in a flow it fits: ambiguous.
+    c.player('erin', 'uno');
+    c.player('frank', 'due');
+    expect(c.bot("Manda un'immagine valida!", GROUP)).toMatchObject({ ambiguous: 2 });
+  });
+
+  it('tells two confirmed flows’ outcomes apart by their confirmation’s name', () => {
+    const c = chat();
+    const bob = c.player('bob', '/generaoggetto');
+    c.bot(PROMPT, GROUP, bob);
+    c.bot(CONFIRM('una pigna'), GROUP, bob);
+    const carol = c.player('carol', '/generaoggetto');
+    c.bot(PROMPT, GROUP, carol);
+    c.bot(CONFIRM('un sasso'), GROUP, carol);
+    expect(c.bot(MADE('un sasso'), GROUP)).toMatchObject({ of: { player: 'carol', how: 'name' } });
+    // One left confirmed: the next is its own.
+    expect(c.bot(MADE('una pigna'), GROUP)).toMatchObject({ of: { player: 'bob', how: 'order' } });
+    // Two confirmations naming nothing that tells: ambiguous.
+    for (const who of ['bob', 'carol']) {
+      const cmd = c.player(who, '/generautilizzo');
+      c.bot("Inserisci il nome dell'oggetto che vuoi rendere usabile.", GROUP, cmd);
+      c.bot(
+        "Stai per rendere usabile l'oggetto una pigna. Questa operazione non può essere annullata e l'audio non potrà più essere modificato. Sei sicuro?",
+        GROUP,
+        cmd
+      );
+    }
+    expect(c.bot('Oggetto reso usabile con successo!', GROUP)).toMatchObject({ ambiguous: 2 });
+    // Too long after its last step, a flow is no candidate.
+    c.later(FLOW_ACTIVE_MS + 1);
+    expect(c.bot('Oggetto reso usabile con successo!', GROUP)).not.toHaveProperty('of');
+  });
+
+  it('follows a script’s progress, and the bot’s replies no step to a player in a flow', () => {
+    const c = chat();
+    const cmd = c.player('bob', '/generautilizzo');
+    c.bot("Inserisci il nome dell'oggetto che vuoi rendere usabile.", GROUP, cmd);
+    c.bot(
+      'Manda il file dello script TypeScript. Verrà fatta una prova di esecuzione senza argomenti.',
+      GROUP,
+      cmd
+    );
+    expect(c.bot('Elaborazione del file in corso...', GROUP, cmd)).toMatchObject({
+      of: { player: 'bob' },
+    });
+    expect(
+      c.bot('Script compilato con successo! Di seguito il risultato di esecuzione: ok', GROUP)
+    ).toMatchObject({
+      of: { player: 'bob', how: 'order' },
+    });
+    // A reply no step to their text: unread input, the flow kept.
+    const text = c.player('bob', 'eccolo');
+    expect(c.bot('Un messaggio qualunque', GROUP, text)).toEqual({ inFlow: true });
+    // A command of theirs answered unread: none of a step, but they are free.
+    expect(c.bot('Un messaggio qualunque', GROUP, c.player('bob', '/generaoggetto'))).toMatchObject(
+      {
+        toCommand: 'item',
+        answered: { player: 'bob' },
+        news: { open: false, step: null },
+      }
+    );
+    // Closed, progress with no command is none of a flow's; with one, its.
+    expect(
+      c.bot('Script compilato con successo! Di seguito il risultato di esecuzione: ok', GROUP)
+    ).not.toHaveProperty('of');
+    const again = c.player('bob', '/generautilizzo');
+    expect(c.bot('Elaborazione del file in corso...', GROUP, again)).toMatchObject({
+      of: { player: 'bob' },
+    });
+  });
+
+  it('names the owner by their sends too, and keeps the flows across a restart', () => {
+    const c = chat(undefined, undefined);
+    c.watch.sent({ chat: GROUP, id: 'sent-1', command: '/generaguardiano', t: T0 }, 'alice');
+    c.watch.sent({ chat: GROUP, t: T0 }, 'alice');
+    expect(c.bot('Inserisci il nome del guardiano senza emoji.', GROUP, 'sent-1')).toMatchObject({
+      news: { open: true, flow: 'guardian', player: 'alice', owner: true },
+    });
+    const again = chat(c.watch.kept());
+    expect(again.watch.flowOf()).toMatchObject({ open: true, flow: 'guardian', chat: GROUP });
+    // A step in private after the restart: the owner's flow, its command not heard.
+    expect(again.bot('Operazione annullata.')).toMatchObject({
+      news: { open: false, flow: 'guardian', step: 'cancel', player: 'alice' },
+    });
+    // A player with no username is no one.
+    expect(again.bot(PROMPT, GROUP, again.player('', '/generaoggetto'))).not.toHaveProperty('of');
+  });
+
+  it('keeps a thousand players’ flows, the closed one longest unchanged dropped first', () => {
+    const c = chat();
+    for (let i = 0; i <= 1000; i++) {
+      const cmd = c.player(`p${i}`, '/generaoggetto');
+      c.bot(CONFIRM('una pigna'), GROUP, cmd);
+    }
+    const kept = c.watch.kept();
+    expect(kept).toHaveLength(1000);
+    expect(kept.some((f) => f.player === 'p0')).toBe(false);
+  });
+});

@@ -1,0 +1,472 @@
+/**
+ * Every player's generator flow (docs/game-bots.md §5.13, #27), as the `loregame` parser follows
+ * it. Pure, but for what a plugin hands it.
+ *
+ * A flow is the player's, across every chat the account reads, by time: while it waits for text,
+ * the bot takes their messages from any chat as its input, a command too. The rules:
+ *
+ * - **It opens** when the bot answers the player's `/genera…` with a prompt or a picker (a picker
+ *   replying to nothing, the recipe's, is the one of a player whose `/generaricetta` waits for its
+ *   answer in that chat).
+ * - **It closes** on the confirmation (from then on the bot answers their commands as commands), an
+ *   outcome, an ending refusal, `Operazione annullata.`, or an answer to any command of theirs that
+ *   is no step of a flow (direct proof they are free).
+ * - **It reopens** when the bot answers a message of theirs with a refusal that keeps a flow open
+ *   (`… Riprova.`, `Usa i bottoni qui sopra …`, `Manda …`): a stuck picker, whatever the bot did
+ *   before.
+ *
+ * A message of the bot's replying to a player's message is theirs; in private, the owner's. One
+ * replying to nothing, in a chat of many, goes to the flow it can continue: a retry to the flow of
+ * the player who wrote in that chat in the `JUST_WROTE_MS` before it (theirs, open, if one of the
+ * writers has a flow it fits; else the one writer's, reopened); a picker to the player whose
+ * `/genera…` of its flow waits there; a cancel to the flow open or confirmed in that chat; an
+ * outcome or a refusal after the button to the flow confirmed there, two told apart by the name
+ * their confirmation gave. Each within `FLOW_ACTIVE_MS` of the flow's last step. One that several
+ * flows could continue is **ambiguous**: counted (`FlowHeard.ambiguous`), never guessed.
+ *
+ * The flood guard (`Stai calmo maschio...`) answers a command before reading it: it changes no flow.
+ */
+import { isPrivate } from '@megabottron1999/turns/turn-parser.ts';
+import { type Heard } from '#src/bans.ts';
+import {
+  FLOOD_GUARD,
+  flowCommandOf,
+  type FlowKind,
+  type FlowStep,
+  type GeneratorStep,
+  generatorStepOf,
+  parseGenerated,
+  parseGenerationAsked,
+} from '#src/generators.ts';
+
+/** How long before a retry replying to nothing its player wrote in its chat: "just wrote" [M]. */
+export const JUST_WROTE_MS = 10_000;
+/** How long after a flow's last step a message replying to nothing may continue it [M]. */
+export const FLOW_ACTIVE_MS = 30 * 60_000;
+/** How many messages' senders a watch remembers, the oldest forgotten first. */
+const KEPT_SAID = 5000;
+/** How many players' flows a watch keeps, the closed ones longest unchanged dropped first. */
+const KEPT_FLOWS = 1000;
+/** The owner's key among the flows: their username may be unknown, or change. */
+const OWNER = '\u0000owner';
+
+/** A player's flow, as the watch keeps it (and the parser, across a restart). */
+export interface Flow {
+  player: string;
+  owner: boolean;
+  /** Its command's flow; none when a shared refusal reopened it, with no flow known before. */
+  flow: FlowKind | null;
+  /** Open: the bot takes the player's messages as its input. */
+  open: boolean;
+  /** When and in which chat it last opened (ms). */
+  since: number;
+  chat: string;
+  /** Its `/genera…` command, `<chat>\n<id>`; none if not known. */
+  command: string | null;
+  /** Its last step; `ended` after an outcome, an ending refusal, a cancel. */
+  step: FlowStep | 'ended';
+  /** When and in which chat its last step came. */
+  at: number;
+  where: string;
+  /** What its confirmation named, to tell two outcomes apart. */
+  name: string | null;
+}
+
+/** A flow opened or closed: what the parser publishes as `loregame.flow`. */
+export interface FlowNews {
+  open: boolean;
+  flow: FlowKind | null;
+  /** The step that opened or closed it; none for an answer to a command that is no step. */
+  step: FlowStep | null;
+  player: string;
+  owner: boolean;
+}
+
+/** How a message of the bot's was given to its player. */
+export type FlowHow = 'reply' | 'private' | 'writer' | 'order' | 'name';
+
+/** What a message heard was, for the flows. */
+export interface FlowHeard {
+  /** A message of the bot's: the step it is, if one. */
+  step?: GeneratorStep;
+  /** A step of a player's flow (or an answer to their `/genera…`): whose, its flow, how told. */
+  of?: { player: string; owner: boolean; flow: FlowKind | null; how: FlowHow };
+  /** Replying to nothing, a step several flows could continue: how many; none chosen. */
+  ambiguous?: number;
+  /** It replies to one of the eight commands: its flow. */
+  toCommand?: FlowKind;
+  /** No step, it replies to a message of a player whose flow is open. */
+  inFlow?: true;
+  /** An answer to a command of the player's that is no step of a flow. */
+  answered?: { player: string; owner: boolean };
+  /** A flow opened or closed. */
+  news?: FlowNews;
+  /** The flows kept changed: the parser keeps them. */
+  changed?: true;
+}
+
+/** A message a player sent: whose, when, and whether a command, which flow's. */
+interface Said {
+  key: string;
+  player: string;
+  owner: boolean;
+  /** A command (its first word a `/`). */
+  command: boolean;
+  /** One of the eight: its flow. */
+  kind: FlowKind | undefined;
+  chat: string;
+  id: string;
+  t: number;
+}
+
+/** Whose a message of the bot's is, and what of theirs it answers. */
+interface Whose {
+  key: string;
+  player: string;
+  owner: boolean;
+  how: FlowHow;
+  /** The `/genera…` it answers, if one. */
+  command?: Said;
+}
+
+/** Whether `s` can be a step of `f`'s flow. */
+const fits = (s: GeneratorStep, f: Flow): boolean =>
+  s.flows.length === 0 || f.flow === null || s.flows.includes(f.flow);
+
+export class FlowWatch {
+  private readonly bot: string;
+  private readonly said = new Map<string, Said>();
+  /** Each chat's latest players' messages, newest last. */
+  private readonly writers = new Map<string, Said[]>();
+  /** The `/genera…` commands the bot has not answered yet, newest last. */
+  private pending: Said[] = [];
+  private readonly flows: Map<string, Flow>;
+
+  /** `kept`: the flows it knew at its last stop (`kept()`). */
+  constructor(bot: string, kept: readonly Flow[] = []) {
+    this.bot = bot.toLowerCase();
+    this.flows = new Map(kept.map((f) => [f.owner ? OWNER : f.player, f]));
+  }
+
+  /** The flows it knows, to keep. */
+  kept(): Flow[] {
+    return [...this.flows.values()];
+  }
+
+  /** A player's flow, the owner's unless named, if it knows one. */
+  flowOf(player?: string): Flow | undefined {
+    return this.flows.get(player ?? OWNER);
+  }
+
+  /** A command the owner's account sent (`actions.sent`), which it never hears come back. */
+  sent(s: { chat: string; id?: string; command?: string; t: number }, self: string | undefined) {
+    if (s.id === undefined || s.command === undefined) return;
+    this.remember({
+      key: OWNER,
+      player: self ?? '',
+      owner: true,
+      command: s.command.trim().startsWith('/'),
+      kind: flowCommandOf(s.command),
+      chat: s.chat,
+      id: s.id,
+      t: s.t,
+    });
+  }
+
+  /** Every message the parser reads: a player's remembered; the bot's read for the flows. */
+  hear(m: Heard, self: string | undefined): FlowHeard {
+    if (m.own === true || m.senderUsername?.toLowerCase() !== this.bot) {
+      const owner = m.own === true || isPrivate(m);
+      const player = owner ? (self ?? '') : (m.senderUsername ?? '');
+      if (m.id !== undefined && (owner || player !== ''))
+        this.remember({
+          key: owner ? OWNER : player,
+          player,
+          owner,
+          command: m.text.trim().startsWith('/'),
+          kind: flowCommandOf(m.text),
+          chat: m.chat,
+          id: m.id,
+          t: m.time,
+        });
+      return {};
+    }
+    const target = m.replyTo === undefined ? undefined : this.said.get(`${m.chat}\n${m.replyTo}`);
+    if (target !== undefined) this.pending = this.pending.filter((p) => p !== target);
+    const step = generatorStepOf(m.text);
+    const heard: FlowHeard = {
+      ...(step === undefined ? {} : { step }),
+      ...(target?.kind === undefined ? {} : { toCommand: target.kind }),
+    };
+    const name = (key: string, player: string): string =>
+      key === OWNER ? (self ?? player) : player;
+    if (step === undefined) {
+      // A reply no step of a flow to a message of a player in one: its input, unread.
+      if (target !== undefined && this.flows.get(target.key)?.open === true) heard.inFlow = true;
+      // An answer to a command of theirs that is no step: they are free.
+      if (target?.command !== true) return heard;
+      const who = { player: name(target.key, target.player), owner: target.owner };
+      if (target.kind !== undefined) heard.of = { ...who, flow: target.kind, how: 'reply' };
+      return { ...heard, answered: who, ...this.close(target.key, m.time, self) };
+    }
+    if (m.text.normalize('NFC').trim() === FLOOD_GUARD) {
+      // It never read the command: no flow starts, none ends.
+      if (target?.kind !== undefined)
+        heard.of = {
+          player: name(target.key, target.player),
+          owner: target.owner,
+          flow: target.kind,
+          how: 'reply',
+        };
+      return heard;
+    }
+    const whose = this.whose(m, step, target, self);
+    if (whose === undefined) return heard;
+    if (typeof whose === 'number') return { ...heard, ambiguous: whose };
+    return { ...heard, ...this.apply(whose, step, m) };
+  }
+
+  /** Whose `m` is, a step of a flow: one player, how many could be (ambiguous), or none. */
+  private whose(
+    m: Heard,
+    step: GeneratorStep,
+    target: Said | undefined,
+    self: string | undefined
+  ): Whose | number | undefined {
+    if (target !== undefined)
+      return {
+        key: target.key,
+        player: target.key === OWNER ? (self ?? target.player) : target.player,
+        owner: target.owner,
+        how: 'reply',
+        ...(target.kind === undefined ? {} : { command: target }),
+      };
+    const owner: Whose = { key: OWNER, player: self ?? '', owner: true, how: 'private' };
+    if (isPrivate(m)) {
+      // Replying to nothing, or to a message not heard: the owner's, if it can be.
+      const f = this.flows.get(OWNER);
+      const confirmed = f?.step === 'confirmation';
+      if (step.step === 'outcome' || step.step === 'refusal' || step.step === 'cancel')
+        return f !== undefined && (f.open || confirmed) ? owner : undefined;
+      if (step.step === 'picker') {
+        const asked = this.waiting(m, step).find((p) => p.key === OWNER);
+        return asked === undefined ? owner : { ...owner, command: asked };
+      }
+      return owner;
+    }
+    const active = [...this.flows.entries()].filter(
+      ([, f]) => f.where === m.chat && m.time - f.at <= FLOW_ACTIVE_MS
+    );
+    const one = (keys: readonly string[], how: FlowHow): Whose | number | undefined => {
+      if (keys.length === 0) return undefined;
+      if (keys.length > 1) return keys.length;
+      const f = this.flows.get(keys[0] as string) as Flow;
+      return { key: keys[0] as string, player: f.player, owner: f.owner, how };
+    };
+    if (step.step === 'retry') {
+      // The player who just wrote there: their open flow it fits, or theirs reopened.
+      const wrote = new Map<string, Said>();
+      for (const w of this.writers.get(m.chat) ?? [])
+        if (m.time - w.t <= JUST_WROTE_MS && w.t <= m.time) wrote.set(w.key, w);
+      const open = [...wrote.keys()].filter((k) => {
+        const f = this.flows.get(k);
+        return f?.open === true && fits(step, f);
+      });
+      if (open.length > 0) return one(open, 'writer');
+      if (wrote.size !== 1) return wrote.size === 0 ? undefined : wrote.size;
+      const [w] = [...wrote.values()] as [Said];
+      return {
+        key: w.key,
+        player: w.key === OWNER ? (self ?? w.player) : w.player,
+        owner: w.owner,
+        how: 'writer',
+      };
+    }
+    if (step.step === 'picker') {
+      // A player's /genera… of its flow, waiting there; else a flow at its picker there.
+      const asked = this.waiting(m, step);
+      const keys = [...new Set(asked.map((p) => p.key))];
+      if (keys.length > 1) return keys.length;
+      if (keys.length === 1) {
+        const p = asked.at(-1) as Said;
+        return {
+          key: p.key,
+          player: p.key === OWNER ? (self ?? p.player) : p.player,
+          owner: p.owner,
+          how: 'order',
+          command: p,
+        };
+      }
+      return one(
+        active.filter(([, f]) => f.open && f.step === 'picker' && fits(step, f)).map(([k]) => k),
+        'order'
+      );
+    }
+    if (step.step === 'cancel')
+      return one(
+        active.filter(([, f]) => f.open || f.step === 'confirmation').map(([k]) => k),
+        'order'
+      );
+    if (step.step === 'outcome' || step.step === 'refusal') {
+      const confirmed = active.filter(([, f]) => f.step === 'confirmation' && fits(step, f));
+      if (confirmed.length <= 1)
+        return one(
+          confirmed.map(([k]) => k),
+          'order'
+        );
+      // Told apart by the name their confirmation gave.
+      const made = parseGenerated(m.text)?.name ?? null;
+      const named = confirmed.filter(
+        ([, f]) => made !== null && f.name !== null && (f.name === made || f.name.startsWith(made))
+      );
+      return named.length === 1 ? one([named[0]?.[0] as string], 'name') : confirmed.length;
+    }
+    return one(
+      active.filter(([, f]) => f.open && fits(step, f)).map(([k]) => k),
+      'order'
+    );
+  }
+
+  /** The `/genera…` commands of `step`'s flows waiting for an answer in `m`'s chat, oldest first. */
+  private waiting(m: Heard, step: GeneratorStep): Said[] {
+    return this.pending.filter(
+      (p) =>
+        p.chat === m.chat &&
+        p.t <= m.time &&
+        m.time - p.t <= FLOW_ACTIVE_MS &&
+        (step.flows.length === 0 || (p.kind !== undefined && step.flows.includes(p.kind)))
+    );
+  }
+
+  /** `step` of `who`'s flow, at `m`: the flow opened, moved on, or closed. */
+  private apply(who: Whose, step: GeneratorStep, m: Heard): FlowHeard {
+    const was = this.flows.get(who.key);
+    if (who.command !== undefined) this.pending = this.pending.filter((p) => p !== who.command);
+    const kind = who.command?.kind ?? step.flow ?? was?.flow ?? null;
+    const of = { player: who.player, owner: who.owner, flow: kind, how: who.how };
+    const command = who.command === undefined ? null : `${who.command.chat}\n${who.command.id}`;
+    const moved = (f: Flow): FlowHeard => {
+      this.keep(who.key, { ...f, player: who.player, step: step.step, at: m.time, where: m.chat });
+      return { of, changed: true };
+    };
+    const opened = (): FlowHeard => {
+      this.keep(who.key, {
+        player: who.player,
+        owner: who.owner,
+        flow: kind,
+        open: true,
+        since: m.time,
+        chat: m.chat,
+        command,
+        step: step.step,
+        at: m.time,
+        where: m.chat,
+        name: null,
+      });
+      return {
+        of,
+        changed: true,
+        news: { open: true, flow: kind, step: step.step, player: who.player, owner: who.owner },
+      };
+    };
+    const open = was !== undefined && was.open;
+    switch (step.step) {
+      case 'prompt':
+      case 'picker':
+        // A fresh flow: closed, or its command another (the player asked again).
+        if (was === undefined || !was.open || (command !== null && was.command !== command))
+          return opened();
+        return moved(was);
+      case 'retry':
+        return was !== undefined && was.open ? moved(was) : opened();
+      case 'progress':
+        if (was !== undefined && was.open) return moved(was);
+        return who.command === undefined ? {} : { of };
+      case 'confirmation': {
+        const name = parseGenerationAsked(m.text)?.name ?? null;
+        const base: Flow = was ?? {
+          player: who.player,
+          owner: who.owner,
+          flow: kind,
+          open: false,
+          since: m.time,
+          chat: m.chat,
+          command,
+          step: 'confirmation',
+          at: m.time,
+          where: m.chat,
+          name,
+        };
+        this.keep(who.key, {
+          ...base,
+          player: who.player,
+          flow: kind,
+          open: false,
+          step: 'confirmation',
+          at: m.time,
+          where: m.chat,
+          name,
+        });
+        return was !== undefined && open
+          ? { of, changed: true, news: this.newsOf(was, false, 'confirmation') }
+          : { of, changed: true };
+      }
+      default: {
+        // An outcome, an ending refusal, a cancel: the flow is over. One that ends no flow of theirs
+        // and answers no `/genera…` (`Non possiedi l'oggetto!` to a `/usa`) is none of a flow's.
+        const live = was !== undefined && (was.open || was.step === 'confirmation');
+        if (!live && who.command === undefined) return {};
+        if (was === undefined) return { of };
+        this.keep(who.key, {
+          ...was,
+          player: who.player,
+          open: false,
+          step: 'ended',
+          at: m.time,
+          where: m.chat,
+        });
+        return was.open
+          ? { of, changed: true, news: this.newsOf(was, false, step.step) }
+          : { of, changed: true };
+      }
+    }
+  }
+
+  /** `key`'s flow closed by an answer that is no step, if it was open. */
+  private close(key: string, t: number, self: string | undefined) {
+    const f = this.flows.get(key);
+    if (f?.open !== true) return {};
+    const player = key === OWNER ? (self ?? f.player) : f.player;
+    this.keep(key, { ...f, player, open: false, at: t });
+    return { changed: true as const, news: this.newsOf({ ...f, player }, false, null) };
+  }
+
+  private newsOf(f: Flow, open: boolean, step: FlowStep | null): FlowNews {
+    return { open, flow: f.flow, step, player: f.player, owner: f.owner };
+  }
+
+  private keep(key: string, f: Flow): void {
+    this.flows.delete(key);
+    this.flows.set(key, f);
+    if (this.flows.size <= KEPT_FLOWS) return;
+    const oldest = [...this.flows].filter(([, x]) => !x.open).sort((a, b) => a[1].at - b[1].at)[0];
+    if (oldest !== undefined) this.flows.delete(oldest[0]);
+  }
+
+  private remember(s: Said): void {
+    const key = `${s.chat}\n${s.id}`;
+    this.said.delete(key);
+    this.said.set(key, s);
+    if (this.said.size > KEPT_SAID) this.said.delete(this.said.keys().next().value as string);
+    const chat = (this.writers.get(s.chat) ?? []).filter((w) => s.t - w.t <= JUST_WROTE_MS);
+    chat.push(s);
+    this.writers.set(s.chat, chat);
+    if (s.kind !== undefined)
+      this.pending = [
+        ...this.pending.filter(
+          (p) => !(p.key === s.key && p.chat === s.chat) && s.t - p.t <= FLOW_ACTIVE_MS
+        ),
+        s,
+      ];
+  }
+}

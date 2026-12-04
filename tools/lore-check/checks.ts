@@ -10,7 +10,12 @@
  */
 import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { isTurnCommand } from '@megabottron1999/turns/turn-parser.ts';
-import { parseGenerated, parseGenerationAsked } from '@regnotron/game-bots/generators.ts';
+import { FlowWatch } from '@regnotron/game-bots/flows.ts';
+import {
+  flowCommandOf,
+  parseGenerated,
+  parseGenerationAsked,
+} from '@regnotron/game-bots/generators.ts';
 import {
   initialState,
   inventoryOfPlayer,
@@ -753,6 +758,89 @@ export const pictures: Check = {
   },
 };
 
+/** An error the bot leaks (docs/game-bots.md §5): no step of a flow, nor unread grammar. */
+const LEAKED = /^(?:Bad replay, |Cannot read properties of |\w*Error: )/u;
+
+/** A message's shape, to list one unread without its words: its first line, numbers hidden. */
+const shapeOf = (text: string): string =>
+  (text.split('\n')[0] ?? '').replace(/\d+/gu, '<n>').replace(/@\w+/gu, '@<user>').slice(0, 60);
+
+/**
+ * The generators' flows (docs/game-bots.md §5.13, #27): every message of the bot's in a `/genera…`
+ * conversation, by flow and step, as `generatorStepOf` reads it and the parser's `FlowWatch` gives
+ * it to its player; those it cannot read, by shape; those replying to nothing that several flows
+ * could continue (ambiguous: none chosen); and the flows opened and closed. The watch is the
+ * parser's, replayed over the run's messages in their order.
+ */
+export const flows: Check = {
+  id: 'flows',
+  run: (r) => {
+    const watch = new FlowWatch(LOREGAMEBOT);
+    const self = r.inbounds.find((m) => m.own === true)?.senderUsername;
+    const commands: string[] = [];
+    const steps: string[] = [];
+    const how: string[] = [];
+    const ambiguous: string[] = [];
+    const outside: string[] = [];
+    const unread: string[] = [];
+    const opened: string[] = [];
+    const closed: string[] = [];
+    let owner = 0;
+    let inConversation = 0;
+    let leaked = 0;
+    const ordered = [...r.inbounds].sort((a, b) => a.time - b.time);
+    for (const m of ordered) {
+      if (!isBot(m)) {
+        const kind = flowCommandOf(m.text);
+        if (kind !== undefined) commands.push(kind);
+      }
+      const h = watch.hear(m, self);
+      if (h.news !== undefined) {
+        (h.news.open ? opened : closed).push(
+          h.news.open ? (h.news.flow ?? 'unknown') : (h.news.step ?? 'an answer')
+        );
+        if (h.news.open && h.news.owner) owner += 1;
+      }
+      if (!isBot(m)) continue;
+      const step = h.step;
+      if (step === undefined) {
+        // Replying to a `/genera…`, or to a message of a player in a flow (not a command it
+        // answered as a command: they were free).
+        if (h.toCommand !== undefined || (h.inFlow === true && h.answered === undefined)) {
+          inConversation += 1;
+          if (LEAKED.test(m.text)) leaked += 1;
+          else unread.push(shapeOf(m.text));
+        }
+        continue;
+      }
+      const label = `${h.of?.flow ?? step.flow ?? 'shared'} ${step.step}`;
+      if (h.ambiguous !== undefined) {
+        inConversation += 1;
+        ambiguous.push(`${step.flow ?? 'shared'} ${step.step}`);
+      } else if (h.of !== undefined) {
+        inConversation += 1;
+        steps.push(label);
+        how.push(h.of.how);
+      } else outside.push(`${step.flow ?? 'shared'} ${step.step}`);
+    }
+    return {
+      title: 'Flows',
+      rows: [
+        ['/genera… commands typed', `${commands.length} (${tally(commands)})`],
+        ['the bot’s messages in a /genera… conversation', String(inConversation)],
+        ['by flow and step', tally(steps)],
+        ['given to their player by', tally(how)],
+        ['unrecognised', `${unread.length} (${tally(unread)})`],
+        ['errors the bot leaked, answering a flow’s input', String(leaked)],
+        ['ambiguous, replying to nothing', `${ambiguous.length} (${tally(ambiguous)})`],
+        ['steps outside any flow followed', `${outside.length} (${tally(outside)})`],
+        ['flows opened', `${opened.length} (${tally(opened)}), the owner’s ${owner}`],
+        ['flows closed, by', `${closed.length} (${tally(closed)})`],
+      ],
+    };
+  },
+};
+
 export const CHECKS: readonly Check[] = [
   coverage,
   rests,
@@ -764,6 +852,7 @@ export const CHECKS: readonly Check[] = [
   whereabouts,
   shop,
   generators,
+  flows,
   recipes,
   catalogue,
   pictures,

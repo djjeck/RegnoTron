@@ -113,6 +113,7 @@ import {
   CASHOUT_EVENT,
   COMPANY_EVENT,
   EQUIPMENT_EVENT,
+  FLOW_EVENT,
   GENERATED_EVENT,
   GIFT_EVENT,
   HEALTH_EVENT,
@@ -230,6 +231,7 @@ export const CONSUMES: readonly string[] = [
   // A picture fetched: the state's own, handed to its reducer, never published (src/media.ts).
   MEDIA_EVENT,
   HEALTH_EVENT,
+  FLOW_EVENT,
 ];
 
 /**
@@ -286,6 +288,8 @@ function endRest(r: ReadinessState, t: number): ReadinessState {
 const BAN_HOLD = 'ban';
 /** The key of the bot's outage among the readiness's holds (#13). */
 const DOWN_HOLD = 'down';
+/** The key of the owner's generator flow among the readiness's holds (#27). */
+const FLOW_HOLD = 'flow';
 
 /**
  * The facts this state knows besides the parser's answers, folded into the owner's readiness
@@ -321,6 +325,14 @@ export function foldReadiness(r: ReadinessState, e: BusEvent): ReadinessState {
           }
     );
   }
+  // The owner in a /genera… flow: the bot would take a command as its input. No end: the flow's
+  // close lifts it (#27).
+  if (e.type === FLOW_EVENT && e['owner'] === true)
+    return LORE_READINESS.hold(
+      r,
+      FLOW_HOLD,
+      e['open'] === true ? { why: 'the owner is in a /genera… flow' } : undefined
+    );
   if (e.type === SHOP_EVENT) return LORE_READINESS.succeed(r, SHOP, e.t);
   if (e.type === HEALTH_EVENT) {
     const state = e['state'];
@@ -428,6 +440,22 @@ const playerRecipe = z.object({
     .describe('Made by them already: marked [*] in their list, or a make of theirs seen since'),
   as_of: z.string().describe('Told'),
 });
+
+/**
+ * A player's generator flow open (#27, docs/game-bots.md §5.13): the bot takes their messages as its
+ * input until it closes. None while closed.
+ */
+const flowSchema = z
+  .object({
+    flow: z
+      .enum(['item', 'story', 'guardian', 'season', 'utility', 'equipment', 'blueprint', 'recipe'])
+      .nullable()
+      .describe('Its command: /generaoggetto … /generaricetta; none if not known'),
+    since: z.string().describe('Opened'),
+    chat: z.string().describe('Where it opened'),
+  })
+  .nullable();
+export type FlowOpen = z.infer<typeof flowSchema>;
 
 /** A player as the state sees them: what their turns and answers in the chats it reads say. */
 const player = z.object({
@@ -594,6 +622,9 @@ const player = z.object({
       })
     )
     .describe('The latest stats held exactly that the next profile said otherwise'),
+  flow: flowSchema.describe(
+    "Their /genera… flow open, if one (#27; the owner's is the state's own `owner.flow`)"
+  ),
 });
 
 /** The level-ups kept per player, newest last. */
@@ -718,6 +749,9 @@ export const stateSchema = z.object({
       as_of: date.describe('Latest change'),
       name: z.string().nullable().describe('Their username, once told (a ban, a profile)'),
       id: z.string().nullable().describe("Their stable id, the account's, once told (#17)"),
+      flow: flowSchema.describe(
+        'Their /genera… flow open, if one (#27): every command of the readiness held until it closes'
+      ),
     })
     .describe('Owner'),
   bans: z.record(z.string(), ban).describe('Banned players'),
@@ -888,7 +922,7 @@ export function initialAccumulo(): Accumulo {
 /** The state a fresh instance starts from. */
 export function initialState(): LoreState {
   return {
-    owner: { as_of: null, name: null, id: null },
+    owner: { as_of: null, name: null, id: null, flow: null },
     bans: {},
     season: { since: null, stale: false },
     accumulo: initialAccumulo(),
@@ -948,6 +982,7 @@ export function initialPlayer(at: string): Player {
     investments: {},
     recipes: {},
     stats_drift: [],
+    flow: null,
   };
 }
 
@@ -2169,7 +2204,39 @@ const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
   reduceMedia,
   reduceHealth,
   reduceHighWater,
+  reduceFlow,
 ];
+
+const flowEventSchema = z.looseObject({
+  player: z.string().optional(),
+  owner: z.boolean(),
+  open: z.boolean(),
+  flow: flowSchema.unwrap().shape.flow,
+  chat: z.string(),
+});
+
+/**
+ * A player's generator flow opened or closed (#27, docs/game-bots.md §5.13): the owner's in
+ * `owner.flow`, another's in their record; none once closed.
+ */
+function reduceFlow(state: LoreState, e: BusEvent): LoreState {
+  if (e.type !== FLOW_EVENT) return state;
+  const f = flowEventSchema.safeParse(e);
+  if (!f.success) return state;
+  const at = asIso(e.t);
+  const flow: FlowOpen = f.data.open ? { flow: f.data.flow, since: at, chat: f.data.chat } : null;
+  if (f.data.owner) {
+    if (flow === null && state.owner.flow === null) return state;
+    return { ...state, owner: { ...state.owner, as_of: at, flow } };
+  }
+  const key = f.data.player;
+  if (key === undefined || key === '') return state;
+  const p = playerOf(state, key);
+  if (p === null && flow === null) return state;
+  if (p !== null && p.flow === null && flow === null) return state;
+  const base = p ?? initialPlayer(at);
+  return { ...state, players: withKey(state.players, key, { ...base, as_of: at, flow }) };
+}
 
 /** A ladder step: a place code of a ladder (B, M, N) and its number. `X` and others are none. */
 export function stepOf(code: string): number | undefined {

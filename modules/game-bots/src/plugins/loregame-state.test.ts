@@ -444,6 +444,7 @@ describe('the loregame parser’s accumulo', () => {
       'loregame.recipe',
       'loregame.recipeMade',
       'loregame.reset',
+      'loregame.flow',
     ]);
   });
 
@@ -578,7 +579,7 @@ describe("the bot's health, kept by 0.50.0", () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.50.1's migration (and those after it), which run again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 9 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 10 }));
     const migrated = await bootState(dir2);
     expect(migrated.read('health')).toMatchObject({
       state: 'up',
@@ -2169,7 +2170,7 @@ describe("a sighting before the season's start (#25)", () => {
     };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B3: { first: iso(T0 + 2 * H), last: iso(T0 + 2 * H) },
@@ -2196,7 +2197,7 @@ describe('the steps seen, kept by 0.57 by when last (#19)', () => {
     kept.state.players.bob.steps_seen = { B1: when };
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 7 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B1: { first: when, last: when },
@@ -2221,7 +2222,7 @@ describe('people, kept by 0.55 by their username (#17)', () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.56.0's migration (and those after it), which run again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 8 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 9 }));
     const migrated = await bootState(dir2, { group: true, ids: true });
     expect(migrated.read('get', { path: 'owner' })).toMatchObject({ id: null });
     expect(migrated.read('get', { path: 'players.bob' })).toMatchObject({ name: 'bob', turns: 1 });
@@ -3739,7 +3740,7 @@ describe('who created what (#20)', () => {
     delete kept.state.creations;
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
     const migrated = await bootState(d);
     expect(migrated.read('creations')).toEqual([]);
     // Not running: an amendment says so.
@@ -3996,7 +3997,7 @@ describe('a reset of the game (#28)', () => {
     kept.state.season = { since: '2026-11-06T00:00:00.000Z' };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
     const migrated = await bootState(d);
     expect(migrated.read('get', { path: 'season' })).toEqual({
       since: '2026-11-06T00:00:00.000Z',
@@ -4021,7 +4022,7 @@ describe('who discovered what (#22), kept by 0.60', () => {
     delete kept.state.discoveries;
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
     const migrated = await bootState(d);
     // Added empty, then (0.63.0) each item an inventory holds found by its holder: the owner's.
     expect(migrated.read('discoveries')).toMatchObject([
@@ -4061,7 +4062,7 @@ describe('an item owned before, kept by 0.62 as found by a later drop', () => {
     };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
     const migrated = await bootState(d);
     expect(migrated.read('discovery', { kind: 'item', name: generatore })).toEqual({
       kind: 'item',
@@ -4127,5 +4128,136 @@ describe('a recipe created in the group, read through the parser (#24)', () => {
       author: { playerName: 'bob', playerId: '2000' },
     });
     await run.core.stop();
+  });
+});
+
+// A generator's flow (#27): the bot's own words, the names invented.
+const ITEM_PROMPT = "Inserisci il nome dell'oggetto.";
+const ITEM_CONFIRM =
+  "Stai per generare l'oggetto una pigna per la stagione Il Bosco Inventato ⛅️ [B1]. Sei sicuro?";
+const FLOW_WHY = 'the owner is in a /genera… flow';
+
+describe('a generator’s flow (#27)', () => {
+  it('holds every command while the owner is in one, with no end, and lifts it when it closes', async () => {
+    const run = await bootState(path.join(dir, 'flow-a'));
+    expect(run.read('get', { path: 'owner.flow' })).toBeNull();
+    await run.owner('/generaoggetto');
+    await run.bot(ITEM_PROMPT);
+    expect(run.of('loregame.flow')).toMatchObject([
+      {
+        chat: '@LoreGameBot',
+        playerName: 'alice',
+        owner: true,
+        open: true,
+        flow: 'item',
+        step: 'prompt',
+      },
+    ]);
+    expect(run.read('get', { path: 'owner.flow' })).toEqual({
+      flow: 'item',
+      since: new Date(T0).toISOString(),
+      chat: '@LoreGameBot',
+    });
+    for (const r of Object.values(run.ready())) {
+      expect(r).toMatchObject({ ready: false, why: FLOW_WHY });
+      expect(r).not.toHaveProperty('until');
+    }
+    // Hours later, still held: no cap.
+    run.clock.advance(6 * 60 * MIN);
+    expect(run.ready()['/lore']).toMatchObject({ ready: false, why: FLOW_WHY });
+    // Each step is no news; the confirmation closes it.
+    await run.owner('una pigna');
+    await run.bot(ITEM_CONFIRM);
+    expect(run.of('loregame.flow').map((e) => [e['open'], e['step']])).toEqual([
+      [true, 'prompt'],
+      [false, 'confirmation'],
+    ]);
+    expect(run.read('get', { path: 'owner.flow' })).toBeNull();
+    expect(run.ready()['/lore']).toMatchObject({ ready: true });
+    await run.core.stop();
+  });
+
+  it('keeps every player’s, and holds the owner reopened in the group by a stuck picker', async () => {
+    const run = await bootState(path.join(dir, 'flow-b'), { group: true });
+    await run.group('bob', '/generaricetta');
+    await run.group(
+      'LoreGameBot',
+      'Seleziona ingredienti per la ricetta\nSelezionati: 0/7 (minimo 3)'
+    );
+    expect(run.read('get', { path: 'players.bob.flow' })).toEqual({
+      flow: 'recipe',
+      since: new Date(T0).toISOString(),
+      chat: GROUP,
+    });
+    // Another's flow holds nothing of the owner's.
+    expect(run.ready()['/lore']).toMatchObject({ ready: true });
+    await run.group('LoreGameBot', 'Operazione annullata.');
+    expect(run.read('get', { path: 'players.bob.flow' })).toBeNull();
+    // The owner's message in the group, the only one just before a picker's refusal replying to
+    // nothing: their flow reopened.
+    run.clock.advance(MIN);
+    await run.group('', 'ciao', { own: true });
+    await run.group('LoreGameBot', 'Usa i bottoni qui sopra per selezionare gli ingredienti.');
+    expect(run.of('loregame.flow').at(-1)).toMatchObject({
+      owner: true,
+      open: true,
+      flow: 'recipe',
+      step: 'retry',
+      chat: GROUP,
+    });
+    expect(run.ready()['/lore']).toMatchObject({ ready: false, why: FLOW_WHY });
+    // Any command of theirs answered as one: free.
+    const lore = await run.group('', '/lore@LoreGameBot', { own: true });
+    await run.group(
+      'LoreGameBot',
+      'Lore - Il Bosco Inventato ⛅️ [B1]\n\nUna storia.\nHai ottenuto un sasso [B1]!',
+      { replyTo: lore }
+    );
+    expect(run.of('loregame.flow').at(-1)).toMatchObject({ owner: true, open: false, step: null });
+    expect(run.read('get', { path: 'owner.flow' })).toBeNull();
+    await run.core.stop();
+  });
+
+  it('applies a replayed one as state, and keeps the flows across a restart', async () => {
+    const d = path.join(dir, 'flow-c');
+    const run = await bootState(d);
+    await run.owner('/generastoria');
+    await run.bot('Inserisci il testo della storia.', { playback: true });
+    expect(run.of('loregame.flow')).toMatchObject([{ open: true, flow: 'story', playback: true }]);
+    expect(run.ready()['/lore']).toMatchObject({ ready: false, why: FLOW_WHY });
+    await run.core.stop();
+    const again = await bootState(d, { at: T0 + 30 * MIN });
+    expect(again.ready()['/lore']).toMatchObject({ ready: false, why: FLOW_WHY });
+    // The parser knew it open: its cancel is news.
+    await again.bot('Operazione annullata.');
+    expect(again.of('loregame.flow')).toMatchObject([
+      { open: false, flow: 'story', step: 'cancel' },
+    ]);
+    expect(again.ready()['/lore']).toMatchObject({ ready: true });
+    await again.core.stop();
+  });
+
+  it('kept by 0.65: no flow open, the owner’s nor any player’s', async () => {
+    const d = path.join(dir, 'flow-065');
+    const run = await bootState(d, { group: true });
+    const bob = await run.group('bob', '/lore');
+    await run.group(
+      'LoreGameBot',
+      'Lore - Il Bosco Inventato ⛅️ [B1]\n\nUna storia.\nHai ottenuto un sasso [B1]!',
+      { replyTo: bob }
+    );
+    await run.core.stop();
+    const docs = path.join(d, 'data', 'instances', 'loregame-state');
+    const kept = JSON.parse(fs.readFileSync(path.join(docs, 'state.json'), 'utf8'));
+    delete kept.state.owner.flow;
+    for (const p of Object.values(kept.state.players) as Record<string, unknown>[])
+      delete p['flow'];
+    fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
+    const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    const migrated = await bootState(d, { group: true });
+    expect(migrated.read('get', { path: 'owner.flow' })).toBeNull();
+    expect(migrated.read('get', { path: 'players.bob.flow' })).toBeNull();
+    await migrated.core.stop();
   });
 });

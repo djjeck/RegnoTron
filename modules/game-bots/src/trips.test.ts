@@ -53,7 +53,7 @@ function state(o: {
   );
   return {
     ...s,
-    owner: { as_of: AT, name: 'alice', id: null },
+    owner: { as_of: AT, name: 'alice', id: null, flow: null },
     inventory: { held: 0, items, listed: o.listed === false ? null : AT },
     players: {
       alice: {

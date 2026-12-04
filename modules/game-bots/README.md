@@ -183,6 +183,22 @@ or gave enters it, its reward and cost move their coins, a guardian made is reco
 and a season made takes its faction's season generators. The moving box opened (`/usa`) is
 `loregame.used`: the box out, what it held in (docs/game-bots.md §5.13, §6).
 
+**Generator flows** (since 0.66.0, #27). While a player is in a `/genera…` flow, the bot takes their
+messages, from any chat, as its input, a command too. `generatorStepOf(message)`
+(`src/generators.ts`, pure, exported for consumers) reads any message of the bot's as a step of a
+flow: `{ flow, flows, step, ends, outcome }` (`flow` the command's kind, none for a format several
+flows share, `flows` those it may be of; `step` one of `prompt`, `picker`, `retry`, `progress`,
+`confirmation`, `refusal`, `cancel`, `outcome`), every template of the exports, each picker's states
+and the older wordings, NFC. `loregame` follows every player's flow (`src/flows.ts`), the player's
+across the chats it reads: it opens at a prompt or a picker answering their `/genera…`, closes at
+its confirmation, an outcome, an ending refusal, a cancel or an answer to any command of theirs that
+is no step, and reopens at a retry answering a message of theirs (a stuck picker). A message
+replying to nothing goes to the flow it can continue (docs/game-bots.md §5.13); one that several
+could is ambiguous, none chosen. It publishes `loregame.flow` (`chat`, `playerName`, `playerId`,
+`owner`, `open`, `flow`, `step`, `message`) only when one opens or closes, and keeps the flows
+across a restart (its store's `flows`), as the bans. The group's edge must deliver every sender, as
+for the bans.
+
 **The recipes.** A player's list of recipes (`/ricetta`), a recipe's answer (`/ricetta <name>`: what
 they lack, and what they hold of what it takes) and a recipe made are published as
 `loregame.recipes`, `loregame.recipe` and `loregame.recipeMade`, each for the player it names. The
@@ -298,9 +314,18 @@ woken by `loregame.health`, sends from the owner's account and tells the state o
 
 It also keeps the **owner's readiness** at @LoreGameBot (the section `readiness`): when each of the
 bot's commands may be played, reduced by the shell from the parser's events, with the owner's ban,
-their `/accumulo` answers, their trainings, any player's shop listing and the bot `down` (every
-command held until its health moves on, since 0.52.0) folded in (`foldReadiness`), which a shell
-player reads before each command (`state.ready`, `state.commands`, `state.bot`).
+their `/accumulo` answers, their trainings, any player's shop listing, the bot `down` (every command
+held until its health moves on, since 0.52.0) and the owner's generator flow folded in
+(`foldReadiness`), which a shell player reads before each command (`state.ready`, `state.commands`,
+`state.bot`).
+
+**Generator flows** (since 0.66.0, #27): each player's `/genera…` flow while open,
+`players.<key>.flow` (`{ flow, since, chat }`, none while closed), the owner's as the state's own,
+`owner.flow`, from `loregame.flow`. **While the owner's is open every @LoreGameBot command is
+held**, as during a ban, with no end (`why`: `the owner is in a /genera… flow`): a `player` bound to
+the state sends nothing, which the bot would take as the flow's input, until the flow closes. A
+stuck picker holds it until a command of the owner's is answered as a command. A replayed flow is
+applied as state, never acted on. The migration to 0.66.0 adds them, none open.
 
 **The season** (`season.since`) starts at the latest reset of the game (since 0.64.0, #28): each
 player's **high-water mark** (`players.<key>.high_water`, the highest ladder step seen at since

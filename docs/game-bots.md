@@ -153,7 +153,8 @@ a ban is read off any reply of the bot:
   shell's `player` asks before each command (`state.ready`), holds every command until the owner's
   ban ends: the state folds the owner's `loregame.ban` in, and lifts it on their `loregame.unban`.
   The player never sends into a ban, and plays again at its end, or when the bot serves the owner
-  again.
+  again. A `/genera…` flow of the owner's holds every command the same way, until it closes (§5.13,
+  since game-bots 0.66.0).
 - **`loregame.ban` and `loregame.unban`** are the parser's events for any player, each when a ban
   starts, changes or ends (a banned player's hundred replies are one `ban`): `loregame-state` keeps
   them (§6). The parser keeps the bans it knows across restarts.
@@ -730,9 +731,9 @@ it: `/generaoggetto`, `/generastoria`, `/generaguardiano`, `/generastagione`, `/
 answered is one of these eight; it answers no other, its players' misspellings and jokes included].
 Each is a conversation of questions (`Inserisci il nome …`, `Seleziona una stagione.`, an emoji, a
 picture, a script), which may end in a refusal (`Non possiedi l'oggetto!`, a name too long or short,
-`L'oggetto esiste già!`, `Devi avere almeno <n> ₭!`, a level or faction not allowed), none read;
-then the bot asks to confirm what it is about to make, replying to the player's command (so it is
-theirs), with a button:
+`L'oggetto esiste già!`, `Devi avere almeno <n> ₭!`, a level or faction not allowed), each a step of
+its flow (below); then the bot asks to confirm what it is about to make, replying to the player's
+command (so it is theirs), with a button:
 
 - `Stai per generare l'oggetto <name>[ per la stagione …]. Sei sicuro?`, `… il guardiano <name>. …`,
   `… la stagione <name>. …`, `Stai per generare una nuova storia che recita: …` (or
@@ -797,6 +798,117 @@ its player wrote it, lines and inner quotes kept. An item made usable is named b
 (`name`), its outcome naming none. **`loregame.used`** carries each box opened: `playerName`,
 `playerId`, `owner`, `item` and `found` (each `item`, `rarity`, `tags`, `level`).
 
+**Every step of every flow** (#27, since game-bots 0.66.0), as `generatorStepOf`
+(`src/generators.ts`) reads the bot's message: its `flow` (the command's kind; none for a format
+several flows share), its `step`, whether it `ends` the flow in the bot's eyes, and whether it is
+the `outcome`. Measured on the exports (from January 2026 to 3 Dec 2026, every season) and two live
+runs of 4 Dec 2026. **Replies to**: _command_, the player's `/genera…`; _message_, the player's last
+message; _nothing_. Buttons are known from the live runs only (an export keeps none): `[A]` is
+`Annulla ❌`, `[A·C]` `Annulla ❌` and `Conferma ✅`. _Older_ marks a wording only earlier exports
+hold, read so that a backfill replays them. Every text is read NFC: `lo script`'s confirmation
+writes `può` with a combining accent.
+
+| Flow               | Step         | Text                                                                                                                                                                                                                                                    | Replies to       | Buttons                                                                                             |
+| ------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------- |
+| every flow         | refusal      | `Non possiedi l'oggetto!` (no generator)                                                                                                                                                                                                                | command          |                                                                                                     |
+| every flow         | refusal      | `Stai calmo maschio...`, the flood guard: the command is never read, and no flow starts or ends                                                                                                                                                         | command          |                                                                                                     |
+| every flow         | refusal      | `Non sei registrato! …` (any command of a player not registered; older)                                                                                                                                                                                 | command          |                                                                                                     |
+| every flow         | refusal      | `Devi avere almeno <n> ₭!` (equipment, recipe: after Conferma)                                                                                                                                                                                          | nothing          |                                                                                                     |
+| every flow         | refusal      | `Devi essere almeno di livello <n>!` (a season, at its command; a story, after Conferma; other commands' answer too)                                                                                                                                    | command, nothing |                                                                                                     |
+| every flow         | cancel       | `Operazione annullata.` (other conversations, `/creaazienda`, end so too)                                                                                                                                                                               | nothing          |                                                                                                     |
+| several            | retry        | `La lunghezza del nome dev'essere superiore a <n> caratteri e inferiore a <n>! Riprova.` (item, guardian, season, equipment, recipe)                                                                                                                    | command          | `[A]`                                                                                               |
+| guardian, season   | retry        | `Non puoi usare emoji nel nome! Riprova.`, `Manda solo emoji! Riprova.`                                                                                                                                                                                 | command          |                                                                                                     |
+| guardian, season   | retry        | `Manda un'immagine valida!`                                                                                                                                                                                                                             | message          | `[A]`                                                                                               |
+| utility, blueprint | retry        | `Troppi oggetti trovati con quel nome (<query>)`, then a line per item (`  - <item> [<code>]`)                                                                                                                                                          | command          |                                                                                                     |
+| item, story        | picker       | `Seleziona una stagione.\nAttualmente selezionata: <place> [<code>].\nPagina <n>/<N>` (`Tutte le stagioni 🌍` for a story; older: no page line, or on one line)                                                                                         | command          | the places, one a row, `✅` the selected; `◀️` `▶️` (`🔒` at an end); a story's `🌍 Tutte`; `[A·C]` |
+| item, story        | retry        | `Usa i bottoni qui sopra per selezionare la stagione.`                                                                                                                                                                                                  | nothing          |                                                                                                     |
+| item               | prompt       | `Inserisci il nome dell'oggetto.`                                                                                                                                                                                                                       | command          | none                                                                                                |
+| item               | retry        | `Manda il nome dell'oggetto!` (older)                                                                                                                                                                                                                   | message          |                                                                                                     |
+| item               | confirmation | `Stai per generare l'oggetto <item> per la stagione <place> [<code>]. Sei sicuro?` (older: no season)                                                                                                                                                   | command          | not logged                                                                                          |
+| item               | refusal      | `Non puoi generare oggetti in questa stagione!`                                                                                                                                                                                                         | command          |                                                                                                     |
+| item               | refusal      | `L'oggetto esiste già!` (after Conferma)                                                                                                                                                                                                                | nothing          | none                                                                                                |
+| item               | outcome      | `La tua idea si materializza... hai generato <item> [<code>]!\n\nHai ottenuto <n>₭!` (older: the place's new requirements after it)                                                                                                                     | nothing          |                                                                                                     |
+| story              | prompt       | `Inserisci il testo della storia.`                                                                                                                                                                                                                      | command          |                                                                                                     |
+| story              | retry        | `La lunghezza della storia dev'essere superiore a <n> caratteri e inferiore a <n>! Riprova.`                                                                                                                                                            | nothing          | `[A]`                                                                                               |
+| story              | prompt       | `Vuoi aggiungere un'immagine alla storia? Manda una foto (max <n>MB).`                                                                                                                                                                                  | command          | `Salta immagine ⏭`                                                                                  |
+| story              | retry        | `Manda una foto o tocca "Salta immagine".`                                                                                                                                                                                                              | nothing          | `Salta immagine ⏭`                                                                                  |
+| story              | confirmation | `Stai per aggiungere una storia per <place> [<code>] che recita: "<text>". Sei sicuro?` (older: `… per la stagione <place> [<code>] …`, `… per tutte le stagioni 🌍 …`, `Stai per generare una storia [<code>] per <faction> …`)                        | command          | `[A·C]`                                                                                             |
+| story              | refusal      | `Non puoi generare storie in questa stagione!`                                                                                                                                                                                                          | command          |                                                                                                     |
+| story              | outcome      | `La tua idea si materializza... hai generato una nuova storia [<code>] per <faction>!\n\nHai ottenuto <n>₭!` (or `[🌍] per tutte le stagioni 🌍`; older: no faction)                                                                                    | nothing          |                                                                                                     |
+| guardian           | prompt       | `Inserisci il nome del guardiano senza emoji.`, `Inserisci l'emoji del guardiano.`, `Manda un'immagine per il guardiano (massimo <n>MB).`                                                                                                               | command          |                                                                                                     |
+| guardian           | retry        | `Manda il nome del guardiano!` (older)                                                                                                                                                                                                                  | message          |                                                                                                     |
+| guardian           | refusal      | `Non puoi generare un guardiano per questa fazione!` (older)                                                                                                                                                                                            | command          |                                                                                                     |
+| guardian           | confirmation | `Stai per generare il guardiano <name> <emoji>. Sei sicuro?`, a photo with this caption                                                                                                                                                                 | command          | `[A·C]`                                                                                             |
+| guardian           | outcome      | `La tua idea si materializza... hai generato il guardiano <name> <emoji> [L<n>]!\n\nHai ottenuto <n>₭!`                                                                                                                                                 | nothing          |                                                                                                     |
+| season             | refusal      | `Puoi generare una nuova stagione solo da [<code>]!`, `Non puoi generare una stagione per questa fazione!`                                                                                                                                              | command          |                                                                                                     |
+| season             | prompt       | `Inserisci il nome della stagione senza emoji.`, `Inserisci l'emoji della stagione.`, `Manda un'immagine per la stagione (massimo <n>MB).`                                                                                                              | command          |                                                                                                     |
+| season             | confirmation | `Stai per generare la stagione <name> <emoji>. Sei sicuro?`                                                                                                                                                                                             | command          |                                                                                                     |
+| season             | outcome      | `La tua idea si materializza... hai generato la stagione <name> <emoji> [<code>]!\n\nHai ottenuto <n>₭!\n\nTutti i generatori di stagione de <faction> sono stati rimossi!`                                                                             | nothing          |                                                                                                     |
+| utility            | prompt       | `Inserisci il nome dell'oggetto che vuoi rendere usabile.` (older: `… dell'oggetto da te creato che …`)                                                                                                                                                 | command          |                                                                                                     |
+| utility            | retry        | `Non è stato trovato nessun oggetto non usabile con questo nome. Riprova.` (older: `… da te creato …`)                                                                                                                                                  | command          | `[A]`                                                                                               |
+| utility            | prompt       | `Manda un messaggio, una foto, un file audio o dello script TypeScript. Verrà fatta una prova di esecuzione senza argomenti solo per gli script.` (older: `Manda il file audio o dello script …`, `Manda il file dello script …`, `… senza argomenti.`) | command          |                                                                                                     |
+| utility            | retry        | `Manda il file dello script in formato .ts!`, `… in formato .ts o un file audio!` (older)                                                                                                                                                               | message          |                                                                                                     |
+| utility            | retry        | `Errore durante la compilazione dello script, riprova: <error>`, `Il file supera la dimensione massima [di caricamento ]di <n>MB! Riprova.`                                                                                                             | command          |                                                                                                     |
+| utility            | progress     | `Elaborazione del file in corso...`                                                                                                                                                                                                                     | command          |                                                                                                     |
+| utility            | progress     | `Script compilato con successo! Di seguito il risultato di esecuzione: <output>`                                                                                                                                                                        | nothing          |                                                                                                     |
+| utility            | confirmation | `Stai per rendere usabile l'oggetto <item>. Questa operazione non può essere annullata e <what> non potrà più essere modificat<o/a>. Sei sicuro?`, `<what>` what was sent: `il messaggio`, `l'audio`, `lo script`, `la GIF`, `l'immagine`               | command          | `[A·C]`                                                                                             |
+| utility            | outcome      | `Oggetto reso usabile con successo!`, `Script installato con successo!`                                                                                                                                                                                 | nothing          |                                                                                                     |
+| equipment          | prompt       | `Inserisci il nome dell'equipaggiamento.`                                                                                                                                                                                                               | command          |                                                                                                     |
+| equipment          | confirmation | `Stai per assemblare l'equipaggiamento <name>. L'assemblaggio consuma il generatore e <n>₭. Sei sicuro?`                                                                                                                                                | command          | `[A·C]`                                                                                             |
+| equipment          | outcome      | `Il tuo equipaggiamento prende forma... hai assemblato e ottenuto 1x <item> (<stats>) [<code>] [equipaggiabile <slot>]!`                                                                                                                                | nothing          |                                                                                                     |
+| blueprint          | prompt       | `Inserisci il nome dell'equipaggiamento assemblato da duplicare.`                                                                                                                                                                                       | command          |                                                                                                     |
+| blueprint          | retry        | `Non hai nessun oggetto con questo nome nel tuo inventario. Riprova.`, `L'oggetto non è equipaggiabile! Riprova.`                                                                                                                                       | command          | `[A]`                                                                                               |
+| blueprint          | confirmation | `Stai per duplicare l'equipaggiamento <item> (<stats>) [<code>] [equipaggiabile <slot>] dal tuo inventario. Il blueprint verra' consumato. Sei sicuro?` (older: `… un equipaggiamento assemblato …`)                                                    | command          | `[A·C]`                                                                                             |
+| blueprint          | outcome      | `Hai duplicato <item> (<stats>) [<code>] [equipaggiabile <slot>]!`                                                                                                                                                                                      | nothing          |                                                                                                     |
+| recipe             |              | §5.14                                                                                                                                                                                                                                                   |                  |                                                                                                     |
+
+The season picker is one message edited in place: each `▶️` or `◀️` an edit (`Pagina n/N`), a place
+tapped an edit moving the `✅` and `Attualmente selezionata`, Conferma an edit of the same text with
+its buttons removed; then the next step is a message of its own. An export keeps its last text
+alone. While a flow waits for text **the bot takes the player's next message as its input, a command
+too** (`/usa` sent at `/generautilizzo`'s content prompt is its content), **from any chat**: a flow
+is the player's, not the chat's, and one started in private shows its refusals in the group, and the
+reverse. And the bot is buggy: **a picker sometimes stays stuck**, `Usa i bottoni qui sopra …`
+answering every message of its player's, in any chat, after its cancel, its outcome or a fresh flow,
+for minutes to 62 hours (a restart of the bot cleared two at once; others stopped with no visible
+cause).
+
+**The parser follows every player's flow** (`src/flows.ts`, since 0.66.0), the player's across every
+chat the account reads, by time:
+
+- **It opens** when the bot answers the player's `/genera…` with a prompt or a picker (the recipe's
+  picker replies to nothing: it is that of the player whose `/generaricetta` waits for its answer in
+  that chat, within 30 minutes).
+- **It closes** on the confirmation (from then on the bot answers their commands as commands: a
+  confirmation left unanswered is simply left [M: 28 left, the player's next commands answered
+  normally]), an outcome, an ending refusal, `Operazione annullata.`, or an answer to any command of
+  theirs that is no step of a flow (direct proof they are free).
+- **It reopens** when the bot answers a message of theirs with a retry (`… Riprova.`,
+  `Usa i bottoni qui sopra …`, `Manda …`): a stuck picker, whatever the bot did before. A flow
+  reopened by a refusal several flows share keeps the flow the player had last.
+- A message of the bot's replying to a player's message is theirs; in private, the owner's. **One
+  replying to nothing**, in the group, goes to the flow it can continue: a retry to the player who
+  wrote in that chat in the 10 seconds before (theirs, if one of those who wrote has an open flow it
+  fits; else the one who wrote, reopened); a picker to the player whose `/genera…` of its flow waits
+  there, else to the flow at its picker there; a cancel to the flow open or confirmed there; an
+  outcome or a refusal after the button to the flow confirmed there, two told apart by the name
+  their confirmation gave; each within 30 minutes of the flow's last step. **One that several flows
+  could continue is ambiguous**: none is chosen, and the Flows check counts it (`tools/lore-check`).
+- **`loregame.flow`** is published for any player, only when their flow opens or closes, never at
+  each step, as the bans are: `chat` (the bot's message's), `playerName`, `playerId`, `owner`,
+  `open`, `flow` (`item`, `story`, `guardian`, `season`, `utility`, `equipment`, `blueprint`,
+  `recipe`; none when a shared refusal reopened a flow never known), `step` (the step that opened or
+  closed it; none for an answer to a command that is no step), `message` (the bot's message's id)
+  and `playback`. The parser keeps the flows across a restart (its store's `flows`), as it keeps the
+  bans; `loregame-state` keeps them and holds the owner's commands while theirs is open (§6).
+
+Over the exports (`npm run lore-check`, every season, measured on 4 Dec 2026), the **Flows** check
+reads every message of the bot's in a `/genera…` conversation: 1,207 `/genera…` commands, 4,594
+messages of their conversations, **none unrecognised** (and one JavaScript error the bot leaked
+answering a flow's input), 105 replying to nothing that two flows or more could continue (ambiguous:
+77 of them a recipe picker's refusal), 1,112 flows opened (the owner's 93) and 1,083 closed (813 by
+their confirmation, 162 cancelled, 103 by an answer to a command, 5 by a refusal).
+
 ### 5.14 The recipes
 
 A recipe takes items and gives one. Each answer names its player (`@<username>`), and replies to
@@ -827,11 +939,12 @@ Scrivi /ricetta <nome ricetta> per vedere quali oggetti ti mancano per una certa
   takes, each with its count, a story (`e …`), and `Ottieni: <item> [<rarity>]!`. It costs nothing
   and names no recipe [M: 7 of 7]. A recipe can be made again (one player made one twice in six
   seconds). `/generaricetta` creates a recipe (read since game-bots 0.62.0, #24): an ingredient
-  menu, edited in place as its buttons are pressed (ending `Ingredienti confermati (n/7).`, not
-  read), three prompts (the product's name, the recipe's, its description), then a **preview**
-  replying to the command, which may be edited too: `/ricetta <name>`, then a recipe made's shape
-  (`@<p>, prendi in mano:`, the ingredients, the description `e …`, `Ottieni: 1x <product> [L<n>]!`)
-  and `Costo: <c>₭` (always 5·n·(n+1) for n ingredients [M]). Its **ending**:
+  menu, edited in place as its buttons are pressed (ending `Ingredienti confermati (n/7).`, a step
+  of its flow since 0.66.0, below), three prompts (the product's name, the recipe's, its
+  description), then a **preview** replying to the command, which may be edited too:
+  `/ricetta <name>`, then a recipe made's shape (`@<p>, prendi in mano:`, the ingredients, the
+  description `e …`, `Ottieni: 1x <product> [L<n>]!`) and `Costo: <c>₭` (always 5·n·(n+1) for n
+  ingredients [M]). Its **ending**:
   `La tua idea si materializza... hai creato la ricetta <name>! Hai consumato <c>₭.`, or
   `Devi avere almeno <c> ₭!`, a cancellation, or nothing (its buttons expired). The parser keeps
   each chat's previews, the last version of each, and at an ending of the same name and cost within
@@ -839,6 +952,26 @@ Scrivi /ricetta <nome ricetta> per vedere quali oggetti ti mancano per una certa
   description, `gained` the product, `used` the ingredients, `cost`), by the preview's `@<p>`: never
   by whoever answered the prompts, which in the group the bot sometimes took from another player. A
   recipe made later recites its description exactly (§6.6).
+
+**`/generaricetta`'s steps** (#27, since game-bots 0.66.0), as §5.13 reads every flow's (its flow
+rules there; the shared refusals and the cancel too):
+
+| Step         | Text                                                                                                                                                                                                                                                              | Replies to | Buttons                                                                                                                                                                            |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| picker       | `Seleziona ingredienti per la ricetta`, `Filtro attivo: <filter>` (since 29 Nov 2026), `Selezionati: <n>/7 (minimo 3)`, then `Ingredienti selezionati (per tier):` and a `▫️ <item>` line each, `⚠️ Limite massimo di oggetti [L<n>] raggiunto`, `Pagina <n>/<N>` | nothing    | up to 8 items, `▫️ <item>` (`✅` once selected, a long name cut at `...`), `◀️` `▶️` (`🔒` at an end), `Filtra livello 🔍`, `Conferma ingredienti ✅` (once 3 are selected), `[A]` |
+| picker       | `Ingredienti confermati (<n>/7).`: the picker's edit at `Conferma ingredienti ✅`, its buttons removed (an export keeps it as the picker's text)                                                                                                                  | nothing    | none                                                                                                                                                                               |
+| retry        | `Usa i bottoni qui sopra per selezionare gli ingredienti.` (a stuck picker's, in any chat)                                                                                                                                                                        | nothing    |                                                                                                                                                                                    |
+| prompt       | `Inserisci il nome dell'oggetto che verrà creato.`                                                                                                                                                                                                                | command    |                                                                                                                                                                                    |
+| retry        | `La lunghezza del nome dev'essere superiore a <n> caratteri e inferiore a <n>! Riprova.`                                                                                                                                                                          | command    | `[A]`                                                                                                                                                                              |
+| prompt       | `Inserisci il nome della ricetta.`                                                                                                                                                                                                                                | command    |                                                                                                                                                                                    |
+| retry        | `Manda il nome della ricetta!`                                                                                                                                                                                                                                    | nothing    |                                                                                                                                                                                    |
+| prompt       | `Inserisci la descrizione della ricetta.`                                                                                                                                                                                                                         | command    |                                                                                                                                                                                    |
+| retry        | `La lunghezza della descrizione dev'essere tra <n> e <n> caratteri! Riprova.`                                                                                                                                                                                     | command    | `[A]`                                                                                                                                                                              |
+| confirmation | its preview: `/ricetta <name>`, `@<username>, prendi in mano:`, `- <item> x<n>` a line, `e <description>`, `Ottieni: 1x <item> [<code>]!`, `Costo: <n>₭`                                                                                                          | command    | `[A·C]`                                                                                                                                                                            |
+| refusal      | `Devi avere almeno <n> ₭!` (after Conferma)                                                                                                                                                                                                                       | nothing    |                                                                                                                                                                                    |
+| outcome      | `La tua idea si materializza... hai creato la ricetta <name>! Hai consumato <n>₭.`                                                                                                                                                                                | nothing    |                                                                                                                                                                                    |
+
+The picker's `Filtra livello 🔍` states are not known yet (the live check after 0.66.0 will tell).
 
 Over the exports, `npm run lore-check` reads all 53 lists, 34 answers and 7 recipes made; the game
 had 4 recipes, and each one made is known by the items it took. **`loregame.recipes`** carries a
@@ -955,6 +1088,17 @@ It is a floor, not the truth, while the turns are all it reads:
   `state.bans()` every one; `loregame-state.banned` and `loregame-state.unbanned` announce each
   change, for any player, from live news alone. The owner's ban holds every command of the readiness
   (§5.1): a ban is the account's, whatever the command.
+- **Generator flows** (§5.13, #27, since game-bots 0.66.0): each player's `/genera…` flow while
+  open, as `loregame.flow` tells it, in their record (`players.<key>.flow`: `flow`, its command's
+  kind or none; `since`, when it opened; `chat`, where; none while closed), and the owner's as the
+  state's own, `owner.flow`. **While the owner's is open, every command of the readiness is held**
+  (`why`: `the owner is in a /genera… flow`), with no end, through the same hold as a ban: a shell
+  `player` bound to the state sends nothing, which the bot would take as the flow's input, until the
+  flow closes, then plays again. A stuck picker holds it as long as the bot keeps refusing (nearly
+  17 hours, the longest the owner's exports show), until a command of the owner's is answered as a
+  command. A flow replayed (`playback`) is applied as state, the hold included, never acted on. The
+  migration to 0.66.0 adds them, none open: no event of the log before it is a flow's, so nothing is
+  rebuilt.
 - **The accumulo** (§5.2): the turns taken since it was last emptied (`count`), counted here, and
   the bot's own word on it. `count` is an estimate, `exact` once the bot's counter or a use has set
   it, and not charged below the level the bot's gate names. **`ready` is the bot's word alone**: a
@@ -1379,7 +1523,10 @@ that reads more reaches the past too.
   published over the exports, from the season's start, with each exported chat's span (its first and
   last message's times), the game-bots version that read them, and a format (1). Chats are named as
   the account names them live (an HTML export's groups by `--chat`), and players by the usernames a
-  copy of the live state knows by their ids.
+  copy of the live state knows by their ids. **A generator's flow is left out** (`loregame.flow`,
+  since game-bots 0.66.0, §5.13): it is the live parser's, which keeps those it follows in its
+  store, and one the exports left open, the live parser knowing it closed, would hold the owner's
+  commands with nothing to lift it; the rebuilt state takes the flows from its live log alone.
 - **The season's start** (since game-bots 0.64.0, #28) is the **latest reset in the exports**
   (`loregame.reset`, §5.9): every event before it is left out, and the history's `since` is the
   reset's time. Exports with no reset (a later range) give `since: null`, and every event is kept.

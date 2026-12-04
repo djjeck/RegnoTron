@@ -126,6 +126,22 @@ describe('a history from exports', () => {
     expect(h.events.map((e) => e.type)).toContain('loregame.sent');
   });
 
+  it('leaves out the generators’ flows: the live parser’s alone (#27)', async () => {
+    const inbounds = [
+      msg('1', '@LoreGameBot', T, { own: true, text: '/generaoggetto' }),
+      msg('2', '@LoreGameBot', T + 1000, {
+        senderUsername: 'LoreGameBot',
+        text: "Inserisci il nome dell'oggetto.",
+        replyTo: '1',
+      }),
+    ];
+    const run = await replayLore(inbounds, { self: 'alice' });
+    const events = run.steps.map((s) => s.event);
+    expect(events.map((e) => e.type)).toContain('loregame.flow');
+    const h = historyOf(events, inbounds, { version: '0.66.0', made: 'now' });
+    expect(h.events.map((e) => e.type)).not.toContain('loregame.flow');
+  });
+
   it('names each person by their id too, as the live account’s directory would', () => {
     const people = peopleOf([
       msg('1', 'Il Lobby', T + MIN, { senderUsername: 'Bob', senderId: '2001' }),

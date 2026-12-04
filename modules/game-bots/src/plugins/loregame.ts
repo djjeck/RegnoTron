@@ -73,6 +73,12 @@
  *   `loregame.ban` and `loregame.unban` when one starts, changes or ends, `loregame-state` keeps
  *   them, and holds every command of the owner's readiness while the owner is banned, so that the
  *   shell's player, which asks the state before each command, sends nothing.
+ *
+ * **Generator flows** (docs/game-bots.md §5.13, #27): while a player is in a `/genera…` flow the bot
+ * takes their messages, from any chat, as its input, a command too. The parser follows every
+ * player's (`src/flows.ts`), across the chats it reads, and publishes `loregame.flow` when one opens
+ * or closes, never at each step; it keeps them across restarts, as the bans. `loregame-state` holds
+ * every command of the owner's readiness while the owner's is open, as during a ban.
  */
 import { type Inbound, type Plugin } from '@megabottron1999/core';
 import {
@@ -95,6 +101,7 @@ import {
 import { type PlayerAnswer } from '#src/answer-watch.ts';
 import { BanWatch, type Heard } from '#src/bans.ts';
 import { parseEquip } from '#src/equipment.ts';
+import { type Flow, FlowWatch } from '#src/flows.ts';
 import { BOX, GenerationWatch, parseBox } from '#src/generators.ts';
 import { GiftWatch, type PlayerGift } from '#src/gifts.ts';
 import { type Health, HEALTH_STATES, type HealthKept, HealthWatch } from '#src/health.ts';
@@ -226,6 +233,13 @@ export const RESET_EVENT = `${LOREGAME_PARSER}.reset`;
 export const RESET_DONE = 'Reset completato!';
 /** The store's document of the bans it knows. */
 const BANS_DOC = 'bans';
+/**
+ * The event of a player's generator flow opened or closed (§5.13, #27): while the owner's is open,
+ * `loregame-state` holds every command.
+ */
+export const FLOW_EVENT = `${LOREGAME_PARSER}.flow`;
+/** The store's document of the players' flows it follows, kept across a restart. */
+const FLOWS_DOC = 'flows';
 
 /** A ban, as an answer to a command other than the turn: nothing spent, every command held. */
 const bannedReading = (until: number): TurnReading => ({
@@ -883,6 +897,37 @@ const playerTurnEvent = z
 const playerAccumuloEvent = accumuloEvent
   .extend({ ...named, owner: z.boolean().describe('The player is the owner of the account') })
   .describe("How @LoreGameBot answered a player's /accumulo: any player's the account reads");
+const flowEvent = z
+  .object({
+    chat: z.string().describe('The chat of the message that opened or closed it'),
+    ...named,
+    owner: z.boolean().describe('The player is the owner of the account'),
+    open: z.boolean().describe('Opened (or reopened), or closed'),
+    flow: z
+      .enum(['item', 'story', 'guardian', 'season', 'utility', 'equipment', 'blueprint', 'recipe'])
+      .nullable()
+      .describe('Its command: /generaoggetto … /generaricetta; none if not known'),
+    step: z
+      .enum([
+        'prompt',
+        'picker',
+        'retry',
+        'progress',
+        'confirmation',
+        'refusal',
+        'cancel',
+        'outcome',
+      ])
+      .nullable()
+      .describe(
+        "The bot's step that opened or closed it; none for an answer to a command that is no step"
+      ),
+    message: z.string().nullable().describe("The bot's message's id in its chat, if known"),
+    playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
+  })
+  .describe(
+    "A player's /genera… flow opened or closed (#27): while open, the bot takes their messages as its input"
+  );
 const resetEvent = z
   .object({
     chat: z.string(),
@@ -967,6 +1012,7 @@ export const loregamePlugin: Plugin = {
       [RECIPE_EVENT]: recipeEvent,
       [RECIPE_MADE_EVENT]: recipeMadeEvent,
       [RESET_EVENT]: resetEvent,
+      [FLOW_EVENT]: flowEvent,
     },
     // The ban comes first: any other outcome of a turn is an `ok`.
     answers: [
@@ -1037,6 +1083,8 @@ export const loregamePlugin: Plugin = {
       LOREGAMEBOT,
       ctx.store.read<{ bans: [string, number][] }>(BANS_DOC)?.bans
     );
+    const keptFlows = ctx.store.read<{ flows?: unknown }>(FLOWS_DOC)?.flows;
+    const flows = new FlowWatch(LOREGAMEBOT, Array.isArray(keptFlows) ? (keptFlows as Flow[]) : []);
     const asked = new AccumuloWatch(LOREGAMEBOT);
     const players = new PlayerWatch(LOREGAMEBOT);
     // The bot's health (§5.16): fed what is heard live and the sends, ticked while a silence may
@@ -1357,6 +1405,11 @@ export const loregamePlugin: Plugin = {
           );
         ctx.store.write(BANS_DOC, { bans: watch.entries() });
       }
+      // Every player's generator flow (§5.13, #27): published when it opens or closes.
+      const flow = flows.hear(m, chat.self());
+      if (flow.changed === true) ctx.store.write(FLOWS_DOC, { flows: flows.kept() });
+      if (flow.news !== undefined)
+        publish(FLOW_EVENT, { chat: m.chat, ...flow.news, message: m.id ?? null, ...old }, m.time);
       const self = chat.self();
       const turn = players.hear(m, self);
       if (turn !== undefined) publish(PLAYER_TURN_EVENT, { chat: m.chat, ...turn, ...old }, m.time);
@@ -1601,6 +1654,7 @@ export const loregamePlugin: Plugin = {
             changed(health.sent(sent));
             asked.sent(sent);
             trained.sent(sent);
+            flows.sent(sent, chat.self());
             gifts.sent(sent);
             for (const w of [marketAsked, invests, cashouts]) w.sent(sent);
             // An answer heard before its send was told (#16): paired now.

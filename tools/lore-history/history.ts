@@ -13,10 +13,18 @@
  */
 import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { type History, HISTORY_FORMAT } from '@regnotron/game-bots/history.ts';
-import { RESET_EVENT } from '@regnotron/game-bots/plugins/loregame.ts';
+import { FLOW_EVENT, RESET_EVENT } from '@regnotron/game-bots/plugins/loregame.ts';
 
 /** The parser's events, as the replay recorded them. */
 const PARSER = /^loregame\./u;
+
+/**
+ * Whether a history keeps `e`: every event of the parser's but a generator's flow (#27). A flow is
+ * the live parser's, which keeps the ones it follows in its store: one the exports leave open, which
+ * the live parser knows closed (or never saw), would hold the owner's commands with nothing to lift
+ * it; the live log alone tells the state the flows.
+ */
+const historical = (e: BusEvent): boolean => PARSER.test(e.type) && e.type !== FLOW_EVENT;
 
 /**
  * The season's start in `events` (#28): the latest reset of the game the parser read
@@ -64,7 +72,7 @@ export function historyOf(
     since: since === undefined ? null : new Date(since).toISOString(),
     chats,
     events: events
-      .filter((e) => PARSER.test(e.type) && kept(e.t))
+      .filter((e) => historical(e) && kept(e.t))
       .map(({ instance: _, ...e }) => withIds(e as BusEvent, ids)),
   };
 }
