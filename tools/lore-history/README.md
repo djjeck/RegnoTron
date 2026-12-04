@@ -16,7 +16,7 @@ it; the state takes the flows from its live log alone.
 npm run lore-history -- <export folder>… --owner "<your display name>" --username <your username> \
   --bot "<the bot's display name>" --out history.json \
   [--time-zone Europe/Rome] [--chat "<a group's title>=<its chat id>"]… \
-  [--state <a copy of the node's state.json>] [--people <a copy of the account's people.json>]
+  [--people <a copy of the account's people.json>]
 ```
 
 - **The arguments** are lore-check's but `--since`, and `--out`, the file written. Export the
@@ -36,19 +36,19 @@ npm run lore-history -- <export folder>… --owner "<your display name>" --usern
   does. An HTML export names it by its title: give its id with `--chat` (repeatable), or its events
   are kept under the title, a chat the live log never names, and the log's events of it are kept
   too. The private chat with the bot is `@LoreGameBot`, as live.
-- **Players, as the live state names them:** an export gives each sender's id and display name,
+- **Players, as the live account names them:** an export gives each sender's id and display name,
   never a username. With `--people` (a copy of the account's people directory, `telegram-user`'s
   `people.json`, MegaBotTron1999's D167), each sender it knows is named by their current username;
-  with `--state` (a copy of the node's `state.json`), each player the live state knows by their id,
-  by the username it knows (the directory's first); the others by their display name. A player the
-  bot names by a username no message of the exports gives an id of takes the id those usernames give
-  it; one none gives is kept by that name, as live. The state keys players by id (§6.3), so a
-  display name is only what it shows until a username is heard.
-- **Each person by their id, as live:** the live account keeps a people directory (MegaBotTron1999's
-  D167), so the live parser names each player by their id too. The replay's account keeps none, so
-  the tool gives each event's players (and a gift's receiver, a company's leader and members) the id
-  the exports give the sender of that name, the latest heard; the owner's, their own messages'.
-  Without it the state would key them by name, apart from their live entries.
+  the others by their display name. A player the bot names by a username no message of the exports
+  gives an id of takes the id the directory gives it; one none gives is kept by that username alone,
+  as live. Since game-bots 0.67.0 the state keeps no username beside an id, so `--state` is gone:
+  the directory is the one source of usernames.
+- **Each person by reference, as live** (docs/game-bots.md §6.3, game-bots 0.67.0): the live account
+  keeps a people directory, so the live parser names each player it knows by their id alone. The
+  replay's account knows fewer, so the tool names each event's player (and a gift's receiver, a
+  company's leader and members) known by username alone by the id the exports give the sender of
+  that name instead, the latest heard, else the directory's; the owner's, their own messages'.
+  Without it the state would keep them by username, apart from their live entries.
 - **The time zone** (`--time-zone`, the one a macOS export was made in) decides each message's time,
   so each event's, and so where it falls among the log's.
 - **What it prints:** the events by type, and each chat's span: its first and last message's times.

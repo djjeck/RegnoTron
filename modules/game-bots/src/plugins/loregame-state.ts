@@ -28,7 +28,7 @@
  *   `loregame-state.accumuloReady`, `accumuloUsed` and `accumuloDrift` announce each change from
  *   live news.
  * - **The players** (`state.player({ name })`): every player's turns the account reads, the
- *   owner's included, kept by username: their name and level in the game, their turns seen, those a
+ *   owner's included, kept by reference (their id, else their username alone): their name and level in the game, their turns seen, those a
  *   "too soon" told of (played in their private chat, which the account does not read), their rest,
  *   their accumulo, their trainings, their XP and level-ups, their last profile
  *   (`state.profile({ player?, stat? })`: whole, or one stat by its dotted path), and their stats
@@ -101,6 +101,13 @@
  *   open (`players.<key>.flow`, the owner's `owner.flow`: `{ flow, since, chat }`, or none), and
  *   the owner's holds every command of the readiness until it closes, as a ban does. Added, none
  *   open, by the migration to 0.66.0.
+ * - **People by reference** (game-bots 0.67.0, src/player-ref.ts, docs/game-bots.md §6.3): every
+ *   person the state keeps and announces is `{ id }` or `{ username }`, never both. Before applying
+ *   an event that names an id, the node hands the reducer `loregame.identified` (the people
+ *   directory's username for it, once a run), so that what is kept by that username alone moves to
+ *   the id; a query that names a username asks by the id the directory gives it (`resolvedWho`),
+ *   unless the state still keeps that player by the username. The migration to 0.67.0 translates
+ *   the state kept (`withPlayerRefs`).
  * - **Its events:** `loregame-state.banned` (a player's ban set or changed, with its end and
  *   whether they are the owner) and `loregame-state.unbanned` (ended: `lifted`, as the bot served
  *   them again, or `expired`), each for any player, from live news alone (not history).
@@ -126,12 +133,18 @@ import {
   type LogTail,
   type MediaResult,
   mediaResultSchema,
+  type PeopleReader,
   type Plugin,
   type PluginContext,
   sniffMime,
 } from '@megabottron1999/core';
 import { type ReadinessState } from '@megabottron1999/turns/readiness.ts';
-import { STATE_DOC, statePlugin } from '@megabottron1999/turns/state-plugin.ts';
+import {
+  STATE_DOC,
+  statePlugin,
+  type StateQuery,
+  type StateSpec,
+} from '@megabottron1999/turns/state-plugin.ts';
 import { z } from 'zod';
 import { ACCUMULO } from '#src/accumulo.ts';
 import { companiesFromNames, type CompanyPage, type Gone, idOf, purged } from '#src/companies.ts';
@@ -164,6 +177,7 @@ import {
   held,
   highWaterOf,
   holdersOf,
+  IDENTIFIED_EVENT,
   initialAccumulo,
   initialHealth,
   initialInventory,
@@ -175,6 +189,8 @@ import {
   initialXp,
   inventoryOfPlayer,
   investmentsOf,
+  isOwner,
+  keyIn,
   LORE_READINESS,
   LOREGAME_STATE,
   type LoreState,
@@ -211,6 +227,7 @@ import {
   sightOf,
   wantsPicture,
 } from '#src/media.ts';
+import { isId, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 import { LOREGAME_PARSER, REQUIREMENTS_EVENT, RESET_EVENT } from '#src/plugins/loregame.ts';
 import { reachOf } from '#src/reach.ts';
 import { statsOf } from '#src/stats.ts';
@@ -225,1073 +242,1271 @@ interface Store {
 /** Every item the owner holds, with its count: kept until the state changes (`src/kept.ts`). */
 const heldKept = keptByState((s: LoreState, _: undefined) => held(s));
 
+/** The state's queries (MegaBotTron1999's D227): each on the live state, its answer copied. */
+const QUERIES: Record<string, StateQuery<Kept>> = {
+  discoveries: {
+    help: "Who discovered what this season (#22), the earliest first: each item's first drop for anyone, first sighting in an inventory, or first craft, first purchase (the buyer), or first gift (the giver); each recipe's first craft, the item it gave and its story; of a kind, at or after a time, by a discoverer (username or id)",
+    input: z.object({
+      kind: z.enum(['item', 'recipe']).optional(),
+      since: z.string().optional().describe('At or after (ISO)'),
+      player: z.string().optional().describe('The discoverer: their id, or username in any case'),
+    }),
+    output: z.array(z.looseObject({ kind: z.string(), name: z.string(), at: z.string() })),
+    run: keptByState((s: LoreState, input: Parameters<typeof discoveriesView>[1]) =>
+      discoveriesView(s, input)
+    ),
+  },
+  discovery: {
+    help: "One discovery (#22): an item's by its exact name, a recipe's by its name (else the item it gave's); none if not discovered this season",
+    input: z.object({ kind: z.enum(['item', 'recipe']), name: z.string() }),
+    output: z.looseObject({ kind: z.string(), name: z.string(), at: z.string() }).nullable(),
+    run: keptByState((s: LoreState, input: Parameters<typeof discoveryOf>[1]) =>
+      discoveryOf(s, input)
+    ),
+  },
+  creations: {
+    help: 'Who created what this season (#20), the earliest first: each thing a generator made, its kind, name or story text, code, when, and its author; by a player (username or id), a kind, an exact name or story text, made since a time',
+    input: z.object({
+      player: z.string().optional(),
+      kind: z.enum(CREATION_KINDS).optional(),
+      name: z.string().optional().describe('Its exact name, emoji and all'),
+      text: z.string().optional().describe("A story's exact text"),
+      since: z.string().optional().describe('Made at or after (ISO)'),
+    }),
+    output: z.array(z.looseObject({ id: z.string(), kind: z.string() })),
+    run: keptByState((s: LoreState, input: Parameters<typeof creationsOf>[1]) =>
+      creationsOf(s, input)
+    ),
+  },
+  creation: {
+    help: "One creation (#20): by its id, or the season's earliest of a kind by its exact name or a story's text; none if not known (its author unknown)",
+    input: z.object({
+      id: z.string().optional(),
+      kind: z.enum(CREATION_KINDS).optional(),
+      name: z.string().optional(),
+      text: z.string().optional(),
+    }),
+    output: z.looseObject({ id: z.string(), kind: z.string() }).nullable(),
+    run: keptByState((s: LoreState, input: Parameters<typeof creationOf>[1]) =>
+      creationOf(s, input)
+    ),
+  },
+  ban: {
+    help: "A player's ban (the owner's unless named), when it ends: none if the state holds none; it may have ended by now",
+    input: z.object({ player: z.string().optional() }),
+    output: z.object({ until: z.string().nullable(), since: z.string() }).nullable(),
+    run: keptByState((s: LoreState, input: { player?: string }) => banOf(s, input.player)),
+  },
+  accumulo: {
+    help: "The owner's accumulo: the turns counted, the bot's word that it is full (`ready`), and where the two disagreed",
+    output: z.looseObject({
+      as_of: z.string().nullable(),
+      count: z.number(),
+      exact: z.boolean(),
+      max: z.number().nullable(),
+      ready: z.boolean(),
+      used_at: z.string().nullable(),
+      locked: z.number().nullable(),
+      drift: z.array(z.looseObject({ kind: z.string(), at: z.string() })),
+    }),
+    run: (s): Accumulo => accumuloOf(s),
+  },
+  mark: {
+    help: "A player's high-water mark as of a time this season (the owner's unless named, by username or id): the highest ladder step they had been seen at by then, its code, and since when they held it; now without `at`; none before any",
+    input: z.object({
+      name: z.string().optional(),
+      at: z
+        .union([z.string(), z.number()])
+        .optional()
+        .describe('When: an ISO time or ms; now without it'),
+    }),
+    output: z.object({ step: z.number(), code: z.string(), since: z.string() }).nullable(),
+    run: keptByState((s: LoreState, input: { name?: string; at?: string | number }) => {
+      const p = input.name === undefined ? playerOf(s, ownerKey(s) ?? '') : playerOf(s, input.name);
+      const at = typeof input.at === 'string' ? Date.parse(input.at) : input.at;
+      return p === null ? null : markAt(p.steps_seen, s.season.since, at);
+    }),
+  },
+  player: {
+    help: 'A player as the turns and answers the account reads tell (by username or id): their name and level in the game, their turns seen and unseen, their rest, their accumulo, their trainings, the XP seen and their level-ups; none if never heard of',
+    input: z.object({ name: z.string() }),
+    output: z.looseObject({ turns: z.number(), unseen: z.number() }).nullable(),
+    run: keptByState((s: LoreState, input: { name: string }) => playerOf(s, input.name)),
+  },
+  stat: {
+    help: "A player's stat now (the owner's unless named), by its dotted path (xp, level, episode, coins, location, skills.Stoccaggio): its value, whether every change since their last profile was seen, and when it changed; none before a profile",
+    input: z.object({ player: z.string().optional(), stat: z.string() }),
+    output: z.object({ value: z.unknown(), exact: z.boolean(), as_of: z.string() }).nullable(),
+    run: keptByState((s: LoreState, input: { player?: string; stat: string }) =>
+      statOf(s, input.stat, input.player)
+    ),
+  },
+  profile: {
+    help: "A player's last profile (/info), the owner's unless named: whole, or one stat by its dotted path (level, xp, coins, skills.Stoccaggio, equipment.weapon.level); none if not known",
+    input: z.object({ player: z.string().optional(), stat: z.string().optional() }),
+    output: z.unknown(),
+    run: keptByState((s: LoreState, input: { player?: string; stat?: string }) =>
+      profileOf(s, input.player, input.stat)
+    ),
+  },
+  bans: {
+    help: 'Every banned player, with when their ban ends and when it was told',
+    output: z.record(z.string(), z.object({ until: z.string().nullable(), since: z.string() })),
+    run: (s) => s.bans,
+  },
+  inventory: {
+    help: "A player's inventory (the owner's unless named): each item's count, rarity, tags and whether it is exact, and when a whole listing (/zaino) last set it; none for a player the state does not know",
+    input: z.object({ player: z.string().optional() }),
+    output: z.looseObject({ held: z.number(), listed: z.string().nullable() }).nullable(),
+    run: keptByState((s: LoreState, input: { player?: string }) =>
+      inventoryOfPlayer(s, input.player)
+    ),
+  },
+  places: {
+    help: "The game's places, by code: the level and the items entering each takes, one each, where one can go from it, and its pictures (`media`, newest last: each its id, for `media({ id })`, its kind, type and size, and where it was seen)",
+    output: z.record(z.string(), z.looseObject({ name: z.string() })),
+    run: (s) => placesOf(s),
+  },
+  guardians: {
+    help: 'The guardians made, by the code of the place a guardian is asked from ("Almeno un guardiano generato da"): whether one has been made there by anyone, as last told',
+    output: z.record(z.string(), z.boolean()),
+    run: (s) => s.guardians,
+  },
+  market: {
+    help: "The market now: the companies there are, by id, each its name (emoji included) and latest value, its change and direction, how it was told, and when; and the bot's updates, the interval their times teach, the last on schedule, the next due, and those missed",
+    output: z.looseObject({ as_of: z.string().nullable() }),
+    run: keptByState((s: LoreState) => marketNow(s)),
+  },
+  marketHistory: {
+    help: "Each company's values through time, by id: those there are (those gone too with `gone`, kept two weeks after their newest value; one if named: its id, or a name it has or had), with its name and when it was gone (if it is), its points oldest first, between `since` and `until` (ISO; all without): each point's time, value, change, percentage, and how it was told (`update`, `forced`, `listing`)",
+    input: z.object({
+      company: z.string().optional(),
+      since: z.string().optional(),
+      until: z.string().optional(),
+      gone: z.boolean().optional(),
+    }),
+    output: z.record(
+      z.string(),
+      z.object({
+        name: z.string(),
+        gone: z.string().nullable(),
+        points: z.array(z.looseObject({ t: z.string(), value: z.number() })),
+      })
+    ),
+    run: keptByState(
+      (s: LoreState, input: { company?: string; since?: string; until?: string; gone?: boolean }) =>
+        marketHistory(s, input)
+    ),
+  },
+  investments: {
+    help: "A player's open investments (the owner's unless named), by the company's id: its name, what is invested, the value it was entered at, its worth as last told, and `now`, its worth at the company's latest value; none for a player the state does not know",
+    input: z.object({ player: z.string().optional() }),
+    output: z.record(z.string(), z.looseObject({ now: z.number().nullable() })).nullable(),
+    run: keptByState((s: LoreState, input: { player?: string }) => investmentsOf(s, input.player)),
+  },
+  shop: {
+    help: "The shop's items for its day (the same for every player; `today`: its day is today's, in Italy), each with its rarity, tags and price, and whether the player (the owner unless named) has bought it, as their own listing of the day marked it (none: not known). `at` (ISO) is when `today` is told of, now by default",
+    input: z.object({ player: z.string().optional(), at: z.string().optional() }),
+    output: z.looseObject({
+      day: z.string().nullable(),
+      today: z.boolean(),
+      items: z.array(z.looseObject({ item: z.string(), bought: z.boolean().nullable() })),
+    }),
+    run: (s, input: { player?: string; at?: string }) =>
+      shopOf(s, input.at === undefined ? Date.now() : Date.parse(input.at), input.player),
+  },
+  shopSeen: {
+    help: 'Every item the shop has been seen selling, by name: its rarity and tags, its first and latest day on sale (YYYY-MM-DD, in Italy), and on how many days',
+    output: z.record(z.string(), z.looseObject({ first: z.string(), last: z.string() })),
+    run: (s) => s.shop.seen,
+  },
+  catalogue: {
+    help: 'Every item seen in the game, by name: its rarity and tags as last told, and when and how it was first seen (drop, level-up, inventory, gift, place, shop, generated)',
+    output: z.record(z.string(), z.looseObject({ rarity: z.string(), first: z.string() })),
+    run: (s) => s.catalogue,
+  },
+  recipes: {
+    help: "The game's recipes, by name: each one's level, what it takes (each item's rarity, tags and how many, none if not known) and what it gives (once seen made), as any player's list and answers last told",
+    output: z.record(z.string(), z.looseObject({ ingredients: z.array(z.unknown()) })),
+    run: (s) => recipesOf(s),
+  },
+  recipe: {
+    help: "A recipe, by its name or a part of it (as /ricetta, ignoring case, when one recipe alone has it): what it takes and gives, and a player's own (the owner's unless named): how many items they lack and which, as last told; none if no one recipe is named so",
+    input: z.object({ name: z.string(), player: z.string().optional() }),
+    output: z.looseObject({ name: z.string(), player: z.unknown() }).nullable(),
+    run: keptByState((s: LoreState, input: { name: string; player?: string }) =>
+      recipeOf(s, input.name, input.player)
+    ),
+  },
+  trip: {
+    help: 'A trip planned (the owner\'s unless a player is named) to a place, by its code: the way from where they are through the places known, and each step\'s level, the items it takes (one each, up or down alike) and those they are known to lack or not known to hold, the guardians it asks and whether one has been made at each (by anyone; a neutral place asks none of a ticket holder), and for a neutral place whether "Neutralizzato" holds (not asked of "Il Neutrale"); ok true, false, or none when it cannot be told. `at` (ISO) is when, now by default',
+    input: z.object({ to: z.string(), player: z.string().optional(), at: z.string().optional() }),
+    output: z.looseObject({ to: z.string(), ok: z.boolean().nullable() }),
+    run: (s, input: { to: string; player?: string; at?: string }) =>
+      tripOf(s, input.to, input.at === undefined ? Date.now() : Date.parse(input.at), input.player),
+  },
+  reach: {
+    help: "How far a player (the owner unless named) can climb now: from where they are (back to their faction's ladder first, if on the neutral one), up it a step at a time, each step's level (unchecked when theirs or its is unknown), guardians made and items taken from a copy of their inventory. `reached` is K, the highest step of their ladder they can be at; `next` the step they stopped at, with what they would lack; `top` when no place above is known; `unknown` why the walk could not be told (player, alignment, location, way back, requirements, guardian)",
+    input: z.object({ player: z.string().optional() }),
+    output: z.looseObject({
+      player: playerRefSchema.nullable(),
+      ladder: z.string().nullable(),
+      from: z.string().nullable(),
+      level: z.number().nullable(),
+      path: z.array(z.string()),
+      reached: z.object({ code: z.string(), step: z.number() }).nullable(),
+      next: z.looseObject({ code: z.string() }).nullable(),
+      top: z.boolean(),
+      unknown: z.string().nullable(),
+    }),
+    run: keptByState((s: LoreState, input: { player?: string }) => reachOf(s, input.player)),
+  },
+  holders: {
+    help: 'Who holds an item, by its exact name: each player the state knows of (the owner too), with how many and whether it is exact, most first',
+    input: z.object({ item: z.string() }),
+    output: z.array(
+      z.object({
+        player: playerRefSchema
+          .nullable()
+          .describe('Who, by reference: showing their username is the caller’s'),
+        qty: z.number(),
+        exact: z.boolean(),
+      })
+    ),
+    run: keptByState((s: LoreState, input: { item: string }) => holdersOf(s, input.item)),
+  },
+  count: {
+    help: 'How many of an item the owner holds, as the state estimates it',
+    input: z.object({ name: z.string() }),
+    output: z.number(),
+    run: (s, input: { name: string }) => {
+      const all = heldKept(s, undefined);
+      return Object.hasOwn(all, input.name) ? (all[input.name] as number) : 0;
+    },
+  },
+  health: {
+    help: "Whether @LoreGameBot is answering now (docs/game-bots.md §5.16): up, suspect (silent for a minute while a command waits), down, or catching-up (replaying what it missed); since when, why, its last reply's latency, and its latest outages",
+    output: z.looseObject({ state: z.string(), since: z.string().nullable() }),
+    run: (s) => s.health,
+  },
+  held: {
+    help: 'Every item the owner holds, with its count',
+    output: z.record(z.string(), z.number()),
+    run: (s) => heldKept(s, undefined),
+  },
+};
+
 /** The state, as `statePlugin` keeps it: an object of sections. */
 type Kept = LoreState & Record<string, unknown>;
 
-const base = statePlugin<Kept>({
-  id: LOREGAME_STATE,
-  description:
-    "The owner's state at @LoreGameBot: the inventory the turns gained, the accumulo, the players' bans, every player's turns, rest, accumulo, trainings, level and XP, the places and their pictures, the market and the shop",
-  schema: stateSchema,
-  initial: initialState() as Kept,
-  consumes: CONSUMES,
-  // The owner's readiness, the parser's events reduced by the shell (D141); and the facts this
-  // state knows besides, folded in.
-  readiness: LORE_READINESS,
-  reduce: (state, event) => {
-    const next = reduce(state, event) as Kept;
-    const r = next['readiness'] as ReadinessState;
-    const folded = foldReadiness(r, event);
-    return folded === r ? next : { ...next, readiness: folded };
-  },
-  freshness,
-  events: {
-    banned: z
-      .object({
-        playerName: z.string().describe('Their username, as last seen'),
-        playerId: z.string().nullable().describe('Their stable id; none while kept by name'),
-        until: z.string().nullable().describe('When the ban ends (ISO); none: not stated'),
-        owner: z.boolean().describe('The player is the owner of the account'),
-      })
-      .describe("A player's ban, new or changed"),
-    unbanned: z
-      .object({
-        playerName: z.string(),
-        playerId: z.string().nullable(),
-        owner: z.boolean(),
-        reason: z
-          .enum(['lifted', 'expired'])
-          .describe('Served again by the bot, or its end passed'),
-      })
-      .describe("A player's ban ended"),
-    accumuloReady: z
-      .object({
-        count: z.number().describe('Turns we counted'),
-        max: z.number().nullable().describe('Turns it needs, as the bot said'),
-        via: z.enum(['turn', 'reading']).describe("A turn's line, or the bot's own counter"),
-      })
-      .describe('The bot said the accumulo is full: it can be used'),
-    accumuloUsed: z
-      .object({
-        turns: z.number().describe('Turns counted since the last use'),
-        exact: z.boolean().describe('The count was set by the bot, not only counted'),
-      })
-      .describe('The accumulo was used: the next /lore has no rest'),
-    statsDrift: z
-      .object({
-        playerName: z.string(),
-        playerId: z.string().nullable(),
-        owner: z.boolean(),
-        stat: z.string(),
-        expected: z.unknown().describe('What the state held, exactly'),
-        said: z.unknown().describe('What the profile said'),
-      })
-      .describe("A player's profile says otherwise of a stat the state held exactly"),
-    accumuloDrift: z
-      .object({
-        kind: z.enum(['count', 'early', 'late', 'lapsed', 'not_ready', 'used_early']),
-        counted: z.number(),
-        said: z.number().nullable(),
-        max: z.number(),
-      })
-      .describe("Our count and the bot's word disagree about the accumulo"),
-    marketUpdated: z
-      .object({
-        via: z
-          .enum(['update', 'forced'])
-          .describe("The bot's own update, or one out of turn (its developer's, or off schedule)"),
-        quotes: z
-          .array(
-            z.looseObject({
-              id: z.string().describe("The company's id"),
-              company: z.string().describe('Its name now'),
-              value: z.number(),
-              change: z.number(),
-              pct: z.number(),
-              direction: z.string(),
-            })
-          )
-          .describe('Each company, its value now, and its change since the update before'),
-        gone: z
-          .array(z.object({ id: z.string(), company: z.string() }))
-          .describe('The companies it no longer quotes: gone'),
-      })
-      .describe('The market was updated: every company quoted anew'),
-    shopChanged: z
-      .object({
-        day: z.string().nullable().describe('The day it sells for, in Italy (YYYY-MM-DD)'),
-        sagra: z.string().nullable().describe("The day's sagra; none on an ordinary day"),
-        items: z
-          .array(
+/** The queries that name a player, by the field of their input that does. */
+const BY_PLAYER: Readonly<Record<string, string>> = {
+  ban: 'player',
+  creations: 'player',
+  discoveries: 'player',
+  inventory: 'player',
+  investments: 'player',
+  mark: 'name',
+  player: 'name',
+  profile: 'player',
+  reach: 'player',
+  recipe: 'player',
+  shop: 'player',
+  stat: 'player',
+  trip: 'player',
+};
+
+/**
+ * A player a query names (an id, or a username in any case), as the state keeps them (game-bots
+ * 0.67.0, at query time): a username, by the id the people directory gives it (`ctx.people`),
+ * unless the state keeps them by that username still (the owner's, or a player's key: not
+ * identified yet); an id, or a username no one knows, as it is.
+ */
+export function resolvedWho(s: LoreState, who: string, people: PeopleReader): string {
+  if (isId(who) || isOwner(s, who) || keyIn(s, who) !== undefined) return who;
+  return people.person(who)?.id ?? who;
+}
+
+/** `queries` with the player each names resolved first (`resolvedWho`), with `people` given. */
+function resolving(
+  queries: Record<string, StateQuery<Kept>>,
+  people?: PeopleReader
+): Record<string, StateQuery<Kept>> {
+  if (people === undefined) return queries;
+  return Object.fromEntries(
+    Object.entries(queries).map(([name, q]) => {
+      const field = BY_PLAYER[name];
+      if (field === undefined) return [name, q];
+      const run = (s: Kept, input: Record<string, unknown> | undefined): unknown => {
+        const who = input?.[field];
+        return q.run(
+          s,
+          (typeof who === 'string'
+            ? { ...input, [field]: resolvedWho(s, who, people) }
+            : input) as never
+        );
+      };
+      return [name, { ...q, run }];
+    })
+  );
+}
+/** A record kept before 0.67.0 as a map of its own keys (players name things: `__proto__`). */
+type Rec = Record<string, unknown>;
+const recOf = (v: unknown): Rec => (typeof v === 'object' && v !== null ? (v as Rec) : {});
+const mapRec = (v: unknown, f: (x: Rec, key: string) => unknown): Rec => {
+  const out: Rec = {};
+  for (const [k, x] of Object.entries(recOf(v)))
+    Object.defineProperty(out, k, { value: f(recOf(x), k), enumerable: true, writable: true });
+  return out;
+};
+
+/**
+ * The reference to a person kept before 0.67.0 by an id and a username (`{ id, name }`), or by a
+ * username alone: their id where known (given, else `idOf` the username), else the username; none
+ * for neither.
+ */
+function refOfOld(
+  id: unknown,
+  name: unknown,
+  idOf: (username: string) => string | undefined
+): PlayerRef | null {
+  if (typeof id === 'string' && id !== '') return { id };
+  if (typeof name !== 'string' || name === '') return null;
+  const known = idOf(name);
+  return known === undefined ? { username: name } : { id: known };
+}
+
+/** A creation's author kept before 0.67.0 (`{ id, name, via }`), by reference. */
+function authorRef(v: unknown, idOf: (username: string) => string | undefined): unknown {
+  const a = recOf(v);
+  if (Object.hasOwn(a, 'player')) return a;
+  const { id, name, ...rest } = a;
+  return { ...rest, player: refOfOld(id, name, idOf) };
+}
+
+/**
+ * A state kept before 0.67.0 with every person named by reference (the migration to 0.67.0): an id
+ * alone where the state knows it (an id it kept them by, the username its players last had), else
+ * the username alone. The owner by `owner.player`; each player without the `name` kept beside their
+ * id; each creation's author (and those of its history) and each discovery's discoverer; each
+ * company page's leader and members, by the username the bot showed; a ban and the day's purchases
+ * kept by a username the state knows the id of, by that id.
+ */
+export function withPlayerRefs(state: Rec): Rec {
+  const players = recOf(state['players']);
+  const owner = recOf(state['owner']);
+  // The ids the state knows each username of (any case): its players', the owner's.
+  const ids = new Map<string, string>();
+  for (const [key, p] of Object.entries(players)) {
+    const name = recOf(p)['name'];
+    if (isId(key) && typeof name === 'string' && name !== '') ids.set(name.toLowerCase(), key);
+  }
+  if (typeof owner['id'] === 'string' && typeof owner['name'] === 'string')
+    ids.set(owner['name'].toLowerCase(), owner['id']);
+  const idOf = (username: string): string | undefined => ids.get(username.toLowerCase());
+  const { name: ownerName, id: ownerId, ...ownerRest } = owner;
+  /** A record kept by player key, each username the state knows the id of moved to it. */
+  const byId = (v: unknown): Rec => {
+    const out: Rec = {};
+    const all = Object.entries(recOf(v));
+    for (const [k, x] of all) {
+      const id = isId(k) ? undefined : idOf(k);
+      // Kept under its id when known, unless the id's own entry is kept too: that one wins.
+      const key = id !== undefined && !all.some(([other]) => other === id) ? id : k;
+      Object.defineProperty(out, key, { value: x, enumerable: true, writable: true });
+    }
+    return out;
+  };
+  const page = (v: unknown): unknown => {
+    if (v === null || typeof v !== 'object') return v;
+    const p = v as Rec;
+    if (typeof p['leader'] !== 'string') return p;
+    return {
+      ...p,
+      leader: refOfOld(undefined, p['leader'], idOf),
+      members: (Array.isArray(p['members']) ? (p['members'] as Rec[]) : []).map((m) => ({
+        ...m,
+        player: refOfOld(undefined, m['player'], idOf),
+      })),
+    };
+  };
+  const withPages = (v: unknown): Rec => mapRec(v, (c) => ({ ...c, page: page(c['page']) }));
+  const discoveries = recOf(state['discoveries']);
+  const by = (v: unknown): Rec =>
+    mapRec(v, (d) => {
+      const b = d['by'];
+      if (b === null || (typeof b === 'object' && !Object.hasOwn(b, 'name'))) return d;
+      const old = recOf(b);
+      return { ...d, by: refOfOld(old['id'], old['name'], idOf) };
+    });
+  const market = recOf(state['market']);
+  const history = recOf(state['market_history']);
+  const shop = recOf(state['shop']);
+  return {
+    ...state,
+    owner: Object.hasOwn(owner, 'player')
+      ? owner
+      : { ...ownerRest, player: refOfOld(ownerId, ownerName, idOf) },
+    players: mapRec(players, (p) => {
+      const { name: _, ...rest } = p;
+      return rest;
+    }),
+    bans: byId(state['bans']),
+    ...(state['shop'] === undefined ? {} : { shop: { ...shop, bought: byId(shop['bought']) } }),
+    ...(state['market'] === undefined
+      ? {}
+      : { market: { ...market, companies: withPages(market['companies']) } }),
+    ...(state['market_history'] === undefined
+      ? {}
+      : { market_history: { ...history, gone: withPages(history['gone']) } }),
+    ...(state['creations'] === undefined
+      ? {}
+      : {
+          creations: mapRec(state['creations'], (c) => ({
+            ...c,
+            author: authorRef(c['author'], idOf),
+            history: (Array.isArray(c['history']) ? (c['history'] as Rec[]) : []).map((h) => ({
+              ...h,
+              before: authorRef(h['before'], idOf),
+            })),
+          })),
+        }),
+    ...(state['discoveries'] === undefined
+      ? {}
+      : {
+          discoveries: {
+            ...discoveries,
+            items: by(discoveries['items']),
+            recipes: by(discoveries['recipes']),
+          },
+        }),
+  };
+}
+
+/** The state plugin's spec, its queries resolving a username through `people` when given. */
+function specOf(people?: PeopleReader): StateSpec<Kept> {
+  return {
+    id: LOREGAME_STATE,
+    description:
+      "The owner's state at @LoreGameBot: the inventory the turns gained, the accumulo, the players' bans, every player's turns, rest, accumulo, trainings, level and XP, the places and their pictures, the market and the shop",
+    schema: stateSchema,
+    initial: initialState() as Kept,
+    consumes: CONSUMES,
+    // The owner's readiness, the parser's events reduced by the shell (D141); and the facts this
+    // state knows besides, folded in.
+    readiness: LORE_READINESS,
+    reduce: (state, event) => {
+      const next = reduce(state, event) as Kept;
+      const r = next['readiness'] as ReadinessState;
+      const folded = foldReadiness(r, event);
+      return folded === r ? next : { ...next, readiness: folded };
+    },
+    freshness,
+    events: {
+      banned: z
+        .object({
+          player: playerRefSchema
+            .nullable()
+            .describe('Who: their id, else their username; none for the owner not known'),
+          until: z.string().nullable().describe('When the ban ends (ISO); none: not stated'),
+          owner: z.boolean().describe('The player is the owner of the account'),
+        })
+        .describe("A player's ban, new or changed"),
+      unbanned: z
+        .object({
+          player: playerRefSchema.nullable(),
+          owner: z.boolean(),
+          reason: z
+            .enum(['lifted', 'expired'])
+            .describe('Served again by the bot, or its end passed'),
+        })
+        .describe("A player's ban ended"),
+      accumuloReady: z
+        .object({
+          count: z.number().describe('Turns we counted'),
+          max: z.number().nullable().describe('Turns it needs, as the bot said'),
+          via: z.enum(['turn', 'reading']).describe("A turn's line, or the bot's own counter"),
+        })
+        .describe('The bot said the accumulo is full: it can be used'),
+      accumuloUsed: z
+        .object({
+          turns: z.number().describe('Turns counted since the last use'),
+          exact: z.boolean().describe('The count was set by the bot, not only counted'),
+        })
+        .describe('The accumulo was used: the next /lore has no rest'),
+      statsDrift: z
+        .object({
+          player: playerRefSchema,
+          owner: z.boolean(),
+          stat: z.string(),
+          expected: z.unknown().describe('What the state held, exactly'),
+          said: z.unknown().describe('What the profile said'),
+        })
+        .describe("A player's profile says otherwise of a stat the state held exactly"),
+      accumuloDrift: z
+        .object({
+          kind: z.enum(['count', 'early', 'late', 'lapsed', 'not_ready', 'used_early']),
+          counted: z.number(),
+          said: z.number().nullable(),
+          max: z.number(),
+        })
+        .describe("Our count and the bot's word disagree about the accumulo"),
+      marketUpdated: z
+        .object({
+          via: z
+            .enum(['update', 'forced'])
+            .describe(
+              "The bot's own update, or one out of turn (its developer's, or off schedule)"
+            ),
+          quotes: z
+            .array(
+              z.looseObject({
+                id: z.string().describe("The company's id"),
+                company: z.string().describe('Its name now'),
+                value: z.number(),
+                change: z.number(),
+                pct: z.number(),
+                direction: z.string(),
+              })
+            )
+            .describe('Each company, its value now, and its change since the update before'),
+          gone: z
+            .array(z.object({ id: z.string(), company: z.string() }))
+            .describe('The companies it no longer quotes: gone'),
+        })
+        .describe('The market was updated: every company quoted anew'),
+      shopChanged: z
+        .object({
+          day: z.string().nullable().describe('The day it sells for, in Italy (YYYY-MM-DD)'),
+          sagra: z.string().nullable().describe("The day's sagra; none on an ordinary day"),
+          items: z
+            .array(
+              z.object({
+                item: z.string(),
+                rarity: z.string(),
+                tags: z.array(z.string()),
+                price: z.number(),
+              })
+            )
+            .describe("The day's items"),
+          new: z.array(z.string()).describe('Those never seen on sale before'),
+        })
+        .describe("The shop sells other items: a new day's, or the day's told otherwise"),
+      discovery: itemDiscoverySchema
+        .extend({
+          kind: z.enum(['item', 'recipe']),
+          name: z.string().describe("The item's exact name, or the recipe's (else its item's)"),
+          via: itemDiscoverySchema.shape.via.optional().describe("An item's: how"),
+          ...recipeDiscoverySchema
+            .pick({ recipe: true, item: true, rarity: true, story: true })
+            .partial()
+            .describe("A recipe's: the recipe, the item it gave, its story").shape,
+        })
+        .describe(
+          "A thing first turned up in the game (#22): an item's first owner (its first drop, inventory sighting, craft, purchase or gift; `via` says which); a recipe's first craft"
+        ),
+      created: creationSchema
+        .extend({
+          id: z
+            .string()
+            .describe("Its id: the outcome's `<chat>/<message>`, else `<kind>:<name or text>`"),
+        })
+        .describe('A thing made by a generator, its author by reference (#20)'),
+      creationAmended: creationSchema
+        .extend({
+          id: z
+            .string()
+            .describe("Its id: the outcome's `<chat>/<message>`, else `<kind>:<name or text>`"),
+          before: playerRefSchema
+            .nullable()
+            .describe('The author until then; none for a creation it adds, or an author not known'),
+          reason: z.string(),
+        })
+        .describe(
+          "A creation's author amended (#20), or a creation never seen added with its author"
+        ),
+      itemsDiscovered: z
+        .object({
+          items: z.array(
             z.object({
               item: z.string(),
               rarity: z.string(),
               tags: z.array(z.string()),
-              price: z.number(),
+              via: z.string().describe('How: drop, level-up, inventory, gift, place, shop'),
             })
-          )
-          .describe("The day's items"),
-        new: z.array(z.string()).describe('Those never seen on sale before'),
-      })
-      .describe("The shop sells other items: a new day's, or the day's told otherwise"),
-    discovery: itemDiscoverySchema
-      .extend({
-        kind: z.enum(['item', 'recipe']),
-        name: z.string().describe("The item's exact name, or the recipe's (else its item's)"),
-        via: itemDiscoverySchema.shape.via.optional().describe("An item's: how"),
-        ...recipeDiscoverySchema
-          .pick({ recipe: true, item: true, rarity: true, story: true })
-          .partial()
-          .describe("A recipe's: the recipe, the item it gave, its story").shape,
-      })
-      .describe(
-        "A thing first turned up in the game (#22): an item's first owner (its first drop, inventory sighting, craft, purchase or gift; `via` says which); a recipe's first craft"
-      ),
-    created: creationSchema
-      .omit({ author: true })
-      .extend({
-        id: z
-          .string()
-          .describe("Its id: the outcome's `<chat>/<message>`, else `<kind>:<name or text>`"),
-        author: z.object({
-          playerName: z.string().nullable().describe('Their username, the latest known'),
-          playerId: z.string().nullable().describe('Their Telegram id; none until known'),
-          via: z.enum(['seen', 'amended']),
-        }),
-      })
-      .describe('A thing made by a generator, its author (#20)'),
-    creationAmended: creationSchema
-      .omit({ author: true })
-      .extend({
-        id: z
-          .string()
-          .describe("Its id: the outcome's `<chat>/<message>`, else `<kind>:<name or text>`"),
-        author: z.object({
-          playerName: z.string().nullable().describe('Their username, the latest known'),
-          playerId: z.string().nullable().describe('Their Telegram id; none until known'),
-          via: z.enum(['seen', 'amended']),
-        }),
-      })
-      .extend({
-        before: z
-          .object({ playerName: z.string().nullable(), playerId: z.string().nullable() })
-          .nullable()
-          .describe('The author until then; none for a creation it adds'),
-        reason: z.string(),
-      })
-      .describe(
-        "A creation's author amended (#20), or a creation never seen added with its author"
-      ),
-    itemsDiscovered: z
-      .object({
-        items: z.array(
-          z.object({
-            item: z.string(),
-            rarity: z.string(),
-            tags: z.array(z.string()),
-            via: z.string().describe('How: drop, level-up, inventory, gift, place, shop'),
-          })
-        ),
-      })
-      .describe('Items seen in the game for the first time'),
-  },
-  announce,
-  migrations: [
-    // 0.4.0 kept no bans: the section is added, empty.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      const owner = (kept.state['owner'] ?? {}) as Record<string, unknown>;
-      store.write('state', {
-        ...kept,
-        state: { ...kept.state, owner: { name: null, ...owner }, bans: kept.state['bans'] ?? {} },
-      });
-    },
-    // 0.5.0 kept no accumulo: the section is added, with nothing known (the count starts now).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      store.write('state', {
-        ...kept,
-        state: { ...kept.state, accumulo: kept.state['accumulo'] ?? initialAccumulo() },
-      });
-    },
-    // 0.9.0 kept no players: the section is added, empty (each is known from their next turn).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      store.write('state', {
-        ...kept,
-        state: { ...kept.state, players: kept.state['players'] ?? {} },
-      });
-    },
-    // 0.16.0 kept no readiness: the section is added, nothing known yet (from the next event).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined || kept.state['readiness'] !== undefined) return;
-      store.write('state', {
-        ...kept,
-        state: { ...kept.state, readiness: LORE_READINESS.initial() },
-      });
-    },
-    // 0.18.0 kept no trainings: each player's is added, nothing known (from their next one).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      const players = kept?.state?.['players'] as
-        Record<string, Record<string, unknown>> | undefined;
-      if (kept?.state === undefined || players === undefined) return;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          players: Object.fromEntries(
-            Object.entries(players).map(([name, p]) => [
-              name,
-              { training: initialTraining(), ...p },
-            ])
           ),
-        },
-      });
+        })
+        .describe('Items seen in the game for the first time'),
     },
-    // 0.19.0 kept no XP: each player's is added, nothing seen (from their next gain or level-up).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      const players = kept?.state?.['players'] as
-        Record<string, Record<string, unknown>> | undefined;
-      if (kept?.state === undefined || players === undefined) return;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          players: Object.fromEntries(
-            Object.entries(players).map(([name, p]) => [name, { xp: initialXp(), ...p }])
-          ),
-        },
-      });
-    },
-    // 0.22.0 kept no profiles, and XP without its total: each player's added, none known.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      const players = kept?.state?.['players'] as
-        Record<string, Record<string, unknown>> | undefined;
-      if (kept?.state === undefined || players === undefined) return;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          players: Object.fromEntries(
-            Object.entries(players).map(([name, p]) => [
-              name,
-              {
-                profile: null,
-                ...p,
-                xp: { total: null, exact: false, ...(p['xp'] as object | undefined) },
-              },
-            ])
-          ),
-        },
-      });
-    },
-    // 0.23.0 holds each player's stats now, seeded by their profile (its XP total moved into
-    // them), and their mismatches: added, the XP's total and exactness dropped from `xp`.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      const players = kept?.state?.['players'] as
-        Record<string, Record<string, unknown>> | undefined;
-      if (kept?.state === undefined || players === undefined) return;
-      const migrated = Object.entries(players).map(([name, p]) => {
-        const { total, exact, ...xp } = (p['xp'] ?? {}) as Record<string, unknown>;
-        const profile = p['profile'] as Record<string, unknown> | null | undefined;
-        const stats =
-          profile === null || profile === undefined
-            ? {}
-            : statsOf(profile, String(profile['as_of']));
-        if (typeof total === 'number' && Object.hasOwn(stats, 'xp'))
-          stats['xp'] = { value: total, exact: exact === true, as_of: String(profile?.['as_of']) };
-        return [name, { stats, stats_drift: [], ...p, xp }];
-      });
-      store.write('state', {
-        ...kept,
-        state: { ...kept.state, players: Object.fromEntries(migrated) },
-      });
-    },
-    // 0.24.0 knows each player's gear: added, learnt from the equipment of their profile.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      const players = kept?.state?.['players'] as
-        Record<string, Record<string, unknown>> | undefined;
-      if (kept?.state === undefined || players === undefined) return;
-      const gearOf = (p: Record<string, unknown>): Record<string, unknown> => {
-        const worn = (p['profile'] as { equipment?: Record<string, unknown> } | null)?.equipment;
-        const gear: Record<string, unknown> = {};
-        for (const [slot, w] of Object.entries(worn ?? {}))
-          if (w !== null && typeof w === 'object' && 'item' in w)
-            Object.defineProperty(gear, String((w as { item: unknown }).item), {
-              value: { slot, level: (w as { level?: unknown }).level ?? null },
-              enumerable: true,
-              writable: true,
-              configurable: true,
-            });
-        return gear;
-      };
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          players: Object.fromEntries(
-            Object.entries(players).map(([name, p]) => [name, { gear: gearOf(p), ...p }])
-          ),
-        },
-      });
-    },
-    // 0.26.0 keeps every player's inventory, and when one was listed whole: added, nothing known
-    // of another player's, the owner's listed never.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
-      const inventory = (kept.state['inventory'] ?? { held: 0, items: {} }) as Record<
-        string,
-        unknown
-      >;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          inventory: { listed: null, ...inventory },
-          players: Object.fromEntries(
-            Object.entries(players).map(([name, p]) => [
-              name,
-              { inventory: initialInventory(), listing: null, ...p },
-            ])
-          ),
-        },
-      });
-    },
-    // 0.27.0 keeps the game's places: added, none known.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined || kept.state['places'] !== undefined) return;
-      store.write('state', { ...kept, state: { ...kept.state, places: {} } });
-    },
-    // 0.30.0 keeps each place's guardians asked (a condition, not an item): none known of those
-    // kept; the next requirements told say.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      const places = kept?.state?.['places'] as Record<string, Record<string, unknown>> | undefined;
-      if (kept?.state === undefined || places === undefined) return;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          places: Object.fromEntries(
-            Object.entries(places).map(([code, p]) => [code, { guardians: [], ...p }])
-          ),
-        },
-      });
-    },
-    // 0.31.0 knows which guardians each player has, of those a place asks: added, none known.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      const players = kept?.state?.['players'] as
-        Record<string, Record<string, unknown>> | undefined;
-      if (kept?.state === undefined || players === undefined) return;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          players: Object.fromEntries(
-            Object.entries(players).map(([name, p]) => [name, { guardians: {}, ...p }])
-          ),
-        },
-      });
-    },
-    // 0.32.0 knows a guardian asked is one made by anyone, not by the player [M]: the guardians
-    // made kept by place, those each player was told folded in (one made if any was told so).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
-      const made: Record<string, boolean> = {};
-      for (const p of Object.values(players))
-        for (const [code, had] of Object.entries((p['guardians'] ?? {}) as Record<string, boolean>))
-          Object.defineProperty(made, code, {
-            value: had || (Object.hasOwn(made, code) && made[code] === true),
-            enumerable: true,
-            writable: true,
-            configurable: true,
-          });
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          guardians: { ...made, ...((kept.state['guardians'] ?? {}) as Record<string, boolean>) },
-          players: Object.fromEntries(
-            Object.entries(players).map(([name, { guardians: _, ...p }]) => [name, p])
-          ),
-        },
-      });
-    },
-    // 0.34.0 holds /accumulo for no time: its unlock alone, the bot's line, says when. A hold kept
-    // from before (a "not yet" for the turns lacking at 15 minutes each, the level gate's 6 hours)
-    // is dropped.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      const r = kept?.state?.['readiness'] as ReadinessState | undefined;
-      if (kept?.state === undefined || r === undefined) return;
-      const commands = { ...r.commands };
-      const was = commands[ACCUMULO];
-      if (was !== undefined) {
-        const { readyAt: _, why: __, ...rest } = was;
-        commands[ACCUMULO] = rest;
-      }
-      const { level: ___, ...holds } = r.holds;
-      store.write('state', {
-        ...kept,
-        state: { ...kept.state, readiness: { ...r, commands, holds } },
-      });
-    },
-    // 0.35.0 keeps the market, the companies and every player's investments: added, from the seed
-    // its store holds if one was put there before it started (`market-seed`, the history the
-    // exports tell: tools/market-seed), else none known.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      const seed = store.read<{
-        market?: unknown;
-        market_history?: unknown;
-        companies?: unknown;
-        players?: Record<string, { investments?: unknown }>;
-      }>('market-seed');
-      const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
-      const invested = seed?.players ?? {};
-      const at = new Date().toISOString();
-      const all: Record<string, Record<string, unknown>> = { ...players };
-      for (const name of Object.keys(invested))
-        if (!Object.hasOwn(all, name))
-          Object.defineProperty(all, name, {
-            value: initialPlayer(at) as unknown as Record<string, unknown>,
-            enumerable: true,
-            writable: true,
-            configurable: true,
-          });
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          // As 0.35.0 kept it (by name), or a seed's (by id, 0.36.0's, with its history).
-          market: kept.state['market'] ??
-            seed?.market ?? {
-              as_of: null,
-              quotes: {},
-              series: {},
-              schedule: initialMarket().schedule,
-            },
-          ...(seed?.market_history === undefined ? {} : { market_history: seed.market_history }),
-          companies: kept.state['companies'] ?? seed?.companies ?? {},
-          players: Object.fromEntries(
-            Object.entries(all).map(([name, p]) => [
-              name,
-              {
-                investments: Object.hasOwn(invested, name)
-                  ? (invested[name]?.investments ?? {})
-                  : {},
-                ...p,
-              },
-            ])
-          ),
-        },
-      });
-    },
-    // 0.36.0 keeps the companies by id, their renames followed, those gone apart with their history
-    // (`market_history`), their pages within: a market kept by name is replayed so, and each
-    // player's investments named by the company's id.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      const { companies: pages, ...rest } = kept.state as {
-        companies?: Record<string, CompanyPage>;
-        market?: {
-          as_of: string | null;
-          quotes?: unknown;
-          series?: Record<string, Point[]>;
-          schedule: unknown;
-        };
-        players?: Record<string, { investments?: Record<string, unknown> }>;
-      } & Record<string, unknown>;
-      const market = rest.market;
-      if (market === undefined || market.quotes === undefined) {
+    announce,
+    migrations: [
+      // 0.4.0 kept no bans: the section is added, empty.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        const owner = (kept.state['owner'] ?? {}) as Record<string, unknown>;
         store.write('state', {
           ...kept,
-          state: { market_history: { series: {}, gone: {} }, ...rest },
+          state: { ...kept.state, owner: { name: null, ...owner }, bans: kept.state['bans'] ?? {} },
         });
-        return;
-      }
-      let c = companiesFromNames(market.series ?? {}, pages ?? {});
-      const at = market.as_of ?? new Date().toISOString();
-      const players = Object.fromEntries(
-        Object.entries(rest.players ?? {}).map(([name, p]) => {
-          const investments: Record<string, unknown> = {};
-          for (const [company, x] of Object.entries(p.investments ?? {})) {
-            const made = idOf(c, company, at);
-            c = made.companies;
-            Object.defineProperty(investments, made.id, {
-              value: x,
+      },
+      // 0.5.0 kept no accumulo: the section is added, with nothing known (the count starts now).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        store.write('state', {
+          ...kept,
+          state: { ...kept.state, accumulo: kept.state['accumulo'] ?? initialAccumulo() },
+        });
+      },
+      // 0.9.0 kept no players: the section is added, empty (each is known from their next turn).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        store.write('state', {
+          ...kept,
+          state: { ...kept.state, players: kept.state['players'] ?? {} },
+        });
+      },
+      // 0.16.0 kept no readiness: the section is added, nothing known yet (from the next event).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined || kept.state['readiness'] !== undefined) return;
+        store.write('state', {
+          ...kept,
+          state: { ...kept.state, readiness: LORE_READINESS.initial() },
+        });
+      },
+      // 0.18.0 kept no trainings: each player's is added, nothing known (from their next one).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        const players = kept?.state?.['players'] as
+          Record<string, Record<string, unknown>> | undefined;
+        if (kept?.state === undefined || players === undefined) return;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            players: Object.fromEntries(
+              Object.entries(players).map(([name, p]) => [
+                name,
+                { training: initialTraining(), ...p },
+              ])
+            ),
+          },
+        });
+      },
+      // 0.19.0 kept no XP: each player's is added, nothing seen (from their next gain or level-up).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        const players = kept?.state?.['players'] as
+          Record<string, Record<string, unknown>> | undefined;
+        if (kept?.state === undefined || players === undefined) return;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            players: Object.fromEntries(
+              Object.entries(players).map(([name, p]) => [name, { xp: initialXp(), ...p }])
+            ),
+          },
+        });
+      },
+      // 0.22.0 kept no profiles, and XP without its total: each player's added, none known.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        const players = kept?.state?.['players'] as
+          Record<string, Record<string, unknown>> | undefined;
+        if (kept?.state === undefined || players === undefined) return;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            players: Object.fromEntries(
+              Object.entries(players).map(([name, p]) => [
+                name,
+                {
+                  profile: null,
+                  ...p,
+                  xp: { total: null, exact: false, ...(p['xp'] as object | undefined) },
+                },
+              ])
+            ),
+          },
+        });
+      },
+      // 0.23.0 holds each player's stats now, seeded by their profile (its XP total moved into
+      // them), and their mismatches: added, the XP's total and exactness dropped from `xp`.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        const players = kept?.state?.['players'] as
+          Record<string, Record<string, unknown>> | undefined;
+        if (kept?.state === undefined || players === undefined) return;
+        const migrated = Object.entries(players).map(([name, p]) => {
+          const { total, exact, ...xp } = (p['xp'] ?? {}) as Record<string, unknown>;
+          const profile = p['profile'] as Record<string, unknown> | null | undefined;
+          const stats =
+            profile === null || profile === undefined
+              ? {}
+              : statsOf(profile, String(profile['as_of']));
+          if (typeof total === 'number' && Object.hasOwn(stats, 'xp'))
+            stats['xp'] = {
+              value: total,
+              exact: exact === true,
+              as_of: String(profile?.['as_of']),
+            };
+          return [name, { stats, stats_drift: [], ...p, xp }];
+        });
+        store.write('state', {
+          ...kept,
+          state: { ...kept.state, players: Object.fromEntries(migrated) },
+        });
+      },
+      // 0.24.0 knows each player's gear: added, learnt from the equipment of their profile.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        const players = kept?.state?.['players'] as
+          Record<string, Record<string, unknown>> | undefined;
+        if (kept?.state === undefined || players === undefined) return;
+        const gearOf = (p: Record<string, unknown>): Record<string, unknown> => {
+          const worn = (p['profile'] as { equipment?: Record<string, unknown> } | null)?.equipment;
+          const gear: Record<string, unknown> = {};
+          for (const [slot, w] of Object.entries(worn ?? {}))
+            if (w !== null && typeof w === 'object' && 'item' in w)
+              Object.defineProperty(gear, String((w as { item: unknown }).item), {
+                value: { slot, level: (w as { level?: unknown }).level ?? null },
+                enumerable: true,
+                writable: true,
+                configurable: true,
+              });
+          return gear;
+        };
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            players: Object.fromEntries(
+              Object.entries(players).map(([name, p]) => [name, { gear: gearOf(p), ...p }])
+            ),
+          },
+        });
+      },
+      // 0.26.0 keeps every player's inventory, and when one was listed whole: added, nothing known
+      // of another player's, the owner's listed never.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
+        const inventory = (kept.state['inventory'] ?? { held: 0, items: {} }) as Record<
+          string,
+          unknown
+        >;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            inventory: { listed: null, ...inventory },
+            players: Object.fromEntries(
+              Object.entries(players).map(([name, p]) => [
+                name,
+                { inventory: initialInventory(), listing: null, ...p },
+              ])
+            ),
+          },
+        });
+      },
+      // 0.27.0 keeps the game's places: added, none known.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined || kept.state['places'] !== undefined) return;
+        store.write('state', { ...kept, state: { ...kept.state, places: {} } });
+      },
+      // 0.30.0 keeps each place's guardians asked (a condition, not an item): none known of those
+      // kept; the next requirements told say.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        const places = kept?.state?.['places'] as
+          Record<string, Record<string, unknown>> | undefined;
+        if (kept?.state === undefined || places === undefined) return;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            places: Object.fromEntries(
+              Object.entries(places).map(([code, p]) => [code, { guardians: [], ...p }])
+            ),
+          },
+        });
+      },
+      // 0.31.0 knows which guardians each player has, of those a place asks: added, none known.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        const players = kept?.state?.['players'] as
+          Record<string, Record<string, unknown>> | undefined;
+        if (kept?.state === undefined || players === undefined) return;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            players: Object.fromEntries(
+              Object.entries(players).map(([name, p]) => [name, { guardians: {}, ...p }])
+            ),
+          },
+        });
+      },
+      // 0.32.0 knows a guardian asked is one made by anyone, not by the player [M]: the guardians
+      // made kept by place, those each player was told folded in (one made if any was told so).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
+        const made: Record<string, boolean> = {};
+        for (const p of Object.values(players))
+          for (const [code, had] of Object.entries(
+            (p['guardians'] ?? {}) as Record<string, boolean>
+          ))
+            Object.defineProperty(made, code, {
+              value: had || (Object.hasOwn(made, code) && made[code] === true),
               enumerable: true,
               writable: true,
               configurable: true,
             });
-          }
-          return [name, { ...p, investments }];
-        })
-      );
-      store.write('state', {
-        ...kept,
-        state: {
-          ...rest,
-          players,
-          market: { as_of: market.as_of, companies: c.companies, schedule: market.schedule },
-          market_history: { series: c.series, gone: c.gone },
-        },
-      });
-    },
-    // 0.37.0 keeps a company gone with its history, out of the series of those there are, and
-    // forgets it two weeks after its newest value.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      const market = kept?.state?.['market'] as { as_of: string | null } | undefined;
-      const history = kept?.state?.['market_history'] as
-        | { series: Record<string, Point[]>; gone: Record<string, Record<string, unknown>> }
-        | undefined;
-      if (kept?.state === undefined || history === undefined) return;
-      const series = { ...history.series };
-      const gone: Record<string, Gone> = {};
-      for (const [id, g] of Object.entries(history.gone)) {
-        Object.defineProperty(gone, id, {
-          value: { points: Object.hasOwn(series, id) ? series[id] : [], ...g },
-          enumerable: true,
-          writable: true,
-          configurable: true,
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            guardians: { ...made, ...((kept.state['guardians'] ?? {}) as Record<string, boolean>) },
+            players: Object.fromEntries(
+              Object.entries(players).map(([name, { guardians: _, ...p }]) => [name, p])
+            ),
+          },
         });
-        delete series[id];
-      }
-      const c =
-        market?.as_of == null
-          ? { gone }
-          : purged({ companies: {}, gone, series: {} }, market.as_of);
-      store.write('state', {
-        ...kept,
-        state: { ...kept.state, market_history: { series, gone: c.gone } },
-      });
-    },
-    // 0.38.0 keeps the shop: added, nothing known (from the next listing).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined || kept.state['shop'] !== undefined) return;
-      store.write('state', { ...kept, state: { ...kept.state, shop: initialShop() } });
-    },
-    // 0.39.0 keeps a catalogue of every item seen: seeded from the items the state holds (every
-    // inventory, the places, the shop's history).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined || kept.state['catalogue'] !== undefined) return;
-      const s = { ...initialState(), ...kept.state } as LoreState;
-      store.write('state', {
-        ...kept,
-        state: { ...kept.state, catalogue: catalogueOf(s, new Date().toISOString()) },
-      });
-    },
-    // 0.44.0 keeps the recipes, the game's and each player's: added, none known (from the next
-    // list or answer).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined || kept.state['recipes'] !== undefined) return;
-      const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
-      const migrated = Object.entries(players).map(([name, p]) => [
-        name,
-        { ...p, recipes: p['recipes'] ?? {} },
-      ]);
-      store.write('state', {
-        ...kept,
-        state: { ...kept.state, players: Object.fromEntries(migrated), recipes: {} },
-      });
-    },
-    // 0.45.0 keeps each place's pictures: added, none known (from its next sight, or a seed).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      const places = kept?.state?.['places'] as Record<string, Record<string, unknown>> | undefined;
-      if (kept?.state === undefined || places === undefined) return;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          places: Object.fromEntries(
-            Object.entries(places).map(([code, p]) => [code, { ...p, media: p['media'] ?? [] }])
-          ),
-        },
-      });
-    },
-    // 0.46.0 keeps when each place's requirements were told, apart from its exits: those it holds
-    // as of its latest change, a place none were told of none (a seed's then taken).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      const places = kept?.state?.['places'] as Record<string, Record<string, unknown>> | undefined;
-      if (kept?.state === undefined || places === undefined) return;
-      const told = (p: Record<string, unknown>): boolean =>
-        (p['level'] ?? null) !== null ||
-        ((p['items'] as unknown[] | undefined) ?? []).length > 0 ||
-        ((p['guardians'] as unknown[] | undefined) ?? []).length > 0;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          places: Object.fromEntries(
-            Object.entries(places).map(([code, p]) => [
-              code,
-              {
-                ...p,
-                requirements_as_of: p['requirements_as_of'] ?? (told(p) ? p['as_of'] : null),
-              },
-            ])
-          ),
-        },
-      });
-    },
-    // 0.50.0 keeps the bot's health: added, answering as far as it knows.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined || kept.state['health'] !== undefined) return;
-      store.write('state', { ...kept, state: { ...kept.state, health: initialHealth() } });
-    },
-    // 0.50.1 tells no `slow` (0.50.0's, a probe's answer in private): a health kept so is up.
-    // Never drop it: a store it ran on is at its version, and a store newer than the migrations
-    // fails to load (0.50.1 dropped it once, and the live state failed; 0.50.2 restored it).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      const health = kept?.state?.['health'] as Record<string, unknown> | undefined;
-      if (kept?.state === undefined || health?.['state'] !== 'slow') return;
-      store.write('state', {
-        ...kept,
-        state: { ...kept.state, health: { ...health, state: 'up' } },
-      });
-    },
-    // 0.56.0 keeps people by their stable id (#17): each player kept so far is kept by username,
-    // its `name`, until an event links it to an id (a lazy re-key); the owner's id, none known.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      const owner = (kept.state['owner'] ?? {}) as Record<string, unknown>;
-      const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          owner: { id: null, ...owner },
-          players: Object.fromEntries(
-            Object.entries(players).map(([key, p]) => [key, { name: key, ...p }])
-          ),
-        },
-      });
-    },
-    // 0.57.0 keeps each player's high-water mark (#18): none yet, nothing seen; the season's start
-    // none, until the node's config gives it.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          season: kept.state['season'] ?? { since: null },
-          players: Object.fromEntries(
-            Object.entries(players).map(([key, p]) => [
-              key,
-              { high_water: null, steps_seen: {}, ...p },
-            ])
-          ),
-        },
-      });
-    },
-    // 0.58.0 keeps when each step was first seen too (#19): one kept by 0.57.0 was first seen when
-    // last, as far as it knows.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          players: Object.fromEntries(
-            Object.entries(players).map(([key, p]) => {
-              const seen = (p['steps_seen'] ?? {}) as Record<string, unknown>;
-              const steps = Object.fromEntries(
-                Object.entries(seen).map(([code, at]) => [
-                  code,
-                  typeof at === 'string' ? { first: at, last: at } : at,
-                ])
-              );
-              return [key, { ...p, steps_seen: steps }];
-            })
-          ),
-        },
-      });
-    },
-    // 0.59.0 keeps who created what (#20): the section is added, empty (a seed of the exports fills
-    // it).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      store.write('state', {
-        ...kept,
-        state: { ...kept.state, creations: kept.state['creations'] ?? {} },
-      });
-    },
-    // 0.61.0 keeps who discovered what (#22): the section is added, empty (a rebuild from the
-    // exports fills it).
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          discoveries: kept.state['discoveries'] ?? { items: {}, recipes: {} },
-        },
-      });
-    },
-    // 0.62.2 keeps no sighting before the season's start (#25): a step's span across it, a sighting
-    // of the season before merged with this one's, is kept from its last; one before it, dropped.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      const since = (kept.state['season'] as { since?: string | null } | undefined)?.since ?? null;
-      const players = (kept.state['players'] ?? {}) as Record<string, Player>;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          players: Object.fromEntries(
-            Object.entries(players).map(([key, p]) => {
-              const steps_seen = seenThisSeason(p.steps_seen, since);
-              return [key, { ...p, steps_seen, high_water: highWaterOf(steps_seen, since) }];
-            })
-          ),
-        },
-      });
-    },
-    // 0.63.0 discovers an item by its first owner, a purchase and a gift included: each item an
-    // inventory holds this season is found by its holder when the state last set it, unless found
-    // earlier (`ownedFound`). A migration, not a rebuild (a new `reducerVersion`): the log alone
-    // would lose what the exports' history and the seeds gave; a history taken again rebuilds it
-    // exactly. Nothing announced: a migration publishes nothing.
-    (store: Store) => {
-      const kept = store.read<{ state?: Partial<LoreState> }>('state');
-      const s = kept?.state;
-      if (
-        s?.discoveries === undefined ||
-        s.inventory === undefined ||
-        s.players === undefined ||
-        s.season === undefined
-      )
-        return;
-      const discoveries = ownedFound(s as LoreState);
-      if (discoveries === s.discoveries) return;
-      store.write('state', { ...kept, state: { ...s, discoveries } });
-    },
-    // 0.64.0 takes a reset of the game as the season's start (#28): the season is not stale, no
-    // reset having been seen yet.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      const season = (kept.state['season'] ?? { since: null }) as Record<string, unknown>;
-      store.write('state', {
-        ...kept,
-        state: { ...kept.state, season: { ...season, stale: false } },
-      });
-    },
-    // 0.66.0 follows each player's /genera… flow (#27): none open, the owner's nor anyone's, until
-    // the parser tells one. A migration, not a rebuild: no event of the log before it is a flow's.
-    (store: Store) => {
-      const kept = store.read<{ state?: Record<string, unknown> }>('state');
-      if (kept?.state === undefined) return;
-      const owner = (kept.state['owner'] ?? {}) as Record<string, unknown>;
-      const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
-      store.write('state', {
-        ...kept,
-        state: {
-          ...kept.state,
-          owner: { ...owner, flow: owner['flow'] ?? null },
-          players: Object.fromEntries(
-            Object.entries(players).map(([key, p]) => [key, { ...p, flow: p['flow'] ?? null }])
-          ),
-        },
-      });
-    },
-  ],
-  queries: {
-    discoveries: {
-      help: "Who discovered what this season (#22), the earliest first: each item's first drop for anyone, first sighting in an inventory, or first craft, first purchase (the buyer), or first gift (the giver); each recipe's first craft, the item it gave and its story; of a kind, at or after a time, by a discoverer (username or id)",
-      input: z.object({
-        kind: z.enum(['item', 'recipe']).optional(),
-        since: z.string().optional().describe('At or after (ISO)'),
-        player: z.string().optional().describe('The discoverer: their id, or username in any case'),
-      }),
-      output: z.array(z.looseObject({ kind: z.string(), name: z.string(), at: z.string() })),
-      run: keptByState((s: LoreState, input: Parameters<typeof discoveriesView>[1]) =>
-        discoveriesView(s, input)
-      ),
-    },
-    discovery: {
-      help: "One discovery (#22): an item's by its exact name, a recipe's by its name (else the item it gave's); none if not discovered this season",
-      input: z.object({ kind: z.enum(['item', 'recipe']), name: z.string() }),
-      output: z.looseObject({ kind: z.string(), name: z.string(), at: z.string() }).nullable(),
-      run: keptByState((s: LoreState, input: Parameters<typeof discoveryOf>[1]) =>
-        discoveryOf(s, input)
-      ),
-    },
-    creations: {
-      help: 'Who created what this season (#20), the earliest first: each thing a generator made, its kind, name or story text, code, when, and its author; by a player (username or id), a kind, an exact name or story text, made since a time',
-      input: z.object({
-        player: z.string().optional(),
-        kind: z.enum(CREATION_KINDS).optional(),
-        name: z.string().optional().describe('Its exact name, emoji and all'),
-        text: z.string().optional().describe("A story's exact text"),
-        since: z.string().optional().describe('Made at or after (ISO)'),
-      }),
-      output: z.array(z.looseObject({ id: z.string(), kind: z.string() })),
-      run: keptByState((s: LoreState, input: Parameters<typeof creationsOf>[1]) =>
-        creationsOf(s, input)
-      ),
-    },
-    creation: {
-      help: "One creation (#20): by its id, or the season's earliest of a kind by its exact name or a story's text; none if not known (its author unknown)",
-      input: z.object({
-        id: z.string().optional(),
-        kind: z.enum(CREATION_KINDS).optional(),
-        name: z.string().optional(),
-        text: z.string().optional(),
-      }),
-      output: z.looseObject({ id: z.string(), kind: z.string() }).nullable(),
-      run: keptByState((s: LoreState, input: Parameters<typeof creationOf>[1]) =>
-        creationOf(s, input)
-      ),
-    },
-    ban: {
-      help: "A player's ban (the owner's unless named), when it ends: none if the state holds none; it may have ended by now",
-      input: z.object({ player: z.string().optional() }),
-      output: z.object({ until: z.string().nullable(), since: z.string() }).nullable(),
-      run: keptByState((s: LoreState, input: { player?: string }) => banOf(s, input.player)),
-    },
-    accumulo: {
-      help: "The owner's accumulo: the turns counted, the bot's word that it is full (`ready`), and where the two disagreed",
-      output: z.looseObject({
-        as_of: z.string().nullable(),
-        count: z.number(),
-        exact: z.boolean(),
-        max: z.number().nullable(),
-        ready: z.boolean(),
-        used_at: z.string().nullable(),
-        locked: z.number().nullable(),
-        drift: z.array(z.looseObject({ kind: z.string(), at: z.string() })),
-      }),
-      run: (s): Accumulo => accumuloOf(s),
-    },
-    mark: {
-      help: "A player's high-water mark as of a time this season (the owner's unless named, by username or id): the highest ladder step they had been seen at by then, its code, and since when they held it; now without `at`; none before any",
-      input: z.object({
-        name: z.string().optional(),
-        at: z
-          .union([z.string(), z.number()])
-          .optional()
-          .describe('When: an ISO time or ms; now without it'),
-      }),
-      output: z.object({ step: z.number(), code: z.string(), since: z.string() }).nullable(),
-      run: keptByState((s: LoreState, input: { name?: string; at?: string | number }) => {
-        const p =
-          input.name === undefined ? playerOf(s, ownerKey(s) ?? '') : playerOf(s, input.name);
-        const at = typeof input.at === 'string' ? Date.parse(input.at) : input.at;
-        return p === null ? null : markAt(p.steps_seen, s.season.since, at);
-      }),
-    },
-    player: {
-      help: 'A player as the turns and answers the account reads tell (by username or id): their name and level in the game, their turns seen and unseen, their rest, their accumulo, their trainings, the XP seen and their level-ups; none if never heard of',
-      input: z.object({ name: z.string() }),
-      output: z.looseObject({ turns: z.number(), unseen: z.number() }).nullable(),
-      run: keptByState((s: LoreState, input: { name: string }) => playerOf(s, input.name)),
-    },
-    stat: {
-      help: "A player's stat now (the owner's unless named), by its dotted path (xp, level, episode, coins, location, skills.Stoccaggio): its value, whether every change since their last profile was seen, and when it changed; none before a profile",
-      input: z.object({ player: z.string().optional(), stat: z.string() }),
-      output: z.object({ value: z.unknown(), exact: z.boolean(), as_of: z.string() }).nullable(),
-      run: keptByState((s: LoreState, input: { player?: string; stat: string }) =>
-        statOf(s, input.stat, input.player)
-      ),
-    },
-    profile: {
-      help: "A player's last profile (/info), the owner's unless named: whole, or one stat by its dotted path (level, xp, coins, skills.Stoccaggio, equipment.weapon.level); none if not known",
-      input: z.object({ player: z.string().optional(), stat: z.string().optional() }),
-      output: z.unknown(),
-      run: keptByState((s: LoreState, input: { player?: string; stat?: string }) =>
-        profileOf(s, input.player, input.stat)
-      ),
-    },
-    bans: {
-      help: 'Every banned player, with when their ban ends and when it was told',
-      output: z.record(z.string(), z.object({ until: z.string().nullable(), since: z.string() })),
-      run: (s) => s.bans,
-    },
-    inventory: {
-      help: "A player's inventory (the owner's unless named): each item's count, rarity, tags and whether it is exact, and when a whole listing (/zaino) last set it; none for a player the state does not know",
-      input: z.object({ player: z.string().optional() }),
-      output: z.looseObject({ held: z.number(), listed: z.string().nullable() }).nullable(),
-      run: keptByState((s: LoreState, input: { player?: string }) =>
-        inventoryOfPlayer(s, input.player)
-      ),
-    },
-    places: {
-      help: "The game's places, by code: the level and the items entering each takes, one each, where one can go from it, and its pictures (`media`, newest last: each its id, for `media({ id })`, its kind, type and size, and where it was seen)",
-      output: z.record(z.string(), z.looseObject({ name: z.string() })),
-      run: (s) => placesOf(s),
-    },
-    guardians: {
-      help: 'The guardians made, by the code of the place a guardian is asked from ("Almeno un guardiano generato da"): whether one has been made there by anyone, as last told',
-      output: z.record(z.string(), z.boolean()),
-      run: (s) => s.guardians,
-    },
-    market: {
-      help: "The market now: the companies there are, by id, each its name (emoji included) and latest value, its change and direction, how it was told, and when; and the bot's updates, the interval their times teach, the last on schedule, the next due, and those missed",
-      output: z.looseObject({ as_of: z.string().nullable() }),
-      run: keptByState((s: LoreState) => marketNow(s)),
-    },
-    marketHistory: {
-      help: "Each company's values through time, by id: those there are (those gone too with `gone`, kept two weeks after their newest value; one if named: its id, or a name it has or had), with its name and when it was gone (if it is), its points oldest first, between `since` and `until` (ISO; all without): each point's time, value, change, percentage, and how it was told (`update`, `forced`, `listing`)",
-      input: z.object({
-        company: z.string().optional(),
-        since: z.string().optional(),
-        until: z.string().optional(),
-        gone: z.boolean().optional(),
-      }),
-      output: z.record(
-        z.string(),
-        z.object({
-          name: z.string(),
-          gone: z.string().nullable(),
-          points: z.array(z.looseObject({ t: z.string(), value: z.number() })),
-        })
-      ),
-      run: keptByState(
-        (
-          s: LoreState,
-          input: { company?: string; since?: string; until?: string; gone?: boolean }
-        ) => marketHistory(s, input)
-      ),
-    },
-    investments: {
-      help: "A player's open investments (the owner's unless named), by the company's id: its name, what is invested, the value it was entered at, its worth as last told, and `now`, its worth at the company's latest value; none for a player the state does not know",
-      input: z.object({ player: z.string().optional() }),
-      output: z.record(z.string(), z.looseObject({ now: z.number().nullable() })).nullable(),
-      run: keptByState((s: LoreState, input: { player?: string }) =>
-        investmentsOf(s, input.player)
-      ),
-    },
-    shop: {
-      help: "The shop's items for its day (the same for every player; `today`: its day is today's, in Italy), each with its rarity, tags and price, and whether the player (the owner unless named) has bought it, as their own listing of the day marked it (none: not known). `at` (ISO) is when `today` is told of, now by default",
-      input: z.object({ player: z.string().optional(), at: z.string().optional() }),
-      output: z.looseObject({
-        day: z.string().nullable(),
-        today: z.boolean(),
-        items: z.array(z.looseObject({ item: z.string(), bought: z.boolean().nullable() })),
-      }),
-      run: (s, input: { player?: string; at?: string }) =>
-        shopOf(s, input.at === undefined ? Date.now() : Date.parse(input.at), input.player),
-    },
-    shopSeen: {
-      help: 'Every item the shop has been seen selling, by name: its rarity and tags, its first and latest day on sale (YYYY-MM-DD, in Italy), and on how many days',
-      output: z.record(z.string(), z.looseObject({ first: z.string(), last: z.string() })),
-      run: (s) => s.shop.seen,
-    },
-    catalogue: {
-      help: 'Every item seen in the game, by name: its rarity and tags as last told, and when and how it was first seen (drop, level-up, inventory, gift, place, shop, generated)',
-      output: z.record(z.string(), z.looseObject({ rarity: z.string(), first: z.string() })),
-      run: (s) => s.catalogue,
-    },
-    recipes: {
-      help: "The game's recipes, by name: each one's level, what it takes (each item's rarity, tags and how many, none if not known) and what it gives (once seen made), as any player's list and answers last told",
-      output: z.record(z.string(), z.looseObject({ ingredients: z.array(z.unknown()) })),
-      run: (s) => recipesOf(s),
-    },
-    recipe: {
-      help: "A recipe, by its name or a part of it (as /ricetta, ignoring case, when one recipe alone has it): what it takes and gives, and a player's own (the owner's unless named): how many items they lack and which, as last told; none if no one recipe is named so",
-      input: z.object({ name: z.string(), player: z.string().optional() }),
-      output: z.looseObject({ name: z.string(), player: z.unknown() }).nullable(),
-      run: keptByState((s: LoreState, input: { name: string; player?: string }) =>
-        recipeOf(s, input.name, input.player)
-      ),
-    },
-    trip: {
-      help: 'A trip planned (the owner\'s unless a player is named) to a place, by its code: the way from where they are through the places known, and each step\'s level, the items it takes (one each, up or down alike) and those they are known to lack or not known to hold, the guardians it asks and whether one has been made at each (by anyone; a neutral place asks none of a ticket holder), and for a neutral place whether "Neutralizzato" holds (not asked of "Il Neutrale"); ok true, false, or none when it cannot be told. `at` (ISO) is when, now by default',
-      input: z.object({ to: z.string(), player: z.string().optional(), at: z.string().optional() }),
-      output: z.looseObject({ to: z.string(), ok: z.boolean().nullable() }),
-      run: (s, input: { to: string; player?: string; at?: string }) =>
-        tripOf(
-          s,
-          input.to,
-          input.at === undefined ? Date.now() : Date.parse(input.at),
-          input.player
-        ),
-    },
-    reach: {
-      help: "How far a player (the owner unless named) can climb now: from where they are (back to their faction's ladder first, if on the neutral one), up it a step at a time, each step's level (unchecked when theirs or its is unknown), guardians made and items taken from a copy of their inventory. `reached` is K, the highest step of their ladder they can be at; `next` the step they stopped at, with what they would lack; `top` when no place above is known; `unknown` why the walk could not be told (player, alignment, location, way back, requirements, guardian)",
-      input: z.object({ player: z.string().optional() }),
-      output: z.looseObject({
-        player: z.string().nullable(),
-        ladder: z.string().nullable(),
-        from: z.string().nullable(),
-        level: z.number().nullable(),
-        path: z.array(z.string()),
-        reached: z.object({ code: z.string(), step: z.number() }).nullable(),
-        next: z.looseObject({ code: z.string() }).nullable(),
-        top: z.boolean(),
-        unknown: z.string().nullable(),
-      }),
-      run: keptByState((s: LoreState, input: { player?: string }) => reachOf(s, input.player)),
-    },
-    holders: {
-      help: 'Who holds an item, by its exact name: each player the state knows of (the owner too), with how many and whether it is exact, most first',
-      input: z.object({ item: z.string() }),
-      output: z.array(
-        z.object({
-          playerName: z.string(),
-          playerId: z.string().nullable(),
-          qty: z.number(),
-          exact: z.boolean(),
-        })
-      ),
-      run: keptByState((s: LoreState, input: { item: string }) => holdersOf(s, input.item)),
-    },
-    count: {
-      help: 'How many of an item the owner holds, as the state estimates it',
-      input: z.object({ name: z.string() }),
-      output: z.number(),
-      run: (s, input: { name: string }) => {
-        const all = heldKept(s, undefined);
-        return Object.hasOwn(all, input.name) ? (all[input.name] as number) : 0;
       },
-    },
-    health: {
-      help: "Whether @LoreGameBot is answering now (docs/game-bots.md §5.16): up, suspect (silent for a minute while a command waits), down, or catching-up (replaying what it missed); since when, why, its last reply's latency, and its latest outages",
-      output: z.looseObject({ state: z.string(), since: z.string().nullable() }),
-      run: (s) => s.health,
-    },
-    held: {
-      help: 'Every item the owner holds, with its count',
-      output: z.record(z.string(), z.number()),
-      run: (s) => heldKept(s, undefined),
-    },
-  },
-});
+      // 0.34.0 holds /accumulo for no time: its unlock alone, the bot's line, says when. A hold kept
+      // from before (a "not yet" for the turns lacking at 15 minutes each, the level gate's 6 hours)
+      // is dropped.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        const r = kept?.state?.['readiness'] as ReadinessState | undefined;
+        if (kept?.state === undefined || r === undefined) return;
+        const commands = { ...r.commands };
+        const was = commands[ACCUMULO];
+        if (was !== undefined) {
+          const { readyAt: _, why: __, ...rest } = was;
+          commands[ACCUMULO] = rest;
+        }
+        const { level: ___, ...holds } = r.holds;
+        store.write('state', {
+          ...kept,
+          state: { ...kept.state, readiness: { ...r, commands, holds } },
+        });
+      },
+      // 0.35.0 keeps the market, the companies and every player's investments: added, from the seed
+      // its store holds if one was put there before it started (`market-seed`, the history the
+      // exports tell: tools/market-seed), else none known.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        const seed = store.read<{
+          market?: unknown;
+          market_history?: unknown;
+          companies?: unknown;
+          players?: Record<string, { investments?: unknown }>;
+        }>('market-seed');
+        const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
+        const invested = seed?.players ?? {};
+        const at = new Date().toISOString();
+        const all: Record<string, Record<string, unknown>> = { ...players };
+        for (const name of Object.keys(invested))
+          if (!Object.hasOwn(all, name))
+            Object.defineProperty(all, name, {
+              value: initialPlayer(at) as unknown as Record<string, unknown>,
+              enumerable: true,
+              writable: true,
+              configurable: true,
+            });
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            // As 0.35.0 kept it (by name), or a seed's (by id, 0.36.0's, with its history).
+            market: kept.state['market'] ??
+              seed?.market ?? {
+                as_of: null,
+                quotes: {},
+                series: {},
+                schedule: initialMarket().schedule,
+              },
+            ...(seed?.market_history === undefined ? {} : { market_history: seed.market_history }),
+            companies: kept.state['companies'] ?? seed?.companies ?? {},
+            players: Object.fromEntries(
+              Object.entries(all).map(([name, p]) => [
+                name,
+                {
+                  investments: Object.hasOwn(invested, name)
+                    ? (invested[name]?.investments ?? {})
+                    : {},
+                  ...p,
+                },
+              ])
+            ),
+          },
+        });
+      },
+      // 0.36.0 keeps the companies by id, their renames followed, those gone apart with their history
+      // (`market_history`), their pages within: a market kept by name is replayed so, and each
+      // player's investments named by the company's id.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        const { companies: pages, ...rest } = kept.state as {
+          companies?: Record<string, CompanyPage>;
+          market?: {
+            as_of: string | null;
+            quotes?: unknown;
+            series?: Record<string, Point[]>;
+            schedule: unknown;
+          };
+          players?: Record<string, { investments?: Record<string, unknown> }>;
+        } & Record<string, unknown>;
+        const market = rest.market;
+        if (market === undefined || market.quotes === undefined) {
+          store.write('state', {
+            ...kept,
+            state: { market_history: { series: {}, gone: {} }, ...rest },
+          });
+          return;
+        }
+        let c = companiesFromNames(market.series ?? {}, pages ?? {});
+        const at = market.as_of ?? new Date().toISOString();
+        const players = Object.fromEntries(
+          Object.entries(rest.players ?? {}).map(([name, p]) => {
+            const investments: Record<string, unknown> = {};
+            for (const [company, x] of Object.entries(p.investments ?? {})) {
+              const made = idOf(c, company, at);
+              c = made.companies;
+              Object.defineProperty(investments, made.id, {
+                value: x,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+              });
+            }
+            return [name, { ...p, investments }];
+          })
+        );
+        store.write('state', {
+          ...kept,
+          state: {
+            ...rest,
+            players,
+            market: { as_of: market.as_of, companies: c.companies, schedule: market.schedule },
+            market_history: { series: c.series, gone: c.gone },
+          },
+        });
+      },
+      // 0.37.0 keeps a company gone with its history, out of the series of those there are, and
+      // forgets it two weeks after its newest value.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        const market = kept?.state?.['market'] as { as_of: string | null } | undefined;
+        const history = kept?.state?.['market_history'] as
+          | { series: Record<string, Point[]>; gone: Record<string, Record<string, unknown>> }
+          | undefined;
+        if (kept?.state === undefined || history === undefined) return;
+        const series = { ...history.series };
+        const gone: Record<string, Gone> = {};
+        for (const [id, g] of Object.entries(history.gone)) {
+          Object.defineProperty(gone, id, {
+            value: { points: Object.hasOwn(series, id) ? series[id] : [], ...g },
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+          delete series[id];
+        }
+        const c =
+          market?.as_of == null
+            ? { gone }
+            : purged({ companies: {}, gone, series: {} }, market.as_of);
+        store.write('state', {
+          ...kept,
+          state: { ...kept.state, market_history: { series, gone: c.gone } },
+        });
+      },
+      // 0.38.0 keeps the shop: added, nothing known (from the next listing).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined || kept.state['shop'] !== undefined) return;
+        store.write('state', { ...kept, state: { ...kept.state, shop: initialShop() } });
+      },
+      // 0.39.0 keeps a catalogue of every item seen: seeded from the items the state holds (every
+      // inventory, the places, the shop's history).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined || kept.state['catalogue'] !== undefined) return;
+        const s = { ...initialState(), ...kept.state } as LoreState;
+        store.write('state', {
+          ...kept,
+          state: { ...kept.state, catalogue: catalogueOf(s, new Date().toISOString()) },
+        });
+      },
+      // 0.44.0 keeps the recipes, the game's and each player's: added, none known (from the next
+      // list or answer).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined || kept.state['recipes'] !== undefined) return;
+        const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
+        const migrated = Object.entries(players).map(([name, p]) => [
+          name,
+          { ...p, recipes: p['recipes'] ?? {} },
+        ]);
+        store.write('state', {
+          ...kept,
+          state: { ...kept.state, players: Object.fromEntries(migrated), recipes: {} },
+        });
+      },
+      // 0.45.0 keeps each place's pictures: added, none known (from its next sight, or a seed).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        const places = kept?.state?.['places'] as
+          Record<string, Record<string, unknown>> | undefined;
+        if (kept?.state === undefined || places === undefined) return;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            places: Object.fromEntries(
+              Object.entries(places).map(([code, p]) => [code, { ...p, media: p['media'] ?? [] }])
+            ),
+          },
+        });
+      },
+      // 0.46.0 keeps when each place's requirements were told, apart from its exits: those it holds
+      // as of its latest change, a place none were told of none (a seed's then taken).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        const places = kept?.state?.['places'] as
+          Record<string, Record<string, unknown>> | undefined;
+        if (kept?.state === undefined || places === undefined) return;
+        const told = (p: Record<string, unknown>): boolean =>
+          (p['level'] ?? null) !== null ||
+          ((p['items'] as unknown[] | undefined) ?? []).length > 0 ||
+          ((p['guardians'] as unknown[] | undefined) ?? []).length > 0;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            places: Object.fromEntries(
+              Object.entries(places).map(([code, p]) => [
+                code,
+                {
+                  ...p,
+                  requirements_as_of: p['requirements_as_of'] ?? (told(p) ? p['as_of'] : null),
+                },
+              ])
+            ),
+          },
+        });
+      },
+      // 0.50.0 keeps the bot's health: added, answering as far as it knows.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined || kept.state['health'] !== undefined) return;
+        store.write('state', { ...kept, state: { ...kept.state, health: initialHealth() } });
+      },
+      // 0.50.1 tells no `slow` (0.50.0's, a probe's answer in private): a health kept so is up.
+      // Never drop it: a store it ran on is at its version, and a store newer than the migrations
+      // fails to load (0.50.1 dropped it once, and the live state failed; 0.50.2 restored it).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        const health = kept?.state?.['health'] as Record<string, unknown> | undefined;
+        if (kept?.state === undefined || health?.['state'] !== 'slow') return;
+        store.write('state', {
+          ...kept,
+          state: { ...kept.state, health: { ...health, state: 'up' } },
+        });
+      },
+      // 0.56.0 keeps people by their stable id (#17): each player kept so far is kept by username,
+      // its `name`, until an event links it to an id (a lazy re-key); the owner's id, none known.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        const owner = (kept.state['owner'] ?? {}) as Record<string, unknown>;
+        const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            owner: { id: null, ...owner },
+            players: Object.fromEntries(
+              Object.entries(players).map(([key, p]) => [key, { name: key, ...p }])
+            ),
+          },
+        });
+      },
+      // 0.57.0 keeps each player's high-water mark (#18): none yet, nothing seen; the season's start
+      // none, until the node's config gives it.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            season: kept.state['season'] ?? { since: null },
+            players: Object.fromEntries(
+              Object.entries(players).map(([key, p]) => [
+                key,
+                { high_water: null, steps_seen: {}, ...p },
+              ])
+            ),
+          },
+        });
+      },
+      // 0.58.0 keeps when each step was first seen too (#19): one kept by 0.57.0 was first seen when
+      // last, as far as it knows.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            players: Object.fromEntries(
+              Object.entries(players).map(([key, p]) => {
+                const seen = (p['steps_seen'] ?? {}) as Record<string, unknown>;
+                const steps = Object.fromEntries(
+                  Object.entries(seen).map(([code, at]) => [
+                    code,
+                    typeof at === 'string' ? { first: at, last: at } : at,
+                  ])
+                );
+                return [key, { ...p, steps_seen: steps }];
+              })
+            ),
+          },
+        });
+      },
+      // 0.59.0 keeps who created what (#20): the section is added, empty (a seed of the exports fills
+      // it).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        store.write('state', {
+          ...kept,
+          state: { ...kept.state, creations: kept.state['creations'] ?? {} },
+        });
+      },
+      // 0.61.0 keeps who discovered what (#22): the section is added, empty (a rebuild from the
+      // exports fills it).
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            discoveries: kept.state['discoveries'] ?? { items: {}, recipes: {} },
+          },
+        });
+      },
+      // 0.62.2 keeps no sighting before the season's start (#25): a step's span across it, a sighting
+      // of the season before merged with this one's, is kept from its last; one before it, dropped.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        const since =
+          (kept.state['season'] as { since?: string | null } | undefined)?.since ?? null;
+        const players = (kept.state['players'] ?? {}) as Record<string, Player>;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            players: Object.fromEntries(
+              Object.entries(players).map(([key, p]) => {
+                const steps_seen = seenThisSeason(p.steps_seen, since);
+                return [key, { ...p, steps_seen, high_water: highWaterOf(steps_seen, since) }];
+              })
+            ),
+          },
+        });
+      },
+      // 0.63.0 discovers an item by its first owner, a purchase and a gift included: each item an
+      // inventory holds this season is found by its holder when the state last set it, unless found
+      // earlier (`ownedFound`). A migration, not a rebuild (a new `reducerVersion`): the log alone
+      // would lose what the exports' history and the seeds gave; a history taken again rebuilds it
+      // exactly. Nothing announced: a migration publishes nothing.
+      (store: Store) => {
+        const kept = store.read<{ state?: Partial<LoreState> }>('state');
+        const s = kept?.state;
+        if (
+          s?.discoveries === undefined ||
+          s.inventory === undefined ||
+          s.players === undefined ||
+          s.season === undefined
+        )
+          return;
+        const discoveries = ownedFound(s as LoreState);
+        if (discoveries === s.discoveries) return;
+        store.write('state', { ...kept, state: { ...s, discoveries } });
+      },
+      // 0.64.0 takes a reset of the game as the season's start (#28): the season is not stale, no
+      // reset having been seen yet.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        const season = (kept.state['season'] ?? { since: null }) as Record<string, unknown>;
+        store.write('state', {
+          ...kept,
+          state: { ...kept.state, season: { ...season, stale: false } },
+        });
+      },
+      // 0.66.0 follows each player's /genera… flow (#27): none open, the owner's nor anyone's, until
+      // the parser tells one. A migration, not a rebuild: no event of the log before it is a flow's.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>('state');
+        if (kept?.state === undefined) return;
+        const owner = (kept.state['owner'] ?? {}) as Record<string, unknown>;
+        const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
+        store.write('state', {
+          ...kept,
+          state: {
+            ...kept.state,
+            owner: { ...owner, flow: owner['flow'] ?? null },
+            players: Object.fromEntries(
+              Object.entries(players).map(([key, p]) => [key, { ...p, flow: p['flow'] ?? null }])
+            ),
+          },
+        });
+      },
+      // 0.67.0 names every player by reference (src/player-ref.ts): an id alone where the state
+      // knows it, else the username alone; never both. The state kept before a rebuild and a
+      // creations seed waiting are translated as the state is.
+      (store: Store) => {
+        for (const doc of [STATE_DOC, BEFORE_HISTORY]) {
+          const kept = store.read<{ state?: Record<string, unknown> }>(doc);
+          if (kept?.state !== undefined)
+            store.write(doc, { ...kept, state: withPlayerRefs(kept.state) });
+        }
+        const seed = store.read<{ creations?: unknown }>(CREATIONS_SEED);
+        if (Array.isArray(seed?.creations))
+          store.write(CREATIONS_SEED, {
+            ...seed,
+            creations: (seed.creations as Record<string, unknown>[]).map((c) => ({
+              ...c,
+              author: authorRef(c['author'], () => undefined),
+            })),
+          });
+      },
+    ],
+    queries: resolving(QUERIES, people),
+  };
+}
+
+const base = statePlugin<Kept>(specOf());
 
 /** Its node's config: the state plugin's, with the pins the owner wants first by default. */
 type Config = z.ZodObject<{ pin: z.ZodDefault<z.ZodArray> }>;
@@ -1304,6 +1519,20 @@ const config = (base.manifest.config as Config).extend({
     ),
 });
 
+/** The ids an event names by reference: its player, a gift's receiver, a company's leader, members. */
+export function idsIn(e: { [k: string]: unknown }): string[] {
+  const idOf = (v: unknown): string[] => {
+    const id = (v as { id?: unknown } | null | undefined)?.id;
+    return typeof id === 'string' ? [id] : [];
+  };
+  const members = Array.isArray(e['members']) ? (e['members'] as { player?: unknown }[]) : [];
+  return [
+    ...idOf(e['player']),
+    ...idOf(e['to']),
+    ...idOf(e['leader']),
+    ...members.flatMap((m) => idOf(m.player)),
+  ];
+}
 /** Its input to the account's `photo` (MegaBotTron1999's D151): optional, its edge the leave. */
 export const PHOTO_INPUT = 'photo';
 /**
@@ -1345,8 +1574,9 @@ export const amendInput = z
     kind: z.enum(CREATION_KINDS).optional().describe('Else its kind…'),
     name: z.string().optional().describe('…and its exact name'),
     text: z.string().optional().describe("…or a story's exact text"),
-    playerId: z.string().describe("The author's Telegram id"),
-    playerName: z.string().optional().describe('Their username, if known'),
+    player: playerRefSchema.describe(
+      'The author: their Telegram id, else their username (src/player-ref.ts); never both'
+    ),
     reason: z.string().min(1).describe('Why: the proof checked, or the owner’s correction'),
     made: z
       .string()
@@ -1454,11 +1684,30 @@ async function create(ctx: PluginContext): Promise<Instance> {
   /** The places whose picture is being fetched. */
   const fetching = new Set<string>();
   let queue: Promise<void> = Promise.resolve();
+  /** The ids identified this run (`identify`): each once its username is known. */
+  const identified = new Set<string>();
+  /**
+   * The `loregame.identified` facts an event brings (game-bots 0.67.0): for each id it names whose
+   * username the people directory knows, once a run, so that a record the state keeps by that
+   * username alone is kept by the id instead, before the event is applied.
+   */
+  const identify = (e: { type: string; t: number; [k: string]: unknown }): BusEvent[] => {
+    const out: BusEvent[] = [];
+    for (const id of idsIn(e)) {
+      if (identified.has(id)) continue;
+      const username = ctx.people.person(id)?.username;
+      if (username === undefined || username === '') continue;
+      identified.add(id);
+      out.push({ type: IDENTIFIED_EVENT, t: e.t, id, username });
+    }
+    return out;
+  };
   const bus = Object.create(ctx.bus, {
     subscribe: {
       value: (pattern: string, handler: EventHandler) => {
         if (pattern === LOREGAME_PARSER) deliver = handler;
         return ctx.bus.subscribe(pattern, (e, at) => {
+          if (pattern === LOREGAME_PARSER) for (const x of identify(e)) handler(x, undefined);
           handler(e, at);
           if (!live) return;
           sight(e);
@@ -1494,11 +1743,17 @@ async function create(ctx: PluginContext): Promise<Instance> {
     const entry = { type: SEASON_EVENT, t: ctx.clock.now(), since: start };
     return [{ entry, at: undefined }] as unknown as LogTail['entries'];
   };
+  /** A catch-up's entries, each preceded by the identities it brings (`identify`): no log place. */
+  const identifying = (entries: LogTail['entries']): LogTail['entries'] =>
+    entries.flatMap((x) => [
+      ...identify(x.entry).map((entry) => ({ entry, at: undefined })),
+      x,
+    ]) as unknown as LogTail['entries'];
   const events = Object.create(ctx.events, {
     after: {
       value: (cursor: LogCursor, options?: { types?: readonly string[] }): LogTail => {
         const tail = ctx.events.after(cursor, options);
-        if (merging === undefined) return tail;
+        if (merging === undefined) return { ...tail, entries: identifying(tail.entries) };
         const h = merging;
         merging = undefined;
         const from = start === null ? Number.NEGATIVE_INFINITY : Date.parse(start);
@@ -1511,13 +1766,16 @@ async function create(ctx: PluginContext): Promise<Instance> {
           ...tail,
           entries: [
             ...seasonFirst(cursor),
-            ...(mergeHistory({ ...h, events: told }, logged, options?.types) as LogTail['entries']),
+            ...identifying(
+              mergeHistory({ ...h, events: told }, logged, options?.types) as LogTail['entries']
+            ),
           ],
         };
       },
     },
   }) as PluginContext['events'];
-  const inner = await base.create(
+  // Its own spec, its queries resolving a username through the account's people (game-bots 0.67.0).
+  const inner = await statePlugin<Kept>(specOf(ctx.people)).create(
     Object.create(ctx, { bus: { value: bus }, events: { value: events } }) as PluginContext
   );
   const reads = inner.interface?.state as Record<string, (input?: unknown) => unknown>;

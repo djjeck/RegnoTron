@@ -128,7 +128,7 @@ describe('the market’s companies', () => {
     const page = {
       size: 1,
       max: 20,
-      leader: 'bob',
+      leader: { username: 'bob' },
       power: 5,
       members: [],
       value: 100,
@@ -167,7 +167,7 @@ describe('the market’s companies', () => {
         'Pinco Spa': {
           size: 1,
           max: 20,
-          leader: 'bob',
+          leader: { username: 'bob' },
           power: 5,
           members: [],
           value: 103,
@@ -178,7 +178,7 @@ describe('the market’s companies', () => {
     );
     expect(Object.keys(c.companies)).toEqual(['pinco-spa']);
     expect(c.series['pinco-spa']?.map((x) => x.value)).toEqual([100, 101, 102, 103]);
-    expect(c.companies['pinco-spa']?.page?.leader).toBe('bob');
+    expect(c.companies['pinco-spa']?.page?.leader).toEqual({ username: 'bob' });
     expect(c.gone['tizio-srl']?.gone).toBe(at(2));
     // A company missing from one time's points, but quoted after: not gone.
     const lossy = companiesFromNames(

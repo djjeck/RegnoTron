@@ -22,6 +22,7 @@
  * company's whose name, or letters, it has.
  */
 import { type Point, type Via, withPoint } from '#src/market.ts';
+import { type PlayerRef } from '#src/player-ref.ts';
 
 /** A company's latest quote. */
 export interface CompanyQuote {
@@ -37,9 +38,10 @@ export interface CompanyQuote {
 export interface CompanyPage {
   size: number;
   max: number;
-  leader: string;
+  /** Its leader, by reference (src/player-ref.ts). */
+  leader: PlayerRef;
   power: number;
-  members: { player: string; faction: string; level: number; power: number }[];
+  members: { player: PlayerRef; faction: string; level: number; power: number }[];
   value: number;
   profile: string | null;
   as_of: string;

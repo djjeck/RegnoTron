@@ -4,15 +4,17 @@
  * exported chat's span, from the season's start: the latest reset of the game in the exports (#28).
  * Pure: the replay's events and the messages they came from.
  *
- * **Each person by their id, as live:** the live account keeps a people directory (MegaBotTron1999's
- * D167), so the parser names each player it publishes by their id too; the replay's account keeps
- * none, so its events name players by username alone. Each is given the id the messages give the
- * sender of that username (the latest heard, in any case), as the directory would, else the id the
- * usernames known (`--people`, `--state`) give it: the owner's, their own messages'. An id the
- * parser gave is kept.
+ * **Each person by their id, as live** (src/player-ref.ts, game-bots 0.67.0): the live account
+ * keeps a people directory (MegaBotTron1999's D167), so the parser names each player it knows by
+ * their id alone; the replay's account knows fewer, so its events name some by username alone. Each
+ * of those is named by the id the messages give the sender of that username instead (the latest
+ * heard, in any case), as the directory would, else by the id the live account's people directory
+ * (`--people`) gives it: the owner's, their own messages'. An id the parser gave is kept; a username
+ * none of them knows stays alone.
  */
 import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { type History, HISTORY_FORMAT } from '@regnotron/game-bots/history.ts';
+import { type PlayerRef } from '@regnotron/game-bots/player-ref.ts';
 import { FLOW_EVENT, RESET_EVENT } from '@regnotron/game-bots/plugins/loregame.ts';
 
 /** The parser's events, as the replay recorded them. */
@@ -73,25 +75,8 @@ export function historyOf(
     chats,
     events: events
       .filter((e) => historical(e) && kept(e.t))
-      .map(({ instance: _, ...e }) => withIds(e as BusEvent, ids)),
+      .map(({ instance: _, ...e }) => withRefs(e as BusEvent, ids)),
   };
-}
-
-/**
- * The usernames a copy of the live state knows, by Telegram id (its `players`, each kept by their
- * id once linked, with the username they last played as): so that the history names each player as
- * the live state does. None of a state it cannot read.
- */
-export function usernamesOf(state: unknown): Record<string, string> {
-  const doc = state as { state?: { players?: unknown } } | undefined;
-  const players = doc?.state?.players;
-  if (typeof players !== 'object' || players === null) return {};
-  const out: Record<string, string> = {};
-  for (const [key, p] of Object.entries(players)) {
-    const name = (p as { name?: unknown } | null)?.name;
-    if (/^\d+$/u.test(key) && typeof name === 'string' && name !== '') out[key] = name;
-  }
-  return out;
 }
 
 /**
@@ -145,28 +130,33 @@ export function peopleOf(
 }
 
 /**
- * `e` with each person it names by username named by id as well, where the parser gave none (as the
- * live parser's `withIds`): a player, a gift's receiver, a company's leader and members.
+ * `e` with each person it names by username alone named by their id instead, where the messages or
+ * the people known give it (as the live parser would, its directory knowing them): a player, a
+ * gift's receiver, a company's leader and members. An id the parser gave is kept.
  */
-export function withIds(e: BusEvent, people: People): BusEvent {
-  const id = (name: unknown, mine: unknown, given: unknown): unknown => {
-    if (typeof given === 'string') return given;
-    if (mine === true) return people.owner ?? given ?? null;
-    return typeof name === 'string' && name !== ''
-      ? (people.byName.get(name.toLowerCase()) ?? given ?? null)
-      : (given ?? null);
+export function withRefs(e: BusEvent, people: People): BusEvent {
+  const ref = (r: unknown, mine: unknown): unknown => {
+    const given = r as PlayerRef | null | undefined;
+    if (given?.id !== undefined) return given;
+    const id =
+      mine === true
+        ? people.owner
+        : given?.username === undefined
+          ? undefined
+          : people.byName.get(given.username.toLowerCase());
+    return typeof id === 'string' ? { id } : (given ?? null);
   };
   const out: Record<string, unknown> = { ...e };
-  for (const [name, key, mine] of [
-    ['playerName', 'playerId', 'owner'],
-    ['toName', 'toId', 'toOwner'],
-    ['leaderName', 'leaderId', ''],
+  for (const [field, mine] of [
+    ['player', 'owner'],
+    ['to', 'toOwner'],
+    ['leader', ''],
   ] as const)
-    if (name in e) out[key] = id(e[name], mine === '' ? false : e[mine], e[key]);
+    if (field in e) out[field] = ref(e[field], mine === '' ? false : e[mine]);
   if (Array.isArray(e['members']))
     out['members'] = (e['members'] as Record<string, unknown>[]).map((m) => ({
       ...m,
-      playerId: id(m['playerName'], false, m['playerId']),
+      player: ref(m['player'], false),
     }));
   return out as BusEvent;
 }

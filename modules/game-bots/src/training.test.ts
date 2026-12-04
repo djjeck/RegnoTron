@@ -103,7 +103,7 @@ describe('a player’s trainings, in the state', () => {
     type: 'loregame.training',
     t,
     chat: GROUP,
-    player: 'bob',
+    player: { username: 'bob' },
     owner: false,
     ...payload,
   });
@@ -123,7 +123,10 @@ describe('a player’s trainings, in the state', () => {
     s = reduce(s, training(T + DAY + 4 * 60 * MIN, { result: 'soon', retryMs: 20 * 60 * MIN }));
     expect(playerOf(s, 'bob')?.training).toMatchObject({ seen: 1, unseen: 1 });
     // A "too soon" before any training seen tells of nothing it can count.
-    s = reduce(s, { ...training(T, { result: 'soon', retryMs: MIN }), player: 'carol' });
+    s = reduce(s, {
+      ...training(T, { result: 'soon', retryMs: MIN }),
+      player: { username: 'carol' },
+    });
     expect(playerOf(s, 'carol')?.training).toMatchObject({ seen: 0, unseen: 0 });
   });
 });

@@ -13,7 +13,7 @@ import {
 const at = (day: number) => `2026-11-${String(day).padStart(2, '0')}T10:00:00.000Z`;
 const found = (day: number, name: string | null, id: string | null = null) => ({
   at: at(day),
-  by: { id, name },
+  by: id !== null ? { id } : name === null ? null : { username: name },
   chat: '-1001',
   message: String(day),
 });
@@ -37,7 +37,7 @@ describe('who discovered what', () => {
     expect(same).toBe(d);
     // Earlier (told out of order): it wins.
     d = withItemsFound(d, [{ item: 'un sasso', via: 'craft' }], found(4, 'erin'));
-    expect(d.items['un sasso']).toMatchObject({ via: 'craft', by: { name: 'erin' } });
+    expect(d.items['un sasso']).toMatchObject({ via: 'craft', by: { username: 'erin' } });
     d = withItemsFound(
       d,
       [
@@ -66,20 +66,20 @@ describe('who discovered what', () => {
     d = withItemsFound(d, [{ item: 'una pigna', via: 'drop' }], found(8, 'carol', '3000'));
     d = withRecipeFound(d, {
       ...crafted(9, 'La zuppa', 'il brodo'),
-      by: { id: null, name: 'bob' },
+      by: { username: 'bob' },
     });
     expect(foundSince(d, null)).toBe(d);
     expect(foundSince(d, at(1))).toBe(d);
     expect(Object.keys(foundSince(d, at(6)).items)).toEqual(['una pigna']);
     expect(foundSince(d, at(6)).recipes).toBe(d.recipes);
     const linked = linkedDiscoverers(d, '2000', 'BOB');
-    expect(linked.items['un sasso']?.by).toEqual({ id: '2000', name: 'Bob' });
-    expect(linked.recipes['La zuppa']?.by).toEqual({ id: '2000', name: 'bob' });
+    expect(linked.items['un sasso']?.by).toEqual({ id: '2000' });
+    expect(linked.recipes['La zuppa']?.by).toEqual({ id: '2000' });
     expect(linked.items['una pigna']).toBe(d.items['una pigna']);
     expect(linkedDiscoverers(d, '9', 'nobody')).toBe(d);
   });
 
-  it('reads them the earliest first, each discoverer by the latest username known', () => {
+  it('reads them the earliest first, each discoverer by reference', () => {
     let d = withItemsFound(
       initialDiscoveries(),
       [{ item: 'una pigna', via: 'drop' }],
@@ -87,18 +87,18 @@ describe('who discovered what', () => {
     );
     d = withItemsFound(d, [{ item: 'un sasso', via: 'drop' }], found(5, 'carol', '3000'));
     d = withRecipeFound(d, crafted(4, 'La zuppa', 'il brodo'));
-    const names: Record<string, string> = { '2000': 'roberto' };
-    const read = discoveriesOf(d, (id) => names[id]);
+    const read = discoveriesOf(d);
     // The same time: by name.
-    expect(read.map((x) => [x.kind, x.name, x.by.name])).toEqual([
-      ['recipe', 'La zuppa', 'bob'],
-      ['item', 'un sasso', 'carol'],
-      ['item', 'una pigna', 'roberto'],
+    expect(read.map((x) => [x.kind, x.name, x.by])).toEqual([
+      ['recipe', 'La zuppa', { username: 'bob' }],
+      ['item', 'un sasso', { id: '3000' }],
+      ['item', 'una pigna', { id: '2000' }],
     ]);
-    expect(discoveriesOf(d, () => undefined, { kind: 'recipe' })).toHaveLength(1);
-    expect(discoveriesOf(d, () => undefined, { kind: 'item', since: at(5) })).toHaveLength(2);
-    expect(discoveriesOf(d, (id) => names[id], { player: 'ROBERTO' })).toMatchObject([
-      { name: 'una pigna' },
-    ]);
+    expect(discoveriesOf(d, { kind: 'recipe' })).toHaveLength(1);
+    expect(discoveriesOf(d, { kind: 'item', since: at(5) })).toHaveLength(2);
+    // By an id, or a username kept alone (in any case).
+    expect(discoveriesOf(d, { player: '2000' })).toMatchObject([{ name: 'una pigna' }]);
+    expect(discoveriesOf(d, { player: 'BOB' })).toMatchObject([{ name: 'La zuppa' }]);
+    expect(discoveriesOf(d, { player: 'roberto' })).toEqual([]);
   });
 });

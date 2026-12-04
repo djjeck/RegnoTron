@@ -61,7 +61,8 @@ export function creationsSeedOf(
     read += 1;
     const chat = String(e['chat']);
     const mine = e['owner'] === true;
-    const name = str(e['playerName']);
+    // The replay names a player by username alone, its account knowing none of their ids.
+    const name = str((e['player'] as { username?: unknown } | null | undefined)?.username);
     const confirmation = (asked.get(chat) ?? [])
       .filter(
         (c) =>
@@ -84,7 +85,7 @@ export function creationsSeedOf(
       at: new Date(e.t).toISOString(),
       chat: Object.hasOwn(chats, chat) ? (chats[chat] as string) : chat,
       message: str(e['answer']),
-      author: { id, name: null, via: 'seen' },
+      author: { player: { id }, via: 'seen' },
     });
   }
   return { seed: { creations }, read, unmatched };

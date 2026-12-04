@@ -53,7 +53,7 @@ function state(o: {
   );
   return {
     ...s,
-    owner: { as_of: AT, name: 'alice', id: null, flow: null },
+    owner: { as_of: AT, player: { username: 'alice' }, flow: null },
     inventory: { held: 0, items, listed: o.listed === false ? null : AT },
     players: {
       alice: {
@@ -142,7 +142,7 @@ describe('a trip', () => {
     });
     expect(tripOf(state({}), 'B1', NOW)).toMatchObject({ route: [], steps: [], ok: true });
     expect(tripOf(state({}), 'B2', NOW, 'nobody')).toMatchObject({
-      player: 'nobody',
+      player: { username: 'nobody' },
       from: null,
       ok: null,
     });

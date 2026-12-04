@@ -33,14 +33,20 @@ other.
 
 It plays nothing. The bots are described in [docs/game-bots.md](../../docs/game-bots.md).
 
-**People by their stable id (0.56.0, #17).** Every event that names a person names them by their
-username and their Telegram id: `playerName` and `playerId` (`null` until the account has seen
-them), a gift's `toName` and `toId`, a company's `leaderName` and `leaderId`; a rename the account
-sees is `loregame.renamed`. The state keeps players by id, moving one first known by username to
-their id once an event links the two. **Breaking:** a consumer that read `player` reads `playerName`
-(and keys by `playerId` when known), `to` is `toName`, `leader` is `leaderName`, and
-`state.holders`' `player` is `playerName`. Needs MegaBotTron1999 v0.1.69 or later (docs/game-bots.md
-§6.3).
+**People by reference (0.67.0).** Every event and every state names a person by a player reference
+(`src/player-ref.ts`): `{ id }`, their stable Telegram id, whenever it is known, else `{ username }`
+alone, while no connector has seen them; **never both, never neither** (`playerRefSchema` and
+`PlayerRef` refuse it). A username is looked up when shown, in the shell's people directory
+(`ctx.people.person(id)`), never stored beside an id. The fields are `player` (none only for the
+owner while the account knows neither), a gift's `to`, a company's `leader` and its members'
+`player`. The state swaps a username it keeps alone for the id once the people directory gives it
+(`loregame.identified`, its own, never published), or a rename (`loregame.renamed`, which pairs the
+two as what it tells) moves it. **Breaking (since 0.56.0's `playerName` and `playerId`):** read
+`player.id`, else `player.username`; `toName`/`toId` are `to`, `leaderName`/`leaderId` are `leader`;
+`state.holders` answers each holder's `player` alone; `actions.amendCreation` takes `player`. The
+state and the log read the new form alone: an instance's existing event log must be migrated to it
+before the node reads it again; the node's own migration translates the state it keeps
+(docs/game-bots.md §6.3).
 
 An instance that ran `inventorybot` from this module (0.1.0) moved it to InventoryBotTron by the
 steps in this README's git history (game-bots 0.1.1).
@@ -194,14 +200,13 @@ across the chats it reads: it opens at a prompt or a picker answering their `/ge
 its confirmation, an outcome, an ending refusal, a cancel or an answer to any command of theirs that
 is no step, and reopens at a retry answering a message of theirs (a stuck picker). A message
 replying to nothing goes to the flow it can continue (docs/game-bots.md §5.13); one that several
-could is ambiguous, none chosen. It publishes `loregame.flow` (`chat`, `playerName`, `playerId`,
-`owner`, `open`, `flow`, `step`, `message`) only when one opens or closes, and keeps the flows
-across a restart (its store's `flows`), as the bans. The group's edge must deliver every sender, as
-for the bans. Since 0.66.1, a command the owner sends while their flow waits for input (open at a
-prompt, a picker or a retry) is the flow's input, not a turn: no `loregame.sent` is published for
-it, and no watch waits for its answer; a player's send then is treated the same, with a warning. The
-recipe picker's filter menus (`Filtra ingredienti …`, `<category>\n\nScegli un filtro:`) are its
-picker's states.
+could is ambiguous, none chosen. It publishes `loregame.flow` (`chat`, `player`, `owner`, `open`,
+`flow`, `step`, `message`) only when one opens or closes, and keeps the flows across a restart (its
+store's `flows`), as the bans. The group's edge must deliver every sender, as for the bans. Since
+0.66.1, a command the owner sends while their flow waits for input (open at a prompt, a picker or a
+retry) is the flow's input, not a turn: no `loregame.sent` is published for it, and no watch waits
+for its answer; a player's send then is treated the same, with a warning. The recipe picker's filter
+menus (`Filtra ingredienti …`, `<category>\n\nScegli un filtro:`) are its picker's states.
 
 **The recipes.** A player's list of recipes (`/ricetta`), a recipe's answer (`/ricetta <name>`: what
 they lack, and what they hold of what it takes) and a recipe made are published as
@@ -352,13 +357,14 @@ deleted. `state.mark({ name?, at? })` gives a player's mark as of any time this 
 It keeps **who created what** this season (the section `creations`, docs/game-bots.md §6.4, since
 0.59.0): each thing a generator made (§5.13), by a unique id, its outcome's message
 (`<chat>/<message>`), with its kind, its exact name (a story: its text, as its confirmation recited
-it), its code, when, and its author (their id, and their username as last seen). A creation made
-before the season's start is not kept, and a new start drops those before it. Its author can be
-amended (`actions.amendCreation`): a creation made in a private chat is never seen, so its author is
-learned later, from an owner's correction or a proof a consumer checked; each change is kept in its
-`history`, and no seed or replay overrides it. `loregame-state.created` announces each new one, from
-live news, and `loregame-state.creationAmended` each amendment. A seed of the exports'
-(tools/creations-seed, `creations-seed.json` in its store) reaches it back before the live log.
+it), its code, when, and its author (by reference: their id, else their username until it is known).
+A creation made before the season's start is not kept, and a new start drops those before it. Its
+author can be amended (`actions.amendCreation`): a creation made in a private chat is never seen, so
+its author is learned later, from an owner's correction or a proof a consumer checked; each change
+is kept in its `history`, and no seed or replay overrides it. `loregame-state.created` announces
+each new one, from live news, and `loregame-state.creationAmended` each amendment. A seed of the
+exports' (tools/creations-seed, `creations-seed.json` in its store) reaches it back before the live
+log.
 
 It reads **`/generaricetta`** (since 0.62.0, #24): a recipe created is a creation of kind `recipe`
 (its name, level, description, and `gives`, the item it makes), by the author its preview names,
@@ -409,41 +415,44 @@ that works its answer out (`reach`, `recipe`, `player`, `stat`, `profile`, `inve
 `creations`, `creation`, `discoveries`, `discovery`, `mark`, `ban`, `market`, `marketHistory`,
 `investments`, `held`, `count`) keeps it by the state's identity and its input (`src/kept.ts`),
 until the state changes: its reducer returns a new state for a change and never changes the one it
-is handed, and no query changes it. Those that hand a section back as it is (`places`, `recipes`,
-`catalogue`, `shopSeen`, …) cost nothing to answer; `shop` and `trip`, which depend on the time
-asked, are worked out at each call.
+is handed, and no query changes it. A query that names a player by username (`player`, `mark`,
+`ban`, `stat`, `profile`, `inventory`, `investments`, `shop`, `recipe`, `trip`, `reach`,
+`creations`, `discoveries`) is asked by the id the account's people directory gives it, at query
+time (since 0.67.0), unless the state still keeps that player by the username. Those that hand a
+section back as it is (`places`, `recipes`, `catalogue`, `shopSeen`, …) cost nothing to answer;
+`shop` and `trip`, which depend on the time asked, are worked out at each call.
 
-| Interface                                                                                       | Answers                                                                                                                                  |
-| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `state.get({ path? })`                                                                          | The state, or the value at a dotted path (`inventory.items`)                                                                             |
-| `state.freshness`                                                                               | How fresh each section is: its last snapshot, the deltas since                                                                           |
-| `state.count({ name })`                                                                         | How many of an item the owner holds, as the state estimates it                                                                           |
-| `state.held()`                                                                                  | Every item held, with its count                                                                                                          |
-| `state.inventory({ player? })`                                                                  | A player's inventory (the owner's unless named), and when it was listed whole                                                            |
-| `state.places()`                                                                                | The game's places: what entering each takes, where one can go from it, their pictures (`media`)                                          |
-| `state.media({ id })`                                                                           | A picture's bytes, by its id (`sha256:<hex>`): `{ ok, media: { data, mime, width?, height? } \| null }` or `{ ok: false, error }`        |
-| `state.guardians()`                                                                             | The places a guardian has been made at (by anyone), or not, as last told                                                                 |
-| `state.market()`                                                                                | The market now: the companies there are, by id, each its name and latest value; the updates' interval, the next due, those missed        |
-| `state.marketHistory({ company?, since?, until?, gone? })`                                      | Each company's values through time, by id: those there are (those gone too with `gone`; one by its id or any name it had), oldest first  |
-| `state.investments({ player? })`                                                                | A player's open investments (the owner's unless named), by company id, each worth now                                                    |
-| `state.shop({ player?, at? })`                                                                  | The shop's items for its day, each bought or not by the player (the owner unless named), and whether its day is today's                  |
-| `state.shopSeen()`                                                                              | Every item seen on sale: its rarity, tags, first and latest day, and on how many days                                                    |
-| `state.catalogue()`                                                                             | Every item seen in the game: its rarity and tags, when and how it was first seen                                                         |
-| `state.creations({ player?, kind?, name?, text?, since? })`                                     | Who created what this season, the earliest first: by a player (username or id), a kind, an exact name or story text, made since a time   |
-| `state.creation({ id?, kind?, name?, text? })`                                                  | One creation: by its id, or the season's earliest of a kind by its exact name or a story's text; none if not known                       |
-| `actions.amendCreation({ id? \| kind + name? \| text?, playerId, playerName?, reason, made? })` | Sets a creation's author (a creation never seen is added): `{ ok: true, id }` or `{ ok: false, error }`                                  |
-| `state.trip({ to, player?, at? })`                                                              | A trip planned: its way, each step's level, items and guardians (made or not), and whether it is open                                    |
-| `state.reach({ player? })`                                                                      | How far a player can climb now: K (`reached`), the step they stop at (`next`, what they would lack), `top`, or why not known (`unknown`) |
-| `state.holders({ item })`                                                                       | Who holds an item, by its exact name, with how many                                                                                      |
-| `state.ban({ player? })`                                                                        | A player's ban (the owner's unless named): `{ until, since }`                                                                            |
-| `state.bans()`                                                                                  | Every banned player, with their ban                                                                                                      |
-| `state.accumulo()`                                                                              | The owner's accumulo: the count, the bot's word, the drift                                                                               |
-| `state.player({ name })`                                                                        | A player by username or id: level, turns, rest, accumulo, training, XP                                                                   |
-| `state.profile({ player?, stat? })`                                                             | A player's last profile (the owner's unless named), or one stat by dotted path                                                           |
-| `state.stat({ player?, stat })`                                                                 | A player's stat now (`xp`, `coins`, `location.code`, …): `{ value, exact, as_of }`                                                       |
-| `state.ready()`                                                                                 | Each of the bot's commands' readiness, for a shell player (D141)                                                                         |
-| `state.commands()`                                                                              | The bot's commands with their aliases and mechanics                                                                                      |
-| `state.bot()`                                                                                   | The bot's username, `LoreGameBot`                                                                                                        |
+| Interface                                                                        | Answers                                                                                                                                  |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `state.get({ path? })`                                                           | The state, or the value at a dotted path (`inventory.items`)                                                                             |
+| `state.freshness`                                                                | How fresh each section is: its last snapshot, the deltas since                                                                           |
+| `state.count({ name })`                                                          | How many of an item the owner holds, as the state estimates it                                                                           |
+| `state.held()`                                                                   | Every item held, with its count                                                                                                          |
+| `state.inventory({ player? })`                                                   | A player's inventory (the owner's unless named), and when it was listed whole                                                            |
+| `state.places()`                                                                 | The game's places: what entering each takes, where one can go from it, their pictures (`media`)                                          |
+| `state.media({ id })`                                                            | A picture's bytes, by its id (`sha256:<hex>`): `{ ok, media: { data, mime, width?, height? } \| null }` or `{ ok: false, error }`        |
+| `state.guardians()`                                                              | The places a guardian has been made at (by anyone), or not, as last told                                                                 |
+| `state.market()`                                                                 | The market now: the companies there are, by id, each its name and latest value; the updates' interval, the next due, those missed        |
+| `state.marketHistory({ company?, since?, until?, gone? })`                       | Each company's values through time, by id: those there are (those gone too with `gone`; one by its id or any name it had), oldest first  |
+| `state.investments({ player? })`                                                 | A player's open investments (the owner's unless named), by company id, each worth now                                                    |
+| `state.shop({ player?, at? })`                                                   | The shop's items for its day, each bought or not by the player (the owner unless named), and whether its day is today's                  |
+| `state.shopSeen()`                                                               | Every item seen on sale: its rarity, tags, first and latest day, and on how many days                                                    |
+| `state.catalogue()`                                                              | Every item seen in the game: its rarity and tags, when and how it was first seen                                                         |
+| `state.creations({ player?, kind?, name?, text?, since? })`                      | Who created what this season, the earliest first: by a player (username or id), a kind, an exact name or story text, made since a time   |
+| `state.creation({ id?, kind?, name?, text? })`                                   | One creation: by its id, or the season's earliest of a kind by its exact name or a story's text; none if not known                       |
+| `actions.amendCreation({ id? \| kind + name? \| text?, player, reason, made? })` | Sets a creation's author (a creation never seen is added): `{ ok: true, id }` or `{ ok: false, error }`                                  |
+| `state.trip({ to, player?, at? })`                                               | A trip planned: its way, each step's level, items and guardians (made or not), and whether it is open                                    |
+| `state.reach({ player? })`                                                       | How far a player can climb now: K (`reached`), the step they stop at (`next`, what they would lack), `top`, or why not known (`unknown`) |
+| `state.holders({ item })`                                                        | Who holds an item, by its exact name, with how many                                                                                      |
+| `state.ban({ player? })`                                                         | A player's ban (the owner's unless named): `{ until, since }`                                                                            |
+| `state.bans()`                                                                   | Every banned player, with their ban                                                                                                      |
+| `state.accumulo()`                                                               | The owner's accumulo: the count, the bot's word, the drift                                                                               |
+| `state.player({ name })`                                                         | A player by username or id: level, turns, rest, accumulo, training, XP                                                                   |
+| `state.profile({ player?, stat? })`                                              | A player's last profile (the owner's unless named), or one stat by dotted path                                                           |
+| `state.stat({ player?, stat })`                                                  | A player's stat now (`xp`, `coins`, `location.code`, …): `{ value, exact, as_of }`                                                       |
+| `state.ready()`                                                                  | Each of the bot's commands' readiness, for a shell player (D141)                                                                         |
+| `state.commands()`                                                               | The bot's commands with their aliases and mechanics                                                                                      |
+| `state.bot()`                                                                    | The bot's username, `LoreGameBot`                                                                                                        |
 
 A ban is kept with when it ends, as the bot states it (Rome's clock; a date alone: the end of the
 day), and is over when the bot serves the player again, which it does early at times, or when its
@@ -451,9 +460,8 @@ end passes: the state drops it at the next event, and `state.ban` may answer a b
 which a reader checks against its clock. The owner's ban holds every command of the readiness
 (`state.ready`) until it ends.
 
-`loregame-state.banned` (`playerName`, `playerId`, `until`, `owner`) and `loregame-state.unbanned`
-(`playerName`, `playerId`, `owner`, `reason`: `lifted` or `expired`) announce each change, for any
-player, from live news.
+`loregame-state.banned` (`player`, `until`, `owner`) and `loregame-state.unbanned` (`player`,
+`owner`, `reason`: `lifted` or `expired`) announce each change, for any player, from live news.
 
 **The accumulo** is counted and heard at once. The state counts the owner's turns since it was last
 emptied (`count`; `exact` once the bot's own counter, "Il tuo accumulo: 7/20", or a use has set it)
@@ -465,30 +473,29 @@ it keeps the latest ten in `drift`, and announces each once: `count`, `early`, `
 readiness unlocks `/accumulo` when the bot said it is full, never on the state's own count.
 
 **Every player** whose turns the account reads is kept too, by their stable id once known, else by
-username (`players`, each with their username as last seen, `name`; the owner's included;
-docs/game-bots.md §6.1): their name and level in the game, their turns seen and those a "too soon"
-told of (played in their private chat, which the account does not read), their rest, their accumulo
-and their trainings (`training`: those seen, those a "too soon" told of, the last, and until when
-the next waits), their XP seen (`xp`: since their last level-up, and their latest level-ups with the
-XP seen before each), their last profile (`profile`: as the bot gave it, each line a stat, queried
-alone with `state.profile`) and their **stats now** (`stats`: the profile's, moved by each command
-read since, each with whether it is still exact and when it changed, queried with `state.stat`; the
-skills menu and the slots listed move them too, and each player's `gear`, every item seen worn with
-its slot and level range, places an item equipped). A new profile, menu or listing is checked
-against the stats held exactly: each it says otherwise is kept in `stats_drift` and announced as
-`loregame-state.statsDrift` (`playerName`, `playerId`, `owner`, `stat`, `expected`, `said`), then
-seeds them again (docs/game-bots.md §6.1). The parser publishes them as `loregame.playerTurn`,
-`loregame.playerAccumulo`, `loregame.training`, `loregame.levelUp` and `loregame.profile`, which
-needs the group edge to deliver every sender, as the bans do. A player's turn carries the message id
-of their turn command (`message`) and of the bot's answer (`answer`), so that another node can reply
-to it. An answer paired in order (`loregame.accumulo`, `loregame.playerAccumulo`,
-`loregame.training`, `loregame.gift` and the market's) that came more than a minute after its
-command carries `replayed: true` and the command's time (`asked`): the bot replayed it after an
-outage, or stalled (docs/game-bots.md §5.15). Its event is at the answer's time, when the bot
-applied it. In a group, an answer heard before its command (the owner's own, typed by hand, may
-reach the account a few milliseconds after it) is held up to 2 s and 5 messages, and paired with a
-command heard then whose message id is smaller: its event is still the answer's, in its chat and at
-its time, published as the command is heard.
+username alone (`players`; the owner's included; docs/game-bots.md §6.1, §6.3): their name and level
+in the game, their turns seen and those a "too soon" told of (played in their private chat, which
+the account does not read), their rest, their accumulo and their trainings (`training`: those seen,
+those a "too soon" told of, the last, and until when the next waits), their XP seen (`xp`: since
+their last level-up, and their latest level-ups with the XP seen before each), their last profile
+(`profile`: as the bot gave it, each line a stat, queried alone with `state.profile`) and their
+**stats now** (`stats`: the profile's, moved by each command read since, each with whether it is
+still exact and when it changed, queried with `state.stat`; the skills menu and the slots listed
+move them too, and each player's `gear`, every item seen worn with its slot and level range, places
+an item equipped). A new profile, menu or listing is checked against the stats held exactly: each it
+says otherwise is kept in `stats_drift` and announced as `loregame-state.statsDrift` (`player`,
+`owner`, `stat`, `expected`, `said`), then seeds them again (docs/game-bots.md §6.1). The parser
+publishes them as `loregame.playerTurn`, `loregame.playerAccumulo`, `loregame.training`,
+`loregame.levelUp` and `loregame.profile`, which needs the group edge to deliver every sender, as
+the bans do. A player's turn carries the message id of their turn command (`message`) and of the
+bot's answer (`answer`), so that another node can reply to it. An answer paired in order
+(`loregame.accumulo`, `loregame.playerAccumulo`, `loregame.training`, `loregame.gift` and the
+market's) that came more than a minute after its command carries `replayed: true` and the command's
+time (`asked`): the bot replayed it after an outage, or stalled (docs/game-bots.md §5.15). Its event
+is at the answer's time, when the bot applied it. In a group, an answer heard before its command
+(the owner's own, typed by hand, may reach the account a few milliseconds after it) is held up to 2
+s and 5 messages, and paired with a command heard then whose message id is smaller: its event is
+still the answer's, in its chat and at its time, published as the command is heard.
 
 `loregame-state.accumuloReady` (`count`, `max`, `via`: `turn` or `reading`), `accumuloUsed` (`turns`
 since the last use, `exact`) and `accumuloDrift` (`kind`, `counted`, `said`, `max`) announce each

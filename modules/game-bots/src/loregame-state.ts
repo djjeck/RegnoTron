@@ -108,6 +108,14 @@ import {
   REQUIREMENTS_COMMANDS,
 } from '#src/places.ts';
 import {
+  isId,
+  isUsername,
+  keyOfRef,
+  type PlayerRef,
+  playerRefSchema,
+  refOfKey,
+} from '#src/player-ref.ts';
+import {
   ACCUMULO_EVENT,
   BAN_EVENT,
   CASHOUT_EVENT,
@@ -189,6 +197,14 @@ export const CREATIONS_EVENT = `${LOREGAME_PARSER}.creations`;
 export const AMEND_EVENT = `${LOREGAME_PARSER}.amendCreation`;
 
 /**
+ * A username the state may keep alone, now known to be an id's (game-bots 0.67.0): `{ id,
+ * username }`, from the people directory, handed to the reducer by the node, never published. It
+ * swaps the username for the id wherever the state keeps it (`relink`). An exception to the player
+ * reference's rule, as `loregame.renamed` is: it pairs the two, which is what it tells.
+ */
+export const IDENTIFIED_EVENT = `${LOREGAME_PARSER}.identified`;
+
+/**
  * The parser's events it applies: the owner's turns, the bans, the accumulo, the trainings, the
  * level-ups, the profiles, the skills menus and the equipment, every player's.
  */
@@ -210,6 +226,7 @@ export const CONSUMES: readonly string[] = [
   REQUIREMENTS_EVENT,
   GIFT_EVENT,
   RENAMED_EVENT,
+  IDENTIFIED_EVENT,
   SEASON_EVENT,
   RESET_EVENT,
   SIGHTINGS_EVENT,
@@ -460,10 +477,6 @@ export type FlowOpen = z.infer<typeof flowSchema>;
 /** A player as the state sees them: what their turns and answers in the chats it reads say. */
 const player = z.object({
   as_of: z.string().describe('Latest change'),
-  name: z
-    .string()
-    .nullable()
-    .describe('Their username, as last seen; none if not known (#17: kept by id, else by name)'),
   high_water: z
     .object({
       step: z.number().describe('The highest step: the number of a place code (B3: 3)'),
@@ -661,11 +674,11 @@ const companySchema = z.object({
     .object({
       size: z.number(),
       max: z.number(),
-      leader: z.string(),
+      leader: playerRefSchema,
       power: z.number(),
       members: z.array(
         z.object({
-          player: z.string(),
+          player: playerRefSchema,
           faction: z.string(),
           level: z.number(),
           power: z.number(),
@@ -747,8 +760,11 @@ export const stateSchema = z.object({
   owner: z
     .object({
       as_of: date.describe('Latest change'),
-      name: z.string().nullable().describe('Their username, once told (a ban, a profile)'),
-      id: z.string().nullable().describe("Their stable id, the account's, once told (#17)"),
+      player: playerRefSchema
+        .nullable()
+        .describe(
+          "Who they are: the account's id once told, else their username (a ban, a profile); none until either"
+        ),
       flow: flowSchema.describe(
         'Their /genera… flow open, if one (#27): every command of the readiness held until it closes'
       ),
@@ -922,7 +938,7 @@ export function initialAccumulo(): Accumulo {
 /** The state a fresh instance starts from. */
 export function initialState(): LoreState {
   return {
-    owner: { as_of: null, name: null, id: null, flow: null },
+    owner: { as_of: null, player: null, flow: null },
     bans: {},
     season: { since: null, stale: false },
     accumulo: initialAccumulo(),
@@ -960,7 +976,6 @@ export function initialInventory(): Inventory {
 export function initialPlayer(at: string): Player {
   return {
     as_of: at,
-    name: null,
     high_water: null,
     steps_seen: {},
     game: { name: null, level: null },
@@ -1172,13 +1187,9 @@ function reduceBans(state: LoreState, e: BusEvent): LoreState {
     ([, b]) => b.until === null || Date.parse(b.until) > e.t
   );
   let bans = kept.length === Object.keys(state.bans).length ? state.bans : Object.fromEntries(kept);
-  let name = state.owner.name;
   const said = e.type === BAN_EVENT || e.type === UNBAN_EVENT ? banEventSchema.safeParse(e) : null;
   if (said?.success === true) {
     const { player, until } = said.data;
-    const username = e['playerName'];
-    if (said.data.owner === true && typeof username === 'string' && username !== '')
-      name = username;
     if (e.type === UNBAN_EVENT) {
       if (Object.hasOwn(bans, player))
         bans = Object.fromEntries(Object.entries(bans).filter(([p]) => p !== player));
@@ -1188,8 +1199,8 @@ function reduceBans(state: LoreState, e: BusEvent): LoreState {
         bans = { ...bans, [player]: { until: end, since: asIso(e.t) } };
     }
   }
-  if (bans === state.bans && name === state.owner.name) return state;
-  return { ...state, owner: { ...state.owner, as_of: asIso(e.t), name }, bans };
+  if (bans === state.bans) return state;
+  return { ...state, owner: { ...state.owner, as_of: asIso(e.t) }, bans };
 }
 
 /** What the bot answered to the owner's `/accumulo` (the parser's `loregame.accumulo`). */
@@ -1797,14 +1808,6 @@ function reducePlayers(state: LoreState, e: BusEvent): LoreState {
   return { ...state, players: { ...state.players, [name]: after } };
 }
 
-/** The owner's username, as any event of theirs names them (a profile, a listing, a turn). */
-function reduceOwner(state: LoreState, e: BusEvent): LoreState {
-  const player = e['playerName'] ?? e['player'];
-  if (e['owner'] !== true || typeof player !== 'string') return state;
-  if (player === '' || isId(player) || player === state.owner.name) return state;
-  return { ...state, owner: { ...state.owner, as_of: asIso(e.t), name: player } };
-}
-
 /** An item an event names, with its rarity: what the catalogue is fed. */
 interface Named {
   item: string;
@@ -1957,11 +1960,22 @@ const amendSchema = z.looseObject({
   kind: z.enum(CREATION_KINDS).optional(),
   name: z.string().optional(),
   text: z.string().optional(),
-  playerId: z.string(),
-  playerName: z.string().nullable().optional(),
+  // The author's key, as `keyed` gives it from the amendment's reference.
+  player: z.string(),
   reason: z.string(),
   made: z.string().optional(),
 });
+
+/**
+ * Who an event is of, by reference (src/player-ref.ts), from its player's key (`keyed`): their id,
+ * else their username; the owner's for the owner's turn (`loregame.turn` names none); none if not
+ * known.
+ */
+function authorOfEvent(state: LoreState, e: BusEvent): PlayerRef | null {
+  const key = e['player'];
+  if (typeof key === 'string' && key !== '') return refOfKey(key);
+  return e['owner'] === true || e.type === TURN_EVENT ? state.owner.player : null;
+}
 
 /**
  * Who created what this season (#20, src/creations.ts): a generator's outcome paired with its
@@ -1987,10 +2001,10 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
   if (e.type === AMEND_EVENT) {
     const r = amendSchema.safeParse(e);
     if (!r.success) return state;
-    const { id, kind, name, text, playerId, reason, made } = r.data;
-    const key = keyIn(state, playerId);
-    const known = key === undefined ? null : (state.players[key]?.name ?? null);
-    const author = { id: playerId, name: r.data.playerName ?? known };
+    const { id, kind, name, text, player, reason, made } = r.data;
+    if (player === '') return state;
+    // Its author, as the state keeps them (`keyed`): their id, else their username.
+    const author = refOfKey(player);
     const ref = { id, kind, name, text };
     const done = amended(state.creations, ref, author, asIso(e.t), reason, made);
     return done === undefined ? state : keep(done.creations);
@@ -1999,11 +2013,8 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
   const g = creationEventSchema.safeParse(e);
   const at = asIso(e.t);
   if (!g.success || !inSeason(at)) return state;
-  const mine = e['owner'] === true;
-  const told = e['playerName'];
-  const id = typeof e['playerId'] === 'string' ? e['playerId'] : mine ? state.owner.id : null;
-  const name = typeof told === 'string' && told !== '' ? told : mine ? state.owner.name : null;
-  if (id === null && name === null) return state;
+  const author = authorOfEvent(state, e);
+  if (author === null) return state;
   const c: Creation = {
     kind: g.data.kind,
     name: g.data.name,
@@ -2013,7 +2024,7 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
     chat: g.data.chat ?? null,
     message: g.data.answer ?? null,
     source: 'live',
-    author: { id, name, via: 'seen' },
+    author: { player: author, via: 'seen' },
     history: [],
     ...(g.data.kind === 'recipe' ? { gives: g.data.gained?.item ?? null } : {}),
   };
@@ -2037,27 +2048,14 @@ function reduceDiscoveries(state: LoreState, e: BusEvent): LoreState {
   if (since !== null && Date.parse(at) < Date.parse(since)) return state;
   const items = discoveredIn(e);
   if (items.length === 0 && e.type !== RECIPE_MADE_EVENT) return state;
-  // The owner's turn (`loregame.turn`) names no player: it is theirs.
-  const mine = e['owner'] === true || e.type === TURN_EVENT;
-  const told =
-    typeof e['playerName'] === 'string' && e['playerName'] !== '' ? e['playerName'] : null;
-  // An event logged before ids (#17) names its player by `player` alone: the key the state keeps
-  // them by now (their id, once linked; else their username).
-  const key = typeof e['player'] === 'string' && e['player'] !== '' ? e['player'] : null;
-  const keyedId = key !== null && isId(key) ? key : null;
-  const id =
-    typeof e['playerId'] === 'string' ? e['playerId'] : (keyedId ?? (mine ? state.owner.id : null));
-  const name =
-    told ??
-    (keyedId !== null ? (state.players[keyedId]?.name ?? null) : key) ??
-    (mine ? state.owner.name : null);
+  const by = authorOfEvent(state, e);
   const message = e['answer'] ?? e['message'];
   const found = {
     at,
-    by: { id, name },
+    by,
     chat: typeof e['chat'] === 'string' && e['chat'] !== '' ? e['chat'] : null,
     message: typeof message === 'string' ? message : null,
-    place: placeOfEvent(state, e, id),
+    place: placeOfEvent(state, e, by === null ? null : keyOfRef(by)),
   };
   let next = withItemsFound(state.discoveries, items, found);
   if (e.type === RECIPE_MADE_EVENT) {
@@ -2096,12 +2094,9 @@ export function ownedFound(s: LoreState): Discoveries {
         : v === 'used'
           ? 'drop'
           : 'inventory';
-  const owners: { inv: Inventory; by: { id: string | null; name: string | null } }[] = [
-    { inv: s.inventory, by: { id: s.owner.id, name: s.owner.name } },
-    ...Object.entries(s.players).map(([key, p]) => ({
-      inv: p.inventory,
-      by: isId(key) ? { id: key, name: p.name } : { id: null, name: key },
-    })),
+  const owners: { inv: Inventory; by: PlayerRef | null }[] = [
+    { inv: s.inventory, by: s.owner.player },
+    ...Object.entries(s.players).map(([key, p]) => ({ inv: p.inventory, by: refOfKey(key) })),
   ];
   let next = s.discoveries;
   for (const { inv, by } of owners)
@@ -2125,13 +2120,13 @@ export function ownedFound(s: LoreState): Discoveries {
 function placeOfEvent(
   state: LoreState,
   e: BusEvent,
-  id: string | null
+  who: string | null
 ): { name: string; code: string } | null {
   const o = e.type === TURN_EVENT || e.type === PLAYER_TURN_EVENT ? outcomeOf(e) : undefined;
   const p = o?.place as { name?: unknown; code?: unknown } | undefined;
   if (typeof p?.name === 'string' && typeof p.code === 'string')
     return { name: p.name, code: p.code };
-  const key = id === null ? undefined : keyIn(state, id);
+  const key = who === null || !isId(who) ? undefined : keyIn(state, who);
   const loc = key === undefined ? undefined : state.players[key]?.stats['location']?.value;
   const v = loc as { name?: unknown; code?: unknown } | undefined;
   return typeof v?.name === 'string' && typeof v.code === 'string'
@@ -2185,7 +2180,6 @@ function discoveredIn(e: BusEvent): { item: string; via: DiscoveryVia }[] {
 /** The reducer's steps, in order: each a part of the state, after an event. */
 const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
   reduceBans,
-  reduceOwner,
   reduceAccumulo,
   reducePlayers,
   reduceListing,
@@ -2435,12 +2429,9 @@ function reduceSightings(state: LoreState, e: BusEvent): LoreState {
   if (!r.success) return state;
   let s = state;
   const owner = r.data.owner ?? null;
-  if (owner !== null && s.owner.id === null) {
-    s = { ...s, owner: { ...s.owner, id: owner } };
-    if (s.owner.name !== null) s = relink(s, { id: owner, name: s.owner.name });
-  }
+  if (owner !== null) s = ownedBy(s, { id: owner }, asIso(e.t));
   for (const [id, p] of Object.entries(r.data.players)) {
-    const key = id === owner || id === s.owner.id ? (ownerKey(s) ?? id) : (keyIn(s, id) ?? id);
+    const key = id === owner || id === s.owner.player?.id ? (ownerKey(s) ?? id) : id;
     s = withSteps(s, key, p.steps, asIso(e.t));
   }
   return s;
@@ -2486,11 +2477,8 @@ function reduceHealth(state: LoreState, e: BusEvent): LoreState {
 }
 
 export function reduce(state: LoreState, event: BusEvent): LoreState {
-  const [linked, e, touched] = keyed(state, event);
-  const next = named(
-    STEPS.reduce((s, step) => step(s, e), linked),
-    touched
-  );
+  const [linked, e] = keyed(state, event);
+  const next = STEPS.reduce((s, step) => step(s, e), linked);
   // Each inventory: the owner's drops and level-ups in theirs, another player's in theirs.
   const gained = gainsOf(e);
   if (gained === undefined || gained.gains.length === 0) return next;
@@ -2514,61 +2502,59 @@ export function reduce(state: LoreState, event: BusEvent): LoreState {
   return withInventory(next, gained.whose, { ...inv, items, held: heldOf(items) }, at);
 }
 
-/**
- * Whether a players' key is a stable id (D167): digits, a chat's with a leading `-`. A username
- * never starts with one, so a key that is not an id is a name (#17).
- */
-export const isId = (key: string): boolean => /^-?\d+$/u.test(key);
+export { isId };
 
 /** The owner's key among the players: their id once known, their username until then. */
-export const ownerKey = (s: Pick<LoreState, 'owner'>): string | null => s.owner.id ?? s.owner.name;
+export const ownerKey = (s: Pick<LoreState, 'owner'>): string | null =>
+  s.owner.player === null ? null : keyOfRef(s.owner.player);
 
 /** Whether `who` (a key, an id or a username, any case) names the owner. */
 export function isOwner(s: Pick<LoreState, 'owner'>, who: string): boolean {
-  const lower = who.toLowerCase();
-  return who === s.owner.id || (s.owner.name !== null && s.owner.name.toLowerCase() === lower);
+  return who === s.owner.player?.id || isUsername(s.owner.player, who);
 }
 
 /**
  * The key of the player `who` names (an id, or a username in any case): theirs if the state keeps
- * them (by key, or by the username they last had), none otherwise.
+ * them (by their id, or by the username they are kept by alone), none otherwise.
  */
 export function keyIn(s: Pick<LoreState, 'players'>, who: string): string | undefined {
   if (Object.hasOwn(s.players, who)) return who;
+  if (isId(who)) return undefined;
   const lower = who.toLowerCase();
-  return Object.entries(s.players).find(
-    ([k, p]) => (p.name ?? (isId(k) ? null : k))?.toLowerCase() === lower
-  )?.[0];
+  return Object.keys(s.players).find((k) => !isId(k) && k.toLowerCase() === lower);
 }
 
-/** A person an event names (#17): their id, if known, and their username. */
-interface Ref {
-  id: string | null;
-  name: string;
-}
+/** The fields of an event before game-bots 0.67.0, which named people by both: refused. */
+const OLD_FIELDS = ['playerName', 'playerId', 'toName', 'toId', 'leaderName', 'leaderId'] as const;
 
-/** The person in fields `<role>Id` and `<role>Name` of `e`, or its older `<old>` field. */
-function refOf(e: BusEvent, role: string, old: string): Ref | undefined {
-  const name = e[`${role}Name`] ?? e[old];
-  if (typeof name !== 'string') return undefined;
-  const id = e[`${role}Id`];
-  return { id: typeof id === 'string' && id !== '' ? id : null, name };
+/**
+ * The player reference in field `field` of `e` (src/player-ref.ts): none when the field is absent
+ * or `null`; an error for anything else, a record carrying both an id and a username included.
+ */
+function refIn(e: BusEvent, field: string): PlayerRef | null {
+  const v = e[field];
+  if (v === undefined || v === null) return null;
+  const r = playerRefSchema.safeParse(v);
+  if (!r.success) throw new Error(`${field} is not a player reference (an id, or a username)`);
+  return r.data as PlayerRef;
 }
 
 /**
- * The state with a player first kept by their username moved to their id, now that `ref` links
- * the two (#17: a lazy re-key), their ban too; their entry by id wins if both were kept.
+ * The state with every record it keeps by `username` alone (any case) kept by `id` instead, now
+ * that an event links the two (game-bots 0.67.0: the username swapped for the id): the player,
+ * their ban, the day's purchases, their creations and discoveries, the companies' pages; their
+ * entry by id wins if both were kept, with every step either was seen at.
  */
-function relink(s: LoreState, ref: Ref): LoreState {
-  if (ref.id === null || ref.name === '') return s;
-  const lower = ref.name.toLowerCase();
+function relink(s: LoreState, id: string, username: string): LoreState {
+  if (username === '' || isId(username)) return s;
+  const lower = username.toLowerCase();
   const byName = (rec: Record<string, unknown>): string | undefined =>
     Object.keys(rec).find((k) => !isId(k) && k.toLowerCase() === lower);
   let next = s;
   const k = byName(s.players);
   if (k !== undefined) {
     const named = s.players[k] as Player;
-    const byId = Object.hasOwn(s.players, ref.id) ? (s.players[ref.id] as Player) : undefined;
+    const byId = Object.hasOwn(s.players, id) ? (s.players[id] as Player) : undefined;
     // Both kept: the later of the two, with every step either was seen at (a seed's, #19).
     let kept = byId === undefined || named.as_of > byId.as_of ? named : byId;
     if (byId !== undefined) {
@@ -2578,83 +2564,119 @@ function relink(s: LoreState, ref: Ref): LoreState {
         steps_seen = seenAt(steps_seen, code, seen.first, seen.last);
       kept = { ...kept, steps_seen, high_water: highWaterOf(steps_seen, s.season.since) };
     }
-    next = { ...next, players: withKey(withoutKey(s.players, k), ref.id, kept) };
-    // Their creations, kept by their username while their id was not known (#20).
-    const creations = linkedAuthors(next.creations, ref.id, ref.name);
-    if (creations !== next.creations) next = { ...next, creations };
-    // Their discoveries, likewise (#22).
-    const discoveries = linkedDiscoverers(next.discoveries, ref.id, ref.name);
-    if (discoveries !== next.discoveries) next = { ...next, discoveries };
+    next = { ...next, players: withKey(withoutKey(s.players, k), id, kept) };
   }
+  // Their creations and discoveries, kept by their username while their id was not known.
+  const creations = linkedAuthors(next.creations, id, username);
+  if (creations !== next.creations) next = { ...next, creations };
+  const discoveries = linkedDiscoverers(next.discoveries, id, username);
+  if (discoveries !== next.discoveries) next = { ...next, discoveries };
   const b = byName(s.bans);
   if (b !== undefined) {
-    const kept = Object.hasOwn(s.bans, ref.id) ? s.bans[ref.id] : s.bans[b];
-    next = { ...next, bans: withKey(withoutKey(s.bans, b), ref.id, kept as Ban) };
+    const kept = Object.hasOwn(s.bans, id) ? s.bans[id] : s.bans[b];
+    next = { ...next, bans: withKey(withoutKey(s.bans, b), id, kept as Ban) };
   }
   const bought = s.shop.bought;
   const d = byName(bought);
   if (d !== undefined) {
-    const kept = Object.hasOwn(bought, ref.id) ? bought[ref.id] : bought[d];
-    const moved = withKey(withoutKey(bought, d), ref.id, kept as string[]);
+    const kept = Object.hasOwn(bought, id) ? bought[id] : bought[d];
+    const moved = withKey(withoutKey(bought, d), id, kept as string[]);
     next = { ...next, shop: { ...next.shop, bought: moved } };
+  }
+  const companies = linkedPages(next.market.companies, id, username);
+  if (companies !== next.market.companies)
+    next = { ...next, market: { ...next.market, companies } };
+  return next;
+}
+
+/** The companies with each page's leader and members known by `username` alone known by `id`. */
+function linkedPages(
+  all: LoreState['market']['companies'],
+  id: string,
+  username: string
+): LoreState['market']['companies'] {
+  const swap = (r: PlayerRef): PlayerRef => (isUsername(r, username) ? { id } : r);
+  let next = all;
+  for (const [key, c] of Object.entries(all)) {
+    const page = c.page;
+    if (page === null) continue;
+    if (
+      !isUsername(page.leader, username) &&
+      !page.members.some((m) => isUsername(m.player, username))
+    )
+      continue;
+    next = withKey(next, key, {
+      ...c,
+      page: {
+        ...page,
+        leader: swap(page.leader),
+        members: page.members.map((m) => ({ ...m, player: swap(m.player) })),
+      },
+    });
   }
   return next;
 }
 
-/** The key a person is kept by: their id if known, else their entry's, else their username. */
-const keyFor = (s: LoreState, ref: Ref): string =>
-  ref.id ?? (ref.name === '' ? '' : (keyIn(s, ref.name) ?? ref.name));
+/**
+ * The state with the owner known as `ref`, from an event of theirs: their id, once told, replaces
+ * a username kept (their records moved to it, `relink`); a username is kept only while no id is.
+ */
+function ownedBy(s: LoreState, ref: PlayerRef, at: string): LoreState {
+  const was = s.owner.player;
+  if (ref.id !== undefined) {
+    if (was?.id !== undefined) return s;
+    const next = { ...s, owner: { ...s.owner, player: ref } };
+    return was === null ? next : relink(next, ref.id, was.username);
+  }
+  if (was !== null) return s;
+  return { ...s, owner: { ...s.owner, as_of: at, player: ref } };
+}
+
+/** The key a person is kept by: their id, else the username they are kept by, else their username. */
+export const keyFor = (s: LoreState, ref: PlayerRef): string =>
+  ref.id ?? keyIn(s, ref.username) ?? ref.username;
 
 /**
- * The state and event as the reducers take them (#17): each person the event names (its player, a
- * gift's receiver) relinked to their id when it says it (`relink`), and the event's `player` and
- * `to` their key in the state; with the people it named, to keep their usernames (`named`). A
- * renaming moves a player kept by their old username to their id.
+ * The state and event as the reducers take them (game-bots 0.67.0): an event before it, naming
+ * people by both, refused; each person the event names (its player, a gift's receiver) by
+ * reference, the owner's known from theirs; and the event's `player` and `to` their key in the
+ * state (the owner's, theirs). A rename, and a username identified, move what the state keeps by
+ * the username to the id.
  */
-function keyed(state: LoreState, e: BusEvent): [LoreState, BusEvent, Ref[]] {
+function keyed(state: LoreState, e: BusEvent): [LoreState, BusEvent] {
   if (e.type === RENAMED_EVENT) {
     const id = e['playerId'];
     const before = e['previousName'];
-    const after = e['playerName'];
-    if (typeof id !== 'string') return [state, e, []];
-    const s = typeof before === 'string' ? relink(state, { id, name: before }) : state;
-    return [s, e, typeof after === 'string' ? [{ id, name: after }] : []];
+    if (typeof id !== 'string' || typeof before !== 'string') return [state, e];
+    return [relink(state, id, before), e];
   }
-  const player = refOf(e, 'player', 'player');
-  const to = e.type === GIFT_EVENT ? refOf(e, 'to', 'to') : undefined;
+  if (e.type === IDENTIFIED_EVENT) {
+    const id = e['id'];
+    const username = e['username'];
+    if (typeof id !== 'string' || typeof username !== 'string') return [state, e];
+    return [relink(state, id, username), e];
+  }
+  const old = OLD_FIELDS.find((f) => Object.hasOwn(e, f));
+  if (old !== undefined)
+    throw new Error(`names a player by ${old}, the form before game-bots 0.67.0: not read`);
+  if (!Object.hasOwn(e, 'player') && !Object.hasOwn(e, 'to')) return [state, e];
+  const player = refIn(e, 'player');
+  const to = e.type === GIFT_EVENT ? refIn(e, 'to') : null;
+  const at = asIso(e.t);
   let s = state;
-  for (const r of [player, to]) if (r !== undefined) s = relink(s, r);
-  // The owner's id, as soon as an event of theirs tells it: their entry is kept by it.
-  const mine = e['owner'] === true ? player : e['toOwner'] === true ? to : undefined;
-  if (mine?.id != null && mine.id !== s.owner.id) {
-    const name = mine.name === '' ? s.owner.name : mine.name;
-    s = relink(
-      { ...s, owner: { ...s.owner, id: mine.id, name } },
-      { id: mine.id, name: name ?? '' }
-    );
-  }
+  // The owner known from an event of theirs: their id as soon as one tells it.
+  if (e['owner'] === true && player !== null) s = ownedBy(s, player, at);
+  if (e['toOwner'] === true && to !== null) s = ownedBy(s, to, at);
+  const keyOf = (r: PlayerRef | null, mine: boolean): string =>
+    mine ? (ownerKey(s) ?? '') : r === null ? '' : keyFor(s, r);
   return [
     s,
     {
       ...e,
-      ...(player === undefined ? {} : { player: keyFor(s, player) }),
-      ...(to === undefined ? {} : { to: keyFor(s, to) }),
+      ...(Object.hasOwn(e, 'player') ? { player: keyOf(player, e['owner'] === true) } : {}),
+      ...(e.type === GIFT_EVENT ? { to: keyOf(to, e['toOwner'] === true) } : {}),
     },
-    [player, to].filter((r): r is Ref => r !== undefined && r.name !== ''),
   ];
-}
-
-/** The state with each player `refs` names keeping their username as last seen (#17). */
-function named(s: LoreState, refs: readonly Ref[]): LoreState {
-  let next = s;
-  for (const r of refs) {
-    const key = r.id ?? keyIn(next, r.name);
-    if (key === undefined || !Object.hasOwn(next.players, key)) continue;
-    const p = next.players[key] as Player;
-    if (p.name !== r.name)
-      next = { ...next, players: withKey(next.players, key, { ...p, name: r.name }) };
-  }
-  return next;
 }
 
 /** How many items an inventory holds: those of a count above none. */
@@ -3027,10 +3049,10 @@ const pageEventSchema = z.looseObject({
   name: z.string(),
   size: z.number(),
   max: z.number(),
-  leaderName: z.string(),
+  leader: playerRefSchema,
   power: z.number(),
   members: z.array(
-    z.object({ playerName: z.string(), faction: z.string(), level: z.number(), power: z.number() })
+    z.object({ player: playerRefSchema, faction: z.string(), level: z.number(), power: z.number() })
   ),
   value: z.number(),
   profile: z.string().nullable(),
@@ -3101,10 +3123,11 @@ function reduceMarket(state: LoreState, e: BusEvent): LoreState {
     const r = pageEventSchema.safeParse(e);
     if (!r.success) return state;
     const { name, ...page } = r.data;
-    const { size, max, leaderName: leader, power, value, profile } = page;
-    // The page kept names its people by username, as the bot shows it.
-    const members = page.members.map(({ playerName: player, faction, level, power: p }) => ({
-      player,
+    const { size, max, power, value, profile } = page;
+    // The page kept names its people by reference, as the event does (game-bots 0.67.0).
+    const leader = page.leader as PlayerRef;
+    const members = page.members.map(({ player, faction, level, power: p }) => ({
+      player: player as PlayerRef,
       faction,
       level,
       power: p,
@@ -3512,19 +3535,16 @@ function inventoryDrift(inv: Inventory, whole: Record<string, Holding>, at: stri
   return Object.keys(expected).length === 0 ? [] : [{ stat: 'inventory', expected, said, at }];
 }
 
-/** A holder of an item, as `state.holders` answers: who (#17), how many, and whether exactly. */
+/**
+ * A holder of an item, as `state.holders` answers: who, by reference (src/player-ref.ts: showing
+ * their username is the caller's), how many, and whether exactly.
+ */
 export interface Holder {
-  playerName: string;
-  playerId: string | null;
+  /** None only for the owner, while the state knows neither their id nor their username. */
+  player: PlayerRef | null;
   qty: number;
   exact: boolean;
 }
-
-/** A player kept under `key`, as a query names them (#17): their username and their id. */
-export const whoIs = (key: string, p: Player): { playerName: string; playerId: string | null } => ({
-  playerName: p.name ?? (isId(key) ? '' : key),
-  playerId: isId(key) ? key : null,
-});
 
 /**
  * The key of the player a query names (an id, or a username in any case), the owner's if none:
@@ -3540,16 +3560,12 @@ export function holdersOf(s: LoreState, item: string): Holder[] {
   const out: Holder[] = [];
   const mine = own(s.inventory.items, item);
   if (mine !== undefined && mine.qty > 0)
-    out.push({
-      playerName: s.owner.name ?? '',
-      playerId: s.owner.id,
-      qty: mine.qty,
-      exact: mine.exact,
-    });
+    out.push({ player: s.owner.player, qty: mine.qty, exact: mine.exact });
   for (const [key, p] of Object.entries(s.players)) {
     if (key === ownerKey(s)) continue;
     const h = own(p.inventory.items, item);
-    if (h !== undefined && h.qty > 0) out.push({ ...whoIs(key, p), qty: h.qty, exact: h.exact });
+    if (h !== undefined && h.qty > 0)
+      out.push({ player: refOfKey(key), qty: h.qty, exact: h.exact });
   }
   return out.sort((a, b) => b.qty - a.qty);
 }
@@ -4009,17 +4025,14 @@ export function shopOf(s: LoreState, now: number, player?: string): ShopNow {
 /** What a state tells of a change in its bans, as `loregame-state` announces it. */
 export function announce(before: LoreState, after: LoreState, e: BusEvent): Announcement[] {
   const owner = (key: string): boolean => key === ownerKey(after);
-  /** Who a ban's key is (#17): their username, as last seen, and their id. */
-  const who = (s: LoreState, key: string) => {
-    const p = Object.hasOwn(s.players, key) ? (s.players[key] as Player) : null;
-    if (p !== null) return whoIs(key, p);
-    if (key === ownerKey(s)) return { playerName: s.owner.name ?? '', playerId: s.owner.id };
-    return { playerName: isId(key) ? '' : key, playerId: isId(key) ? key : null };
-  };
-  // A ban moved from a player's name to their id (`relink`) is the same ban.
+  /** Who a ban's key is, by reference (game-bots 0.67.0); none for the owner not known. */
+  const who = (key: string) => ({ player: key === '' ? null : refOfKey(key) });
+  // A ban moved from a player's username to their id (`relink`) is the same ban.
+  const links = linksOf(before, after, e);
   const moved = (key: string): string | undefined => {
-    const name = who(after, key).playerName.toLowerCase();
-    return Object.keys(before.bans).find((k) => !isId(k) && k.toLowerCase() === name);
+    const username = links.find(([id]) => id === key)?.[1].toLowerCase();
+    if (username === undefined) return undefined;
+    return Object.keys(before.bans).find((k) => !isId(k) && k.toLowerCase() === username);
   };
   const same = (key: string, b: Ban): boolean => {
     const was = Object.hasOwn(before.bans, key) ? key : moved(key);
@@ -4031,7 +4044,7 @@ export function announce(before: LoreState, after: LoreState, e: BusEvent): Anno
       : [
           {
             type: 'banned',
-            payload: { ...who(after, player), until: b.until, owner: owner(player) },
+            payload: { ...who(player), until: b.until, owner: owner(player) },
           },
         ]
   );
@@ -4043,7 +4056,7 @@ export function announce(before: LoreState, after: LoreState, e: BusEvent): Anno
           {
             type: 'unbanned',
             payload: {
-              ...who(before, player),
+              ...who(player),
               owner: player === ownerKey(before),
               reason: e.type === UNBAN_EVENT ? 'lifted' : 'expired',
             },
@@ -4063,18 +4076,25 @@ export function announce(before: LoreState, after: LoreState, e: BusEvent): Anno
   ];
 }
 
-/** A discoverer's latest username, by their id: the state's player's, the owner's. */
-const nameOfIn =
-  (s: LoreState) =>
-  (id: string): string | undefined => {
-    const key = keyIn(s, id);
-    const p = key === undefined ? undefined : s.players[key];
-    return p?.name ?? (id === s.owner.id ? (s.owner.name ?? undefined) : undefined);
+/**
+ * The links between an id and a username an event made (`relink`): a rename's, a username
+ * identified, the owner's username replaced by their id.
+ */
+function linksOf(before: LoreState, after: LoreState, e: BusEvent): [string, string][] {
+  const links: [string, string][] = [];
+  const pair = (id: unknown, username: unknown): void => {
+    if (typeof id === 'string' && typeof username === 'string') links.push([id, username]);
   };
+  if (e.type === RENAMED_EVENT) pair(e['playerId'], e['previousName']);
+  if (e.type === IDENTIFIED_EVENT) pair(e['id'], e['username']);
+  pair(after.owner.player?.id, before.owner.player?.username);
+  return links;
+}
 
 /** The discoveries this season (#22), the earliest first: of a kind, since a time, by a discoverer. */
 export function discoveriesView(s: LoreState, filter: DiscoveriesFilter = {}): DiscoveryView[] {
-  return discoveriesOf(s.discoveries, nameOfIn(s), filter);
+  const player = filter.player === undefined ? undefined : (keyOfQuery(s, filter.player) ?? '');
+  return discoveriesOf(s.discoveries, { ...filter, player });
 }
 
 /** One discovery: an item's by its exact name, a recipe's by its name (else its item's); none if none. */
@@ -4102,26 +4122,17 @@ function announceDiscoveries(before: LoreState, after: LoreState): Announcement[
   );
 }
 
-/** A creation as a consumer reads it (#20): its id, its author by username as last seen and id. */
-export interface CreationView extends Omit<Creation, 'author'> {
+/**
+ * A creation as a consumer reads it (#20): its id, its author by reference (src/player-ref.ts:
+ * showing their username is the caller's).
+ */
+export interface CreationView extends Creation {
   id: string;
-  author: { playerName: string | null; playerId: string | null; via: Creation['author']['via'] };
 }
 
-/** `c` as a consumer reads it, its author's username the latest the state knows. */
-export function creationView(s: LoreState, id: string, c: Creation): CreationView {
-  const key = c.author.id === null ? undefined : keyIn(s, c.author.id);
-  const latest = key === undefined ? undefined : (s.players[key]?.name ?? undefined);
-  const owner = c.author.id !== null && c.author.id === s.owner.id ? s.owner.name : null;
-  return {
-    id,
-    ...c,
-    author: {
-      playerName: latest ?? owner ?? c.author.name,
-      playerId: c.author.id,
-      via: c.author.via,
-    },
-  };
+/** `c` as a consumer reads it, with its id. */
+export function creationView(_: LoreState, id: string, c: Creation): CreationView {
+  return { id, ...c };
 }
 
 /** What `creationsOf` filters by: each optional. */
@@ -4138,15 +4149,13 @@ export interface CreationsFilter {
  * or id), of a kind, by exact name or story text, made at or after a time.
  */
 export function creationsOf(s: LoreState, filter: CreationsFilter = {}): CreationView[] {
-  const who = filter.player?.toLowerCase();
+  const who = filter.player === undefined ? undefined : (keyOfQuery(s, filter.player) ?? '');
   const from = filter.since === undefined ? undefined : Date.parse(filter.since);
   return ordered(s.creations)
     .map(([id, c]) => creationView(s, id, c))
     .filter(
       (c) =>
-        (who === undefined ||
-          c.author.playerId === filter.player ||
-          c.author.playerName?.toLowerCase() === who) &&
+        (who === undefined || c.author.player?.id === who || isUsername(c.author.player, who)) &&
         (filter.kind === undefined || c.kind === filter.kind) &&
         (filter.name === undefined || c.name === filter.name) &&
         (filter.text === undefined || c.text === filter.text) &&
@@ -4183,8 +4192,7 @@ function announceCreations(before: LoreState, after: LoreState, e: BusEvent): An
         type: 'creationAmended',
         payload: {
           ...creationView(after, id, c),
-          before:
-            last === undefined ? null : { playerName: last.before.name, playerId: last.before.id },
+          before: last === undefined ? null : last.before.player,
           reason: last?.reason ?? (e['reason'] as string),
         },
       },
@@ -4252,14 +4260,16 @@ function announceMarket(before: LoreState, after: LoreState, e: BusEvent): Annou
 
 /** Each stat a snapshot (a profile, the skills menu, the slots listed) said otherwise of. */
 function announceStats(before: LoreState, after: LoreState, e: BusEvent): Announcement[] {
-  const ref = refOf(e, 'player', 'player');
-  const name = ref === undefined ? undefined : (ref.id ?? ref.name);
+  // The player's key in the state (`keyed`): the owner's, theirs.
+  const ref = refIn(e, 'player');
+  const name =
+    e['owner'] === true ? ownerKey(after) : ref === null ? undefined : keyFor(after, ref);
   const snapshot =
     e.type === PROFILE_EVENT ||
     e.type === SKILLS_EVENT ||
     e.type === EQUIPMENT_EVENT ||
     e.type === INVENTORY_EVENT;
-  if (!snapshot || typeof name !== 'string') return [];
+  if (!snapshot || typeof name !== 'string' || name === '') return [];
   // A profile's mismatches carry its time; one already told (a profile at the same second) is not
   // told again.
   const at = asIso(e.t);
@@ -4272,8 +4282,7 @@ function announceStats(before: LoreState, after: LoreState, e: BusEvent): Announ
   return fresh.map((d) => ({
     type: 'statsDrift',
     payload: {
-      playerName: ref?.name ?? '',
-      playerId: ref?.id ?? null,
+      player: refOfKey(name),
       owner: e['owner'] === true,
       stat: d.stat,
       expected: d.expected,

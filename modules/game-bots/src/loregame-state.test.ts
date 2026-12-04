@@ -1,9 +1,9 @@
 import { type BusEvent } from '@megabottron1999/core';
 import { describe, expect, it } from 'vitest';
+import { announce, reduce } from '#test/refs.ts';
 import { accumuloReading } from './accumulo.ts';
 import {
   AMEND_EVENT,
-  announce,
   banOf,
   CONSUMES,
   creationOf,
@@ -15,6 +15,7 @@ import {
   freshness,
   held,
   type Holding,
+  IDENTIFIED_EVENT,
   initialPlayer,
   initialState,
   LORE_READINESS,
@@ -25,7 +26,7 @@ import {
   recipeMadeOf,
   recipeOf,
   recipesOf,
-  reduce,
+  reduce as reduceState,
   SEASON_EVENT,
   SIGHTINGS_EVENT,
   stateSchema,
@@ -76,6 +77,7 @@ describe('the loregame state', () => {
       'loregame.requirements',
       'loregame.gift',
       'loregame.renamed',
+      'loregame.identified',
       'loregame.season',
       'loregame.reset',
       'loregame.sightings',
@@ -210,8 +212,7 @@ describe('the loregame state’s bans', () => {
     });
     expect(s.owner).toEqual({
       as_of: '2026-11-06T12:01:00.000Z',
-      name: 'alice',
-      id: null,
+      player: { username: 'alice' },
       flow: null,
     });
     expect(stateSchema.safeParse(s).success).toBe(true);
@@ -272,8 +273,7 @@ describe('the loregame state’s bans', () => {
       {
         type: 'banned',
         payload: {
-          playerName: 'alice',
-          playerId: null,
+          player: { username: 'alice' },
           until: '2026-11-06T13:00:00.000Z',
           owner: true,
         },
@@ -284,14 +284,14 @@ describe('the loregame state’s bans', () => {
     expect(announce(s1, s2, unban('alice', T + 1000))).toEqual([
       {
         type: 'unbanned',
-        payload: { playerName: 'alice', playerId: null, owner: true, reason: 'lifted' },
+        payload: { player: { username: 'alice' }, owner: true, reason: 'lifted' },
       },
     ]);
     const e = turn({ kind: 'nothing', bot: 'LoreGameBot', reason: 'lost' }, T + 2 * HOUR);
     expect(announce(s1, reduce(s1, e), e)).toEqual([
       {
         type: 'unbanned',
-        payload: { playerName: 'alice', playerId: null, owner: true, reason: 'expired' },
+        payload: { player: { username: 'alice' }, owner: true, reason: 'expired' },
       },
     ]);
   });
@@ -997,7 +997,7 @@ describe('a purchase at the shop (§5.12)', () => {
     // The owner's, once their name is known; nothing of a player unnamed.
     const owner = {
       ...initialState(),
-      owner: { as_of: null, name: 'alice', id: null, flow: null },
+      owner: { as_of: null, player: { username: 'alice' }, flow: null },
     };
     const mine = reduce(owner, bought({ player: 'alice', owner: true }));
     expect(mine.inventory.items['una pigna']).toMatchObject({ qty: 1, via: 'purchase' });
@@ -1268,7 +1268,7 @@ describe('the recipes (§5.14)', () => {
   it('reads a recipe of the owner’s, or of no one known', () => {
     const owner = {
       ...initialState(),
-      owner: { as_of: null, name: 'alice', id: null, flow: null },
+      owner: { as_of: null, player: { username: 'alice' }, flow: null },
     };
     const mine = reduce(owner, { ...listed(1, 2), player: 'alice', owner: true } as BusEvent);
     expect(Object.keys(mine.recipes)).toEqual(['La zuppa', 'La zuppa fredda']);
@@ -1648,22 +1648,26 @@ describe('the marks through time, and a seed of sightings (#19)', () => {
       code: 'B3',
     });
     expect(reduce(merged, one)).toBe(merged);
-    expect(merged.players['3000']).toMatchObject({ name: null, high_water: { code: 'M4' } });
-    // Carol seen with her id: her entry by name and the seed's merged, every step of both.
-    const linked = reduce(
-      merged,
-      turnAt('M1', at + 60 * H, { playerName: 'carol', playerId: '3000' })
-    );
+    expect(merged.players['3000']).toMatchObject({ high_water: { code: 'M4' } });
+    // Carol's username identified as her id: her entry by username and the seed's merged, every
+    // step of both, kept by her id alone.
+    const linked = reduce(merged, {
+      type: IDENTIFIED_EVENT,
+      t: at + 60 * H,
+      id: '3000',
+      username: 'Carol',
+    } as never);
     expect(Object.keys(linked.players).sort()).toEqual(['2000', '3000']);
     expect(Object.keys(linked.players['3000']?.steps_seen ?? {}).sort()).toEqual(['M1', 'M4']);
-    expect(linked.players['3000']).toMatchObject({ name: 'carol', high_water: { code: 'M4' } });
+    expect(linked.players['3000']).toMatchObject({ high_water: { code: 'M4' } });
+    expect(linked.players['3000']).not.toHaveProperty('name');
     expect(stateSchema.safeParse(linked).success).toBe(true);
   });
 
   it("takes the owner's id from a seed, and the owner's steps under their key", () => {
     let s: ReturnType<typeof initialState> = {
       ...initialState(),
-      owner: { as_of: null, name: 'alice', id: null, flow: null },
+      owner: { as_of: null, player: { username: 'alice' }, flow: null },
     };
     s = reduce(s, {
       type: 'loregame.playerTurn',
@@ -1683,7 +1687,7 @@ describe('the marks through time, and a seed of sightings (#19)', () => {
       answer: '2',
     } as never);
     s = reduce(s, seed({ '1000': { B2: [at - H, at - H] } }, '1000'));
-    expect(s.owner.id).toBe('1000');
+    expect(s.owner.player).toEqual({ id: '1000' });
     expect(Object.keys(s.players)).toEqual(['1000']);
     expect(s.players['1000']).toMatchObject({ high_water: { code: 'B2' } });
     // A seed that does not fit changes nothing.
@@ -1727,7 +1731,7 @@ describe('who created what (#20)', () => {
       chat: '-1001',
       message: '50',
       source: 'live',
-      author: { id: '1001', name: 'bob', via: 'seen' },
+      author: { player: { id: '1001' }, via: 'seen' },
       history: [],
     });
     expect(stateSchema.safeParse(s).success).toBe(true);
@@ -1736,7 +1740,7 @@ describe('who created what (#20)', () => {
         type: 'created',
         payload: expect.objectContaining({
           id: '-1001/50',
-          author: { playerName: 'bob', playerId: '1001', via: 'seen' },
+          author: { player: { id: '1001' }, via: 'seen' },
         }),
       }),
     ]);
@@ -1757,11 +1761,13 @@ describe('who created what (#20)', () => {
   });
 
   it('the owner’s, by the account’s id and username', () => {
-    const s0 = { ...initialState(), owner: { as_of: null, name: 'alice', id: '1000', flow: null } };
+    const s0 = { ...initialState(), owner: { as_of: null, player: { id: '1000' }, flow: null } };
     const s = reduce(s0, generated({ owner: true, playerName: 'alice', playerId: '1000' }));
-    expect(creationsOf(s, { player: 'ALICE' })).toMatchObject([
-      { author: { playerName: 'alice', playerId: '1000' } },
+    // By id: a username is resolved to it by the node, through the people directory.
+    expect(creationsOf(s, { player: '1000' })).toMatchObject([
+      { author: { player: { id: '1000' } } },
     ]);
+    expect(creationsOf(s, { player: 'ALICE' })).toEqual([]);
     expect(
       creationsOf(s, { player: '1000', kind: 'item', name: 'La lampada blu 💡' })
     ).toHaveLength(1);
@@ -1773,7 +1779,7 @@ describe('who created what (#20)', () => {
     expect(creationOf(s, { kind: 'item' })).toBeNull();
     // The owner's, their id not told by the event: the account's.
     const mine = reduce(s0, generated({ owner: true, playerName: '', playerId: null }));
-    expect(mine.creations['-1001/50']?.author).toMatchObject({ id: '1000', name: 'alice' });
+    expect(mine.creations['-1001/50']?.author).toEqual({ player: { id: '1000' }, via: 'seen' });
   });
 
   it('only this season’s: one made before its start is not kept, and a new start drops them', () => {
@@ -1791,9 +1797,9 @@ describe('who created what (#20)', () => {
     );
   });
 
-  it('an author known by username alone gets their id once linked, and their latest username', () => {
+  it('an author known by username alone is known by their id alone once linked', () => {
     let s = reduce(initialState(), generated({ playerId: null }));
-    expect(s.creations['-1001/50']?.author.id).toBeNull();
+    expect(s.creations['-1001/50']?.author.player).toEqual({ username: 'bob' });
     s = reduce(s, {
       type: 'loregame.renamed',
       t: at,
@@ -1801,12 +1807,13 @@ describe('who created what (#20)', () => {
       playerName: 'bobby',
       previousName: 'bob',
     } as never);
-    expect(s.creations['-1001/50']?.author).toMatchObject({ id: '1001', name: 'bob' });
-    expect(creationOf(s, { id: '-1001/50' })?.author).toMatchObject({
-      playerName: 'bobby',
-      playerId: '1001',
+    expect(s.creations['-1001/50']?.author).toEqual({ player: { id: '1001' }, via: 'seen' });
+    expect(creationOf(s, { id: '-1001/50' })?.author).toEqual({
+      player: { id: '1001' },
+      via: 'seen',
     });
-    expect(creationsOf(s, { player: 'bobby' })).toHaveLength(1);
+    expect(creationsOf(s, { player: '1001' })).toHaveLength(1);
+    expect(creationsOf(s, { player: 'bob' })).toHaveLength(0);
   });
 
   it('takes a seed’s, its authors by id, and an amendment no seed overrides', () => {
@@ -1822,7 +1829,7 @@ describe('who created what (#20)', () => {
           at: new Date(at).toISOString(),
           chat: '-1001',
           message: '50',
-          author: { id: '1001', name: null, via: 'seen' },
+          author: { player: { id: '1001' }, via: 'seen' },
         },
         {
           kind: 'item',
@@ -1832,7 +1839,7 @@ describe('who created what (#20)', () => {
           at: new Date(at - day).toISOString(),
           chat: '-1001',
           message: '40',
-          author: { id: '1001', name: null, via: 'seen' },
+          author: { player: { id: '1001' }, via: 'seen' },
         },
       ],
     } as never;
@@ -1859,21 +1866,21 @@ describe('who created what (#20)', () => {
     const before = s;
     s = reduce(s, amend);
     expect(s.creations['-1001/50']).toMatchObject({
-      author: { id: '2002', name: 'carol', via: 'amended' },
-      history: [{ before: { id: '1001' }, reason: 'a forwarded confirmation' }],
+      author: { player: { id: '2002' }, via: 'amended' },
+      history: [{ before: { player: { id: '1001' } }, reason: 'a forwarded confirmation' }],
     });
     expect(announce(before, s, amend)).toEqual([
       expect.objectContaining({
         type: 'creationAmended',
         payload: expect.objectContaining({
           id: '-1001/50',
-          before: { playerName: null, playerId: '1001' },
+          before: { id: '1001' },
           reason: 'a forwarded confirmation',
         }),
       }),
     ]);
-    expect(reduce(s, seeded).creations['-1001/50']?.author.id).toBe('2002');
-    // A creation never seen, added, its author's username the state's if it knows them.
+    expect(reduce(s, seeded).creations['-1001/50']?.author.player).toEqual({ id: '2002' });
+    // A creation never seen, added, its author by their id alone.
     s = reduce(
       s,
       generated({ playerName: 'dave', playerId: '3003', answer: '70', name: 'Il ramo' })
@@ -1889,7 +1896,7 @@ describe('who created what (#20)', () => {
     const added = reduce(s, add);
     expect(added.creations['guardian:Gino']).toMatchObject({
       source: 'amended',
-      author: { id: '3003', name: 'dave', via: 'amended' },
+      author: { player: { id: '3003' }, via: 'amended' },
     });
     expect(announce(s, added, add)).toMatchObject([
       { type: 'creationAmended', payload: { before: null, reason: 'owner' } },
@@ -1919,6 +1926,9 @@ describe('who discovered what (#22)', () => {
     tags: [],
     level: null,
   });
+  /** A username identified as an id, as the node hands the reducer (game-bots 0.67.0). */
+  const identified = (id: string, username: string): BusEvent =>
+    ({ type: IDENTIFIED_EVENT, t: T, id, username }) as unknown as BusEvent;
   const found = (player: string, id: string | null, item: string, min: number, answer = '9') =>
     ev('playerTurn', min, {
       playerName: player,
@@ -1967,52 +1977,48 @@ describe('who discovered what (#22)', () => {
     ].reduce(reduce, initialState());
     expect(s.discoveries.items['un sasso']).toEqual({
       at: at(0),
-      by: { id: '2000', name: 'bob' },
+      by: { id: '2000' },
       via: 'drop',
       chat: '-1001',
       message: '9',
       place: null,
     });
     expect(s.discoveries.items['una pigna']).toMatchObject({
-      by: { id: null, name: 'dave' },
+      by: { username: 'dave' },
       via: 'inventory',
       message: '11',
     });
-    // The owner's, by their name as the state knows it.
+    // The owner's, as the state knows them: by their username, no id told.
     expect(s.discoveries.items['un faro']).toMatchObject({
-      by: { name: 'alice' },
+      by: { username: 'alice' },
       via: 'level-up',
       chat: '@LoreGameBot',
     });
     expect(Object.keys(s.discoveries.items).sort()).toEqual(['un faro', 'un sasso', 'una pigna']);
-    // An event logged before ids (#17) names its player by `player` alone: by username, or by the
-    // id the state has linked them to since.
-    const old = (player: string, item: string, min: number) =>
-      ev('inventory', min, {
-        player,
-        filter: null,
-        items: [listed(item)],
-        cut: false,
-        page: null,
-        message: '20',
-      });
-    const before = reduce(s, old('erin', 'un vaso', 11));
-    expect(before.discoveries.items['un vaso']?.by).toEqual({ id: null, name: 'erin' });
-    const relinked = [found('erin', '5000', 'un pino', 12), old('erin', 'un fico', 13)].reduce(
+    // A discoverer by username alone, then their username identified: by their id alone, the
+    // earlier discovery too, and the events after it.
+    const before = reduce(s, found('erin', null, 'un vaso', 11, '20'));
+    expect(before.discoveries.items['un vaso']?.by).toEqual({ username: 'erin' });
+    expect(discoveriesView(before, { player: 'ERIN' }).map((d) => d.name)).toEqual(['un vaso']);
+    const relinked = [identified('5000', 'Erin'), found('erin', '5000', 'un fico', 13)].reduce(
       reduce,
       before
     );
-    expect(relinked.discoveries.items['un fico']?.by).toEqual({ id: '5000', name: 'erin' });
+    expect(relinked.discoveries.items['un vaso']?.by).toEqual({ id: '5000' });
+    expect(relinked.discoveries.items['un fico']?.by).toEqual({ id: '5000' });
     // The owner's own turn names no player: theirs.
     expect(reduce(s, gain('un ramo')).discoveries.items['un ramo']).toMatchObject({
-      by: { id: null, name: 'alice' },
+      by: { username: 'alice' },
       via: 'drop',
     });
-    // Once an event links a discoverer to their id, theirs is it.
-    const linked = reduce(s, found('dave', '4000', 'un altro', 10, '13'));
-    expect(linked.discoveries.items['una pigna']?.by).toEqual({ id: '4000', name: 'dave' });
+    // Once a discoverer's username is identified, theirs is their id.
+    const linked = [identified('4000', 'dave'), found('dave', '4000', 'un altro', 10, '13')].reduce(
+      reduce,
+      s
+    );
+    expect(linked.discoveries.items['una pigna']?.by).toEqual({ id: '4000' });
     // The reads: the earliest first, of a kind, by a discoverer (id or username), since a time.
-    expect(discoveriesView(linked, { player: 'DAVE' }).map((d) => d.name)).toEqual([
+    expect(discoveriesView(linked, { player: '4000' }).map((d) => d.name)).toEqual([
       'una pigna',
       'un altro',
     ]);
@@ -2059,7 +2065,7 @@ describe('who discovered what (#22)', () => {
     expect(s.discoveries.recipes).toEqual({
       'La zuppa': {
         at: at(2),
-        by: { id: null, name: 'bob' },
+        by: { username: 'bob' },
         chat: '-1001',
         message: '2',
         place: null,
@@ -2071,7 +2077,10 @@ describe('who discovered what (#22)', () => {
       'la polvere': expect.objectContaining({ recipe: null, item: 'la polvere', story: null }),
     });
     // The item it gave is discovered too, by its craft.
-    expect(s.discoveries.items['il brodo']).toMatchObject({ via: 'craft', by: { name: 'bob' } });
+    expect(s.discoveries.items['il brodo']).toMatchObject({
+      via: 'craft',
+      by: { username: 'bob' },
+    });
     expect(discoveryOf(s, { kind: 'recipe', name: 'La zuppa' })).toMatchObject({
       kind: 'recipe',
       item: 'il brodo',
@@ -2094,7 +2103,7 @@ describe('who discovered what (#22)', () => {
       reduce,
       initialState()
     );
-    expect(s.discoveries.items['un sasso']?.by.name).toBe('bob');
+    expect(s.discoveries.items['un sasso']?.by).toEqual({ id: '2000' });
     // A new season drops what came before it, and what is told from before it is not kept.
     s = reduce(s, season(3));
     expect(s.discoveries.items).toEqual({});
@@ -2110,7 +2119,7 @@ describe('who discovered what (#22)', () => {
           kind: 'item',
           name: 'un sasso',
           at: at(6),
-          by: { id: '3000', name: 'carol' },
+          by: { id: '3000' },
           via: 'drop',
           chat: '-1001',
           message: '9',
@@ -2181,7 +2190,7 @@ describe('an item, discovered by its first owner', () => {
       expect(discoveries(s, dropped)).toEqual([]);
       expect(reduce(s, dropped).discoveries.items[GENERATORE]).toMatchObject({
         at: at(5),
-        by: { name: 'dave' },
+        by: { username: 'dave' },
       });
     }
   });
@@ -2195,7 +2204,7 @@ describe('an item, discovered by its first owner', () => {
           name: 'un uovo strano',
           via: 'drop',
           at: at(5),
-          by: { id: '2000', name: 'bob' },
+          by: { id: '2000' },
         },
       },
     ]);
@@ -2212,12 +2221,12 @@ describe('an item, discovered by its first owner', () => {
     const bought = purchase(2, 'bob', 'una pigna', 'B1');
     // Announced as any other: its `via` tells a purchase.
     expect(discoveries(s, bought)).toMatchObject([
-      { payload: { name: 'una pigna', via: 'purchase', by: { name: 'bob' }, at: at(2) } },
+      { payload: { name: 'una pigna', via: 'purchase', by: { username: 'bob' }, at: at(2) } },
     ]);
     const after = [listed, bought, gift(3, 'un elmo'), gift(4, 'una pigna')].reduce(reduce, s);
     expect(after.discoveries.items['un elmo']).toMatchObject({
       at: at(3),
-      by: { id: null, name: 'carol' },
+      by: { username: 'carol' },
       via: 'gift',
       chat: '-1001',
     });
@@ -2263,12 +2272,11 @@ describe('an item, discovered by its first owner', () => {
     const inventory = (items: Record<string, Holding>) => ({ ...base.inventory, items });
     const s: LoreState = {
       ...base,
-      owner: { as_of: null, name: 'alice', id: '1000', flow: null },
+      owner: { as_of: null, player: { id: '1000' }, flow: null },
       inventory: inventory({ 'un faro': held(at(20), 'level-up') }),
       players: {
         '2000': {
           ...initialPlayer(at(0)),
-          name: 'bob',
           inventory: inventory({
             [GENERATORE]: held(at(30), 'listing'),
             'un elmo': held(at(-10), 'purchase'),
@@ -2290,7 +2298,7 @@ describe('an item, discovered by its first owner', () => {
           // Recorded by a later drop: the earliest owner wins.
           [GENERATORE]: {
             at: at(600),
-            by: { id: '3000', name: 'carol' },
+            by: { id: '3000' },
             via: 'drop',
             chat: '-1001',
             message: '9',
@@ -2299,7 +2307,7 @@ describe('an item, discovered by its first owner', () => {
           // Found earlier than any holding says: kept.
           'un faro': {
             at: at(1),
-            by: { id: '2000', name: 'bob' },
+            by: { id: '2000' },
             via: 'inventory',
             chat: '-1001',
             message: '8',
@@ -2312,11 +2320,11 @@ describe('an item, discovered by its first owner', () => {
     const d = ownedFound(s);
     const none = { chat: null, message: null, place: null };
     expect(d.items).toEqual({
-      [GENERATORE]: { at: at(10), by: { id: null, name: 'dave' }, via: 'purchase', ...none },
+      [GENERATORE]: { at: at(10), by: { username: 'dave' }, via: 'purchase', ...none },
       'un faro': s.discoveries.items['un faro'],
-      'una rapa': { at: at(40), by: { id: null, name: 'dave' }, via: 'craft', ...none },
-      'un sasso': { at: at(50), by: { id: null, name: 'dave' }, via: 'drop', ...none },
-      'un dono': { at: at(55), by: { id: null, name: 'dave' }, via: 'inventory', ...none },
+      'una rapa': { at: at(40), by: { username: 'dave' }, via: 'craft', ...none },
+      'un sasso': { at: at(50), by: { username: 'dave' }, via: 'drop', ...none },
+      'un dono': { at: at(55), by: { username: 'dave' }, via: 'inventory', ...none },
     });
     // Nothing more to find: the same discoveries.
     expect(ownedFound({ ...s, discoveries: d })).toBe(d);
@@ -2326,10 +2334,10 @@ describe('an item, discovered by its first owner', () => {
       season: { since: null, stale: false },
       discoveries: { items: {}, recipes: {} },
     }).items;
-    expect(all['un elmo']).toMatchObject({ at: at(-10), by: { id: '2000', name: 'bob' } });
+    expect(all['un elmo']).toMatchObject({ at: at(-10), by: { id: '2000' } });
     expect(all['un faro']).toMatchObject({
       at: at(20),
-      by: { id: '1000', name: 'alice' },
+      by: { id: '1000' },
       via: 'level-up',
     });
   });
@@ -2414,7 +2422,7 @@ describe('a recipe created, and where each discovery happened (#24)', () => {
         code: 'L2',
         text: 'e soffi.',
         gives: 'una ciotola sbeccata',
-        author: { playerId: '3000' },
+        author: { player: { id: '3000' } },
       },
     ]);
     expect(s.discoveries.recipes['La zuppa fredda 🥣']).toMatchObject({
@@ -2481,5 +2489,109 @@ describe('a generator’s flow, kept (#27)', () => {
       ready: true,
     });
     expect(foldReadiness(r0, flow({ playerName: 'bob' }))).toBe(r0);
+  });
+});
+
+describe('a player reference, as the reducer reads it (game-bots 0.67.0)', () => {
+  const T = Date.parse('2026-11-06T12:00:00Z');
+  const turnOf = (o: Record<string, unknown>): BusEvent =>
+    ({
+      type: 'loregame.playerTurn',
+      t: T,
+      chat: '-1001',
+      owner: false,
+      command: '/lore',
+      outcome: { kind: 'nothing', bot: 'LoreGameBot', reason: 'lost' },
+      message: '1',
+      answer: '2',
+      ...o,
+    }) as unknown as BusEvent;
+
+  it('keeps a player by their id alone, else their username alone', () => {
+    const s = [
+      turnOf({ player: { id: '2000' } }),
+      turnOf({ player: { username: 'carol' } }),
+    ].reduce(reduceState, initialState());
+    expect(Object.keys(s.players)).toEqual(['2000', 'carol']);
+    expect(stateSchema.safeParse(s).success).toBe(true);
+  });
+
+  it('refuses an event of the form before it, and a reference of both or neither', () => {
+    const s = initialState();
+    for (const old of [
+      { playerName: 'bob', playerId: '2000' },
+      { playerName: 'bob', playerId: null },
+      { player: 'bob' },
+      { player: { id: '2000', username: 'bob' } },
+      { player: {} },
+    ])
+      expect(() => reduceState(s, turnOf(old))).toThrow();
+    expect(() =>
+      reduceState(s, {
+        type: 'loregame.gift',
+        t: T,
+        chat: '-1001',
+        player: { id: '2000' },
+        owner: false,
+        kind: 'coins',
+        coins: 1,
+        toName: 'carol',
+        toId: null,
+        toOwner: false,
+      } as unknown as BusEvent)
+    ).toThrow(/before game-bots 0.67.0/u);
+  });
+
+  it('swaps a username for its id where it is kept, a company page included', () => {
+    let s = [
+      turnOf({ player: { username: 'Dave' } }),
+      {
+        type: 'loregame.company',
+        t: T,
+        chat: '-1001',
+        name: 'Pinco Spa',
+        size: 2,
+        max: 20,
+        leader: { username: 'dave' },
+        power: 9,
+        members: [
+          { player: { username: 'dave' }, faction: '😇', level: 1, power: 4 },
+          { player: { id: '2000' }, faction: '😇', level: 1, power: 5 },
+        ],
+        value: 10,
+        profile: null,
+      } as unknown as BusEvent,
+    ].reduce(reduceState, initialState());
+    const page = () => Object.values(s.market.companies)[0]?.page;
+    expect(page()?.leader).toEqual({ username: 'dave' });
+    // An identity naming no one the state keeps changes nothing.
+    const none = { type: IDENTIFIED_EVENT, t: T, id: '9', username: 'zed' } as unknown as BusEvent;
+    expect(reduceState(s, none)).toBe(s);
+    expect(reduceState(s, { type: IDENTIFIED_EVENT, t: T } as unknown as BusEvent)).toBe(s);
+    s = reduceState(s, { type: IDENTIFIED_EVENT, t: T, id: '4000', username: 'DAVE' } as never);
+    expect(Object.keys(s.players)).toEqual(['4000']);
+    expect(page()?.leader).toEqual({ id: '4000' });
+    expect(page()?.members.map((m) => m.player)).toEqual([{ id: '4000' }, { id: '2000' }]);
+    // A rename of no previous username, or of none: nothing to move.
+    const renamed = { type: 'loregame.renamed', t: T, playerId: '4000', previousName: null };
+    expect(reduceState(s, { ...renamed, playerName: 'd' } as unknown as BusEvent)).toBe(s);
+  });
+
+  it('knows the owner by their id once told, their username moved to it', () => {
+    const mine = (player: unknown): BusEvent => turnOf({ player, owner: true });
+    let s = reduceState(initialState(), mine({ username: 'alice' }));
+    expect(s.owner.player).toEqual({ username: 'alice' });
+    expect(Object.keys(s.players)).toEqual(['alice']);
+    // A username again, or none: as it was.
+    expect(reduceState(s, mine({ username: 'alice' })).owner).toBe(s.owner);
+    s = reduceState(s, mine({ id: '1000' }));
+    expect(s.owner.player).toEqual({ id: '1000' });
+    expect(Object.keys(s.players)).toEqual(['1000']);
+    // Their username, after: still their id.
+    s = reduceState(s, mine({ username: 'alice' }));
+    expect(s.owner.player).toEqual({ id: '1000' });
+    expect(Object.keys(s.players)).toEqual(['1000']);
+    // An unknown owner's event: theirs, no reference.
+    expect(reduceState(initialState(), mine(null)).owner.player).toBeNull();
   });
 });

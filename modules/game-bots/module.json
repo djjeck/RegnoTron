@@ -1,6 +1,6 @@
 {
   "id": "game-bots",
-  "version": "0.66.1",
+  "version": "0.67.0",
   "api": "1",
   "provides": "@regnotron/game-bots",
   "imports": {},

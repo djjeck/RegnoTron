@@ -2,14 +2,7 @@ import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { historySchema } from '@regnotron/game-bots/history.ts';
 import { describe, expect, it } from 'vitest';
 import { optionOf } from './cli.ts';
-import {
-  historyOf,
-  peopleOf,
-  usernamesOf,
-  usernamesOfPeople,
-  withChats,
-  withIds,
-} from './history.ts';
+import { historyOf, peopleOf, usernamesOfPeople, withChats, withRefs } from './history.ts';
 
 import { replayLore } from '#tools/lore-check/run.ts';
 
@@ -159,46 +152,36 @@ describe('a history from exports', () => {
     });
     const e = (o: Record<string, unknown>) => ({ type: 'loregame.gift', t: T, ...o }) as BusEvent;
     expect(
-      withIds(
+      withRefs(
         e({
-          playerName: 'BOB',
-          playerId: null,
-          toName: 'alice',
-          toId: null,
+          player: { username: 'BOB' },
+          to: { username: 'alice' },
           toOwner: true,
-          leaderName: 'carol',
-          members: [{ playerName: 'bob' }, { playerName: 'x', playerId: '9' }],
+          leader: { username: 'carol' },
+          members: [{ player: { username: 'bob' } }, { player: { id: '9' } }],
         }),
         people
       )
     ).toEqual(
       e({
-        playerName: 'BOB',
-        playerId: '2001',
-        toName: 'alice',
-        toId: '1000',
+        player: { id: '2001' },
+        to: { id: '1000' },
         toOwner: true,
-        leaderName: 'carol',
-        // Not heard: none, as live.
-        leaderId: null,
-        members: [
-          { playerName: 'bob', playerId: '2001' },
-          { playerName: 'x', playerId: '9' },
-        ],
+        // Not heard: by username alone, as live.
+        leader: { username: 'carol' },
+        members: [{ player: { id: '2001' } }, { player: { id: '9' } }],
       })
     );
     // An id the parser gave is kept; the owner's own, theirs; nothing named, nothing given.
-    expect(withIds(e({ playerName: 'bob', playerId: '7' }), people)).toMatchObject({
-      playerId: '7',
-    });
-    expect(withIds(e({ playerName: 'zed', owner: true }), people)).toMatchObject({
-      playerId: '1000',
+    expect(withRefs(e({ player: { id: '7' } }), people)).toMatchObject({ player: { id: '7' } });
+    expect(withRefs(e({ player: { username: 'zed' }, owner: true }), people)).toMatchObject({
+      player: { id: '1000' },
     });
     expect(
-      withIds(e({ playerName: 'zed', owner: true }), { byName: new Map(), owner: null })
-    ).toMatchObject({ playerId: null });
-    expect(withIds(e({ playerName: '' }), people)).toMatchObject({ playerId: null });
-    expect(withIds(e({ chat: 'x' }), people)).toEqual(e({ chat: 'x' }));
+      withRefs(e({ player: { username: 'zed' }, owner: true }), { byName: new Map(), owner: null })
+    ).toMatchObject({ player: { username: 'zed' } });
+    expect(withRefs(e({ player: null }), people)).toMatchObject({ player: null });
+    expect(withRefs(e({ chat: 'x' }), people)).toEqual(e({ chat: 'x' }));
     // A username no message gives an id of: the known one's; a message's wins.
     const known = peopleOf([msg('1', 'Il Lobby', T, { senderUsername: 'bob', senderId: '2000' })], {
       '2999': 'bob',
@@ -212,21 +195,7 @@ describe('a history from exports', () => {
     );
   });
 
-  it('names players as the live state does, by their id', () => {
-    expect(
-      usernamesOf({
-        state: {
-          players: {
-            '2000': { name: 'bob' },
-            // Kept by name alone (not linked yet), or with none: left out.
-            carol: { name: 'carol' },
-            '3000': { name: null },
-            '4000': null,
-          },
-        },
-      })
-    ).toEqual({ '2000': 'bob' });
-    expect(usernamesOf(undefined)).toEqual({});
+  it("names players as the account's people directory does, by their id", () => {
     // The account's directory: each person with a username, by id.
     expect(
       usernamesOfPeople([
@@ -237,7 +206,6 @@ describe('a history from exports', () => {
       ])
     ).toEqual({ '2000': 'bob' });
     expect(usernamesOfPeople({ people: [] })).toEqual({});
-    expect(usernamesOf({ state: { players: 'no' } })).toEqual({});
   });
 
   it('maps an HTML export’s chats to their ids, and reads its options', () => {

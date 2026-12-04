@@ -57,7 +57,7 @@ async function main(args: readonly string[]): Promise<number> {
   const kinds = new Map<string, number>();
   for (const c of seed.creations) kinds.set(c.kind, (kinds.get(c.kind) ?? 0) + 1);
   const ats = seed.creations.map((c) => c.at).sort();
-  const authors = new Set(seed.creations.map((c) => c.author.id)).size;
+  const authors = new Set(seed.creations.map((c) => c.author.player?.id)).size;
   console.error(
     `${out}: ${read} creation(s), ${unmatched} tied to no id; ${seed.creations.length} kept (${[...kinds].map(([k, n]) => `${n} ${k}`).join(', ') || 'none'}) by ${authors} author(s), from ${ats[0] ?? '-'} to ${ats.at(-1) ?? '-'}`
   );

@@ -21,6 +21,7 @@
  * Creations and players are named by players, anything, `__proto__` included.
  */
 import { z } from 'zod';
+import { isUsername, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 
 export const CREATION_KINDS = [
   'item',
@@ -36,11 +37,9 @@ export const CREATION_KINDS = [
 export type CreationKind = (typeof CREATION_KINDS)[number];
 
 export const authorSchema = z.object({
-  id: z.string().nullable().describe('Their Telegram id; none until known'),
-  name: z
-    .string()
+  player: playerRefSchema
     .nullable()
-    .describe('Their username, as last seen with it; none from an export alone'),
+    .describe('Who: their id, else their username until their id is known; none if not known'),
   via: z
     .enum(['seen', 'amended'])
     .describe('How it is known: their outcome seen (live, or in an export), or amended since'),
@@ -138,7 +137,7 @@ export function sameAs(all: Creations, c: Creation): string | undefined {
 function authorOf(kept: Author, told: Author): Author {
   if (kept.via === 'amended') return kept;
   if (told.via === 'amended') return told;
-  return kept.id === null && told.id !== null ? { ...told, name: told.name ?? kept.name } : kept;
+  return kept.player?.id === undefined && told.player?.id !== undefined ? told : kept;
 }
 
 /** `all` with `c` kept: new, or merged into the one it is (its message, the earliest time, the author). */
@@ -191,14 +190,14 @@ export function findCreation(all: Creations, ref: CreationRef): string | undefin
 export function amended(
   all: Creations,
   ref: CreationRef,
-  author: { id: string; name: string | null },
+  author: PlayerRef,
   at: string,
   reason: string,
   made?: string
 ): { creations: Creations; id: string } | undefined {
   const id = findCreation(all, ref);
   const was = id === undefined ? undefined : ownOf(all, id);
-  const to: Author = { id: author.id, name: author.name, via: 'amended' };
+  const to: Author = { player: author, via: 'amended' };
   if (id !== undefined && was !== undefined) {
     const history = [...was.history, { before: was.author, at, reason }];
     return { creations: withKey(all, id, { ...was, author: to, history }), id };
@@ -230,12 +229,20 @@ export function madeSince(all: Creations, since: string | null): Creations {
   return kept.length === Object.keys(all).length ? all : Object.fromEntries(kept);
 }
 
-/** `all` with every author known by `name` alone (any case) now known by `id` too (#17). */
-export function linkedAuthors(all: Creations, id: string, name: string): Creations {
-  const lower = name.toLowerCase();
+/**
+ * `all` with every author known by `username` alone (any case) now known by `id` instead, in its
+ * history too (game-bots 0.67.0: the username swapped for the id once known).
+ */
+export function linkedAuthors(all: Creations, id: string, username: string): Creations {
+  const swap = (a: Author): Author =>
+    isUsername(a.player, username) ? { ...a, player: { id } } : a;
   let next = all;
-  for (const [key, c] of Object.entries(all))
-    if (c.author.id === null && c.author.name?.toLowerCase() === lower)
-      next = withKey<Creation>(next, key, { ...c, author: { ...c.author, id } });
+  for (const [key, c] of Object.entries(all)) {
+    const author = swap(c.author);
+    const changed = c.history.some((h) => swap(h.before) !== h.before);
+    if (author === c.author && !changed) continue;
+    const history = changed ? c.history.map((h) => ({ ...h, before: swap(h.before) })) : c.history;
+    next = withKey<Creation>(next, key, { ...c, author, history });
+  }
   return next;
 }

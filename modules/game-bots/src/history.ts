@@ -5,9 +5,10 @@
  * - **A history** is every parser event a replay of Telegram Desktop exports gave
  *   (tools/lore-history), with each exported chat's span: its first and last message's times.
  * - **The merge** (`mergeHistory`): per fact (a message's event of a type). One the log saw edited
- *   (more than one event of it) is the log's, the history filling the ids it lacks; one both read
- *   once is the history's, read by the parser of the day, with the live account's people where the
- *   log names them by id. Within an exported chat's span, the history adds the facts of messages the
+ *   (more than one event of it) is the log's; one both read once is the history's, read by the
+ *   parser of the day, with the live account's people where the log names them by id. Both name
+ *   people by reference alone (src/player-ref.ts, game-bots 0.67.0): an event of the form before it
+ *   is refused by the state. Within an exported chat's span, the history adds the facts of messages the
  *   log holds none of (a gap, the instance down; or one not read live), and the events of no message;
  *   a chat no export holds is the log's alone, and an event of no exported chat the history's only
  *   before the log's first.
@@ -20,6 +21,7 @@
 import { type BusEvent } from '@megabottron1999/core';
 import { z } from 'zod';
 import { mediaEntrySchema } from '#src/media.ts';
+import { playerRefSchema } from '#src/player-ref.ts';
 
 /** The document of the node's store a history is put in: taken at the next start, then removed. */
 export const HISTORY = 'history';
@@ -46,15 +48,8 @@ export interface Entry {
   at: unknown;
 }
 
-/**
- * The people an event names, by name and id: a player, a gift's receiver, a company's leader; and
- * the field an event logged before ids (#17) named them by (`player`, `to`, `leader`).
- */
-const PEOPLE = [
-  ['playerName', 'playerId', 'player'],
-  ['toName', 'toId', 'to'],
-  ['leaderName', 'leaderId', 'leader'],
-] as const;
+/** The fields an event names a person in, by reference: a player, a gift's receiver, a leader. */
+const PEOPLE = ['player', 'to', 'leader'] as const;
 
 /**
  * A fact's key, the same in the log and a history: its type, its chat and its message (the bot's
@@ -65,36 +60,19 @@ const factKeyOf = (e: { type: string; [k: string]: unknown }): string | undefine
   return typeof m === 'string' ? [e.type, String(e['chat']), m].join('\n') : undefined;
 };
 
-const lower = (v: unknown): string | undefined =>
-  typeof v === 'string' ? v.toLowerCase() : undefined;
-
-/**
- * A logged event with the ids a history's event of the same fact gives each person it names, where
- * the log gives none (an event logged before the parser named people by id, #17) and both name them
- * alike.
- */
-function withIdsOf<T extends { [k: string]: unknown }>(logged: T, told: BusEvent): T {
-  let out: Record<string, unknown> | undefined;
-  for (const [name, id, before] of PEOPLE)
-    if (
-      typeof logged[id] !== 'string' &&
-      typeof told[id] === 'string' &&
-      lower(logged[name] ?? logged[before]) !== undefined &&
-      lower(logged[name] ?? logged[before]) === lower(told[name])
-    )
-      (out ??= { ...logged })[id] = told[id];
-  return (out ?? logged) as T;
-}
+/** The id a reference gives, if one. */
+const idOf = (v: unknown): string | undefined => {
+  const id = (v as { id?: unknown } | null | undefined)?.id;
+  return typeof id === 'string' ? id : undefined;
+};
 
 /** A history's event naming each person as the logged one of the same fact does, where it gives their id. */
 function withPeopleOf(told: BusEvent, logged: { [k: string]: unknown }): BusEvent {
   let out: Record<string, unknown> | undefined;
-  for (const [name, id] of PEOPLE)
-    if (typeof logged[id] === 'string' && logged[id] !== told[id]) {
-      out ??= { ...told };
-      out[id] = logged[id];
-      out[name] = logged[name];
-    }
+  for (const field of PEOPLE) {
+    const id = idOf(logged[field]);
+    if (id !== undefined && id !== idOf(told[field])) (out ??= { ...told })[field] = { id };
+  }
   return (out ?? told) as BusEvent;
 }
 
@@ -103,8 +81,7 @@ function withPeopleOf(told: BusEvent, logged: { [k: string]: unknown }): BusEven
  *
  * - **A fact the log saw edited is the log's:** the log holds more than one event for it (the same
  *   type, chat and message: an inventory's pages turned, a shop's listing), where an export holds the
- *   message's last version alone. A history's event of the same fact only gives the logged ones the
- *   ids they lack (`withIdsOf`).
+ *   message's last version alone.
  * - **A fact both read once is the history's,** read by the parser of the day (one that pairs a
  *   creation with its player, where an older one did not), naming each person as the log does
  *   where the log gives their id (`withPeopleOf`): the live account's directory is the truth of who
@@ -139,8 +116,6 @@ export function mergeHistory<E extends Entry>(
     else list.push(e.entry);
   }
   const edited = (key: string): boolean => (logged.get(key)?.length ?? 0) > 1;
-  /** Each fact the log saw edited: the history's event of it, for its ids. */
-  const told = new Map<string, BusEvent>();
   /** Each fact both read once: the history's, taken. */
   const taken = new Set<string>();
   const fromHistory: { entry: BusEvent; at: undefined }[] = [];
@@ -148,8 +123,8 @@ export function mergeHistory<E extends Entry>(
     if (types !== undefined && !types.includes(e.type)) continue;
     const key = factKeyOf(e);
     const once = key === undefined ? undefined : logged.get(key);
-    if (key !== undefined && edited(key)) told.set(key, e as BusEvent);
-    else if (key !== undefined && once !== undefined) {
+    if (key !== undefined && edited(key)) continue;
+    if (key !== undefined && once !== undefined) {
       taken.add(key);
       fromHistory.push({
         entry: withPeopleOf(e as BusEvent, once[0] as E['entry']),
@@ -162,9 +137,7 @@ export function mergeHistory<E extends Entry>(
     if (covered(e.entry) !== true) return [e];
     const key = factKeyOf(e.entry);
     // Of no message, or read once by both: the export's, within its span.
-    if (key === undefined || taken.has(key)) return [];
-    const t = told.get(key);
-    return [t === undefined ? e : { ...e, entry: withIdsOf(e.entry, t) }];
+    return key === undefined || taken.has(key) ? [] : [e];
   });
   return [...fromHistory, ...fromLog]
     .map((e, i) => ({ e, i }))
@@ -172,7 +145,7 @@ export function mergeHistory<E extends Entry>(
     .map(({ e }) => e);
 }
 
-const author = z.object({ id: z.string().nullable(), name: z.string().nullable() });
+const author = z.object({ player: playerRefSchema.nullable() });
 const before = z.looseObject({
   places: z
     .record(
@@ -240,26 +213,24 @@ export function keptAcross(
           ? { kind: c.kind, text: c.text }
           : { id };
     const first = c.history[0]?.before ?? c.author;
-    if (added && first.id !== null)
+    if (added && first.player !== null)
       events.push({
         type: types.amend,
         t: Date.parse(c.at) || 0,
         ...ref,
-        playerId: first.id,
-        ...(first.name === null ? {} : { playerName: first.name }),
+        player: first.player,
         reason: 'added by an amendment; kept across a rebuild',
         made: c.at,
       });
     for (const [i, step] of c.history.entries()) {
       const to = i + 1 < c.history.length ? (c.history[i + 1] as typeof step).before : c.author;
-      if (to.id === null) continue;
+      if (to.player === null) continue;
       const at = Date.parse(step.at);
       events.push({
         type: types.amend,
         t: Number.isNaN(at) ? 0 : at,
         ...ref,
-        playerId: to.id,
-        ...(to.name === null ? {} : { playerName: to.name }),
+        player: to.player,
         reason: step.reason,
         made: c.at,
       });

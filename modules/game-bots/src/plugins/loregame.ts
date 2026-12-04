@@ -125,6 +125,7 @@ import {
   type Requirements,
   REQUIREMENTS_COMMANDS,
 } from '#src/places.ts';
+import { type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 import { PlayerWatch } from '#src/players.ts';
 import { parseProfile } from '#src/profile.ts';
 import { parseRecipeMade, parseRecipeNeeds, parseRecipes, RecipeWatch } from '#src/recipes.ts';
@@ -292,18 +293,16 @@ const parser: Plugin = turnParserPlugin({
 });
 
 /**
- * A person, as every event names them (MegaBotTron1999's D167, #17): their username, as the group
- * and the bot's texts name them, and their stable id, the key to keep them by (a username may
- * change, or pass to another), once the account knows it.
+ * A person, as every event names them (src/player-ref.ts, game-bots 0.67.0): by their stable id
+ * alone once the account knows it, else by their username alone, as the group and the bot's texts
+ * name them; never both. None only for the owner, while the account knows neither.
  */
-const playerName = z
-  .string()
-  .describe("The player's username, as the group names them; the owner: theirs ('' unknown)");
-const playerId = z
-  .string()
+const player = playerRefSchema
   .nullable()
-  .describe("The player's stable id (Telegram's): none until the account has seen them");
-const named = { playerName, playerId };
+  .describe(
+    'The player: their id, else their username; none only for the owner while the account knows neither'
+  );
+const named = { player };
 /**
  * The fields of an answer the bot held back (`src/answer-watch.ts`): it came long after its
  * command, replayed after an outage or a stall. The bot applies it when it answers, so the event is
@@ -419,8 +418,7 @@ const equipped = z
 const profileEvent = z
   .object({
     chat: z.string(),
-    playerName: playerName.describe('The player it names, by username'),
-    playerId,
+    player: player.describe('The player it names (by username, resolved to their id if known)'),
     owner: z.boolean().describe('It names the account'),
     company: z.string().nullable(),
     level: z.number(),
@@ -557,12 +555,12 @@ const renamedEvent = z
 const giftEvent = z
   .object({
     chat: z.string(),
-    playerName: playerName.describe('Who gave it'),
-    playerId,
+    player: player.describe('Who gave it'),
     owner: z.boolean().describe('The giver is the owner of the account'),
     kind: z.enum(['item', 'coins']),
-    toName: z.string().describe('Who received it, as the giver named them'),
-    toId: playerId.describe("The receiver's stable id: none until the account has seen them"),
+    to: player.describe(
+      'Who received it: their id, else their username as the giver named them; none only for the owner while the account knows neither'
+    ),
     toOwner: z.boolean().describe('The receiver is the owner of the account'),
     item: z.string().optional(),
     qty: z.number().optional(),
@@ -702,12 +700,11 @@ const companyEvent = z
     name: z.string().describe('As its page names it: without its emoji'),
     size: z.number(),
     max: z.number(),
-    leaderName: z.string(),
-    leaderId: playerId.describe("The leader's stable id: none until the account has seen them"),
+    leader: playerRefSchema.describe('Its leader: their id, else their username'),
     power: z.number().describe('Its combat level, its members summed'),
     members: z.array(
       z.object({
-        ...named,
+        player: playerRefSchema,
         faction: z.string().describe('Its emoji: 😇, 👿, 👤'),
         level: z.number(),
         power: z.number(),
@@ -722,8 +719,7 @@ const companyEvent = z
 const shopEvent = z
   .object({
     chat: z.string(),
-    playerName: playerName.describe('Who asked, as the listing names them'),
-    playerId,
+    player: player.describe('Who asked, as the listing names them'),
     owner: z.boolean().describe('The player is the owner of the account'),
     sagra: z
       .string()
@@ -1069,34 +1065,38 @@ export const loregamePlugin: Plugin = {
       return name === '' ? null : (chat.person?.(name)?.id ?? null);
     };
     /**
-     * An event's payload with each person it names by username named by id as well (#17): a
-     * player, a gift's receiver, a company's leader and members.
+     * The reference to the person a username names (src/player-ref.ts): their id if known, else
+     * the username alone; none for no name and no id (the owner, while the account knows neither).
      */
-    const withIds = (p: Record<string, unknown>): Record<string, unknown> => {
-      const { player, to, leader, members, ...rest } = p;
+    const refOf = (name: string, owner: unknown): PlayerRef | null => {
+      const id = idOf(name, owner);
+      if (id !== null) return { id };
+      return name === '' ? null : { username: name };
+    };
+    /**
+     * An event's payload with each person it names by username named by reference instead
+     * (game-bots 0.67.0): a player, a gift's receiver, a company's leader and members.
+     */
+    const withRefs = (p: Record<string, unknown>): Record<string, unknown> => {
+      const { player, to, leader, members } = p;
       return {
-        ...rest,
-        ...(typeof player === 'string'
-          ? { playerName: player, playerId: idOf(player, p['owner']) }
-          : {}),
-        ...(typeof to === 'string' ? { toName: to, toId: idOf(to, p['toOwner']) } : {}),
-        ...(typeof leader === 'string'
-          ? { leaderName: leader, leaderId: idOf(leader, false) }
-          : {}),
+        ...p,
+        ...(typeof player === 'string' ? { player: refOf(player, p['owner']) } : {}),
+        ...(typeof to === 'string' ? { to: refOf(to, p['toOwner']) } : {}),
+        ...(typeof leader === 'string' ? { leader: refOf(leader, false) } : {}),
         ...(Array.isArray(members)
           ? {
-              members: (members as { player: string }[]).map(({ player: m, ...member }) => ({
-                ...member,
-                playerName: m,
-                playerId: idOf(m, false),
+              members: (members as { player: string }[]).map((m) => ({
+                ...m,
+                player: refOf(m.player, false),
               })),
             }
           : {}),
       };
     };
-    /** Publishes an event, each person it names by id as well (`withIds`). */
+    /** Publishes an event, each person it names by reference (`withRefs`). */
     const publish = (type: string, payload: Record<string, unknown>, t?: number): void =>
-      ctx.bus.publish(type, withIds(payload), t);
+      ctx.bus.publish(type, withRefs(payload), t);
     // A known person under a new username: what the state keeps of them follows (D167).
     chat.onRename?.((r) =>
       ctx.bus.publish(

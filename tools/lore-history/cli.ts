@@ -1,8 +1,7 @@
 /**
  * `npm run lore-history -- <export folder>… --owner "<display name>" --username <username>
  *  --bot "<the bot's display name>" --out <history.json> [--time-zone Europe/Rome]
- *  [--chat "<a group's title>=<its chat id>"]… [--state <a copy of the node's state.json>]
- *  [--people <a copy of the account's people.json>]`
+ *  [--chat "<a group's title>=<its chat id>"]… [--people <a copy of the account's people.json>]`
  *
  * Replays Telegram Desktop exports through the real `loregame` parser, as lore-check does, and
  * writes every event it published from the season's start, the latest reset of the game in the
@@ -11,7 +10,7 @@
  * it stays on your computer, and the instance's volume.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
-import { historyOf, usernamesOf, usernamesOfPeople, withChats } from './history.ts';
+import { historyOf, usernamesOfPeople, withChats } from './history.ts';
 
 import { chatsOf } from '#tools/creations-seed/cli.ts';
 import { parseArgs, readExports } from '#tools/lore-check/cli.ts';
@@ -34,8 +33,7 @@ export function optionOf(
 async function main(args: readonly string[]): Promise<number> {
   const { rest: noChats, chats } = chatsOf(args);
   const out = optionOf(noChats, 'out');
-  const state = optionOf(out.rest, 'state');
-  const people = optionOf(state.rest, 'people');
+  const people = optionOf(out.rest, 'people');
   const a = parseArgs(people.rest);
   if (typeof a === 'string' || out.value === undefined || a.since !== undefined) {
     console.error(
@@ -49,8 +47,8 @@ async function main(args: readonly string[]): Promise<number> {
   }
   const read = (file: string | undefined): unknown =>
     file === undefined ? undefined : JSON.parse(readFileSync(file, 'utf8'));
-  // The directory's usernames are the account's current ones: they win over the state's.
-  const usernames = { ...usernamesOf(read(state.value)), ...usernamesOfPeople(read(people.value)) };
+  // The account's people directory: the state keeps no usernames beside ids (game-bots 0.67.0).
+  const usernames = usernamesOfPeople(read(people.value));
   const { inbounds } = readExports(a, usernames);
   const mapped = withChats(inbounds, chats);
   console.error(

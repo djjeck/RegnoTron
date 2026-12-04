@@ -22,11 +22,14 @@
 import {
   guardianMade,
   inventoryOfPlayer,
+  keyOfQuery,
   type LoreState,
+  ownerKey,
   placesOf,
   statOf,
 } from '#src/loregame-state.ts';
 import { ladderOf, NEUTRAL_EFFECT } from '#src/places.ts';
+import { type PlayerRef, refOfKey } from '#src/player-ref.ts';
 
 /** An item a step takes, as the place lists it. */
 export type TripItem = LoreState['places'][string]['items'][number];
@@ -58,7 +61,8 @@ export interface TripStep {
 
 /** A trip planned: its way, its steps, and whether it can be made. */
 export interface Trip {
-  player: string | null;
+  /** Whom it is of, by reference (src/player-ref.ts); none if the owner is not known. */
+  player: PlayerRef | null;
   /** Where the player is (their `location`); none if not known. */
   from: string | null;
   to: string;
@@ -112,7 +116,7 @@ function route(places: LoreState['places'], from: string, to: string): string[] 
  */
 export function tripOf(s: LoreState, to: string, now: number, player?: string): Trip {
   const places = placesOf(s);
-  const name = player ?? s.owner.name;
+  const name = player ?? ownerKey(s);
   const stat = (path: string) => (name === null ? null : statOf(s, path, name));
   const here = stat('location')?.value as { code?: unknown } | null | undefined;
   const from = typeof here?.code === 'string' ? here.code : null;
@@ -188,7 +192,7 @@ export function tripOf(s: LoreState, to: string, now: number, player?: string): 
         (t.neutral && t.neutral_ok === null)
     );
   return {
-    player: name,
+    player: name === null ? null : refOfKey(keyOfQuery(s, name) ?? name),
     from,
     to,
     route: way ?? [to],

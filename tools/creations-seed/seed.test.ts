@@ -26,8 +26,7 @@ const made = (o: Record<string, unknown>, min: number): BusEvent =>
     type: GENERATED_EVENT,
     t: T + min * MIN,
     chat: GROUP,
-    playerName: 'Bob Rossi',
-    playerId: null,
+    player: { username: 'Bob Rossi' },
     owner: false,
     kind: 'item',
     name: 'La lampada blu 💡',
@@ -71,7 +70,7 @@ describe('the creations seed', () => {
       made({}, 1),
       made(
         {
-          playerName: 'Carla',
+          player: { username: 'Carla' },
           kind: 'story',
           name: null,
           code: 'B1',
@@ -82,7 +81,7 @@ describe('the creations seed', () => {
       ),
       made(
         {
-          playerName: 'Alice',
+          player: { username: 'Alice' },
           owner: true,
           kind: 'guardian',
           name: 'Gino',
@@ -91,7 +90,7 @@ describe('the creations seed', () => {
         },
         3
       ),
-      made({ name: 'Il sasso', answer: '12', playerName: 'Dario' }, 4),
+      made({ name: 'Il sasso', answer: '12', player: { username: 'Dario' } }, 4),
       // Long after its confirmation: no one's.
       made({ answer: '13' }, 40),
       // Before the season.
@@ -110,17 +109,17 @@ describe('the creations seed', () => {
         at: new Date(T + MIN).toISOString(),
         chat: GROUP,
         message: '9',
-        author: { id: '2000', name: null, via: 'seen' },
+        author: { player: { id: '2000' }, via: 'seen' },
       },
       expect.objectContaining({
         kind: 'story',
         text: 'Un drago dorme.',
-        author: expect.objectContaining({ id: '3000' }),
+        author: { player: { id: '3000' }, via: 'seen' },
       }),
       expect.objectContaining({
         kind: 'guardian',
         name: 'Gino',
-        author: expect.objectContaining({ id: '1000' }),
+        author: { player: { id: '1000' }, via: 'seen' },
       }),
     ]);
     // Without a season, every one read; without the owner's id, theirs is left out; one before

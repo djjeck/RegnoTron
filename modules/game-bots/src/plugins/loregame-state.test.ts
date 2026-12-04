@@ -3,11 +3,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initialPlayer, initialState, reduce } from '#src/loregame-state.ts';
+import { IDENTIFIED_EVENT, initialPlayer, initialState, reduce } from '#src/loregame-state.ts';
 import { mediaIdOf } from '#src/media.ts';
 import { bootState, GROUP, MIN, OWNER_ID, T0 } from '#test/state-run.ts';
 import { loregamePlugin } from './loregame.ts';
-import { loregameStatePlugin, plugins, staleText } from './loregame-state.ts';
+import {
+  amendInput,
+  idsIn,
+  loregameStatePlugin,
+  plugins,
+  resolvedWho,
+  staleText,
+  withPlayerRefs,
+} from './loregame-state.ts';
 
 /** `v`, frozen through: a change of it in place throws. */
 function deepFreeze<T>(v: T): T {
@@ -277,7 +285,7 @@ describe('the loregame parser’s bans', () => {
     ]);
     expect(run.core.drift().find((d) => d.parser === 'loregame')).toMatchObject({ unread: 0 });
     expect(run.read('ban')).toEqual({ until: BAN_ISO, since: new Date(T0).toISOString() });
-    expect(run.read('get', { path: 'owner.name' })).toBe('alice');
+    expect(run.read('get', { path: 'owner.player' })).toEqual({ username: 'alice' });
     expect(run.rest()).toEqual({ until: BAN_END, why: 'the owner is banned' });
     // A shell player asks each command's readiness: every one is held until the ban ends.
     for (const r of Object.values(run.ready()))
@@ -287,7 +295,7 @@ describe('the loregame parser’s bans', () => {
     await run.bot(BAN);
     expect(run.of('loregame.ban')).toHaveLength(1);
     expect(run.of('loregame-state.banned')).toMatchObject([
-      { playerName: 'alice', until: BAN_ISO, owner: true },
+      { player: { username: 'alice' }, until: BAN_ISO, owner: true },
     ]);
     // Its end passes: the player may go on.
     run.clock.advance(6 * 60 * MIN);
@@ -315,10 +323,10 @@ describe('the loregame parser’s bans', () => {
     expect(run.read('ban')).toMatchObject({ until: BAN_ISO });
     expect(run.read('ban', { player: 'bob' })).toMatchObject({ until: BAN_ISO });
     expect(run.read('ban', { player: 'dave' })).toBeNull();
-    expect(run.of('loregame-state.banned').map((e) => [e['playerName'], e['owner']])).toEqual([
-      ['bob', false],
-      ['carol', false],
-      ['alice', true],
+    expect(run.of('loregame-state.banned').map((e) => [e['player'], e['owner']])).toEqual([
+      [{ username: 'bob' }, false],
+      [{ username: 'carol' }, false],
+      [{ username: 'alice' }, true],
     ]);
     // Another's ban in the group is not the owner's: the actor keeps playing.
     expect(run.rest()).toEqual({ until: BAN_END, why: 'the owner is banned' });
@@ -338,7 +346,7 @@ describe('the loregame parser’s bans', () => {
     expect(Object.keys(run.read('bans') as object)).toEqual(['carol']);
     expect(run.of('loregame.unban')).toHaveLength(1);
     expect(run.of('loregame-state.unbanned')).toMatchObject([
-      { playerName: 'bob', owner: false, reason: 'lifted' },
+      { player: { username: 'bob' }, owner: false, reason: 'lifted' },
     ]);
     // Carol's runs out, and the next event drops it.
     run.clock.advance(6 * 60 * MIN);
@@ -346,7 +354,7 @@ describe('the loregame parser’s bans', () => {
     await run.group('LoreGameBot', BAN.replace('06/11', '07/11'), { replyTo: dave });
     expect(Object.keys(run.read('bans') as object)).toEqual(['dave']);
     expect(run.of('loregame-state.unbanned').at(-1)).toMatchObject({
-      playerName: 'carol',
+      player: { username: 'carol' },
       reason: 'expired',
     });
     await run.core.stop();
@@ -579,7 +587,7 @@ describe("the bot's health, kept by 0.50.0", () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.50.1's migration (and those after it), which run again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 10 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 11 }));
     const migrated = await bootState(dir2);
     expect(migrated.read('health')).toMatchObject({
       state: 'up',
@@ -851,11 +859,17 @@ describe('every player, as the group shows them', () => {
     await run.group('LoreGameBot', USED);
     expect(run.of('loregame.playerTurn')).toMatchObject([
       // With the turn command's message and the bot's answer, by their ids.
-      { playerName: 'bob', owner: false, outcome: { kind: 'gain' }, message: bobs, answer },
-      { playerName: 'alice', owner: true, outcome: { kind: 'gain' } },
+      {
+        player: { username: 'bob' },
+        owner: false,
+        outcome: { kind: 'gain' },
+        message: bobs,
+        answer,
+      },
+      { player: { username: 'alice' }, owner: true, outcome: { kind: 'gain' } },
     ]);
     expect(run.of('loregame.playerAccumulo')).toMatchObject([
-      { playerName: 'bob', owner: false, result: 'used' },
+      { player: { username: 'bob' }, owner: false, result: 'used' },
     ]);
     expect(run.read('player', { name: 'bob' })).toMatchObject({
       turns: 1,
@@ -883,7 +897,12 @@ describe('every player, as the group shows them', () => {
     await run.group('LoreGameBot', 'Stai calmo maschio...', { replyTo: daves });
     await run.group('LoreGameBot', USED);
     expect(run.of('loregame.playerAccumulo')).toEqual([
-      expect.objectContaining({ playerName: 'carol', result: 'used', replayed: true, asked }),
+      expect.objectContaining({
+        player: { username: 'carol' },
+        result: 'used',
+        replayed: true,
+        asked,
+      }),
     ]);
     await run.core.stop();
   });
@@ -927,7 +946,7 @@ describe('a player that plays in the group', () => {
     expect(run.ready()['/lore']).toMatchObject({ ready: false });
     expect(run.ready()).not.toHaveProperty('/avventura');
     expect(run.of('loregame.playerTurn')).toMatchObject([
-      { playerName: 'alice', owner: true, command: '/avventura' },
+      { player: { username: 'alice' }, owner: true, command: '/avventura' },
     ]);
     // Its /accumulo; the bot's use, a message of its own.
     run.clock.advance(10_000);
@@ -996,7 +1015,7 @@ describe('the training, for a shell player', () => {
       outcome: { kind: 'training', learned: 10, extra: 0, gym: null },
     });
     expect(run.of('loregame.training')).toMatchObject([
-      { playerName: 'alice', owner: true, result: 'trained', learned: 10 },
+      { player: { username: 'alice' }, owner: true, result: 'trained', learned: 10 },
     ]);
     expect(ready(run)).toMatchObject({ ready: false, until: at + DAY, why: 'its cooldown' });
     // By hand, a little later: "too soon", with the wait left.
@@ -1022,8 +1041,14 @@ describe('the training, for a shell player', () => {
     const at = run.clock.now();
     await run.group('LoreGameBot', `${TRAINED}\n\n💪🏻 +2 extra`);
     expect(run.of('loregame.training')).toMatchObject([
-      { playerName: 'bob', owner: false, result: 'trained', gym: 'Una Fazione 🏛', learned: 10 },
-      { playerName: 'alice', owner: true, result: 'trained', gym: null, extra: 2 },
+      {
+        player: { username: 'bob' },
+        owner: false,
+        result: 'trained',
+        gym: 'Una Fazione 🏛',
+        learned: 10,
+      },
+      { player: { username: 'alice' }, owner: true, result: 'trained', gym: null, extra: 2 },
     ]);
     expect(ready(run)).toMatchObject({ ready: false, until: at + DAY });
     expect(run.read('player', { name: 'bob' })).toMatchObject({
@@ -1055,7 +1080,12 @@ describe('the training, for a shell player', () => {
   it('declares the owner’s answer to the outbox: a training is the ok, "too soon" a refusal', () => {
     const { answers } = parseManifest(loregamePlugin.manifest);
     const at = (payload: object) =>
-      readAnswer(answers, 'loregame.training', { chat: '-1001', playerName: 'p', ...payload }, T0);
+      readAnswer(
+        answers,
+        'loregame.training',
+        { chat: '-1001', player: { username: 'p' }, ...payload },
+        T0
+      );
     const ok = at({ owner: true, result: 'trained' });
     expect(ok?.answer).toMatchObject({ status: 'ok', reason: 'trained' });
     expect(ok?.commands).toEqual(['/allenati', '/allenati@LoreGameBot']);
@@ -1097,7 +1127,7 @@ describe('a level-up, whatever brought it', () => {
     // One that replies to nothing and pairs with no training: nobody's.
     await run.group('LoreGameBot', `Qualcosa accade.\n\n${LEVEL_UP}`);
     expect(run.of('loregame.levelUp')).toMatchObject([
-      { playerName: 'bob', owner: false, level: 3, coins: 30, skillPoints: 1 },
+      { player: { username: 'bob' }, owner: false, level: 3, coins: 30, skillPoints: 1 },
     ]);
     expect(run.read('player', { name: 'bob' })).toMatchObject({
       game: { level: 3 },
@@ -1106,7 +1136,10 @@ describe('a level-up, whatever brought it', () => {
     expect(run.read('held')).toEqual({});
     // In private, the owner's, whatever it answers.
     await run.bot(`Una ricetta completata!\n\n${LEVEL_UP}`);
-    expect(run.of('loregame.levelUp').at(-1)).toMatchObject({ playerName: 'alice', owner: true });
+    expect(run.of('loregame.levelUp').at(-1)).toMatchObject({
+      player: { username: 'alice' },
+      owner: true,
+    });
     expect(run.read('held')).toEqual({ 'una scatola di sassi 📦': 2 });
     await run.core.stop();
   });
@@ -1166,7 +1199,7 @@ describe('a profile, any player’s', () => {
     const asked = await run.group('alice', '/info bob', { own: true });
     await run.group('LoreGameBot', PROFILE('bob', 3, 233), { replyTo: asked });
     expect(run.of('loregame.profile')).toMatchObject([
-      { playerName: 'bob', owner: false, xp: 233 },
+      { player: { username: 'bob' }, owner: false, xp: 233 },
     ]);
     expect(run.read('profile', { player: 'bob', stat: 'level' })).toBe(3);
     expect(run.read('profile', { player: 'bob', stat: 'equipment.weapon.level' })).toEqual({
@@ -1188,9 +1221,12 @@ describe('a profile, any player’s', () => {
     expect(run.read('profile', { stat: 'coins' })).toBeNull();
     await run.owner('/me');
     await run.bot(PROFILE('alice', 4, 500));
-    expect(run.of('loregame.profile').at(-1)).toMatchObject({ playerName: 'alice', owner: true });
+    expect(run.of('loregame.profile').at(-1)).toMatchObject({
+      player: { username: 'alice' },
+      owner: true,
+    });
     expect(run.read('profile', { stat: 'coins' })).toBe(1250);
-    expect(run.read('get', { path: 'owner.name' })).toBe('alice');
+    expect(run.read('get', { path: 'owner.player' })).toEqual({ username: 'alice' });
     // A turn of theirs since moves their XP: 1, its win's "+N" besides.
     const turn = await run.group('alice', '/lore', { own: true });
     await run.group('LoreGameBot', gain('un sasso [B1]'), { replyTo: turn });
@@ -1267,9 +1303,14 @@ describe('a player’s stats, now', () => {
     await run.owner('/me');
     await run.bot(PROFILE(101, 10));
     expect(run.of('loregame-state.statsDrift')).toMatchObject([
-      { playerName: 'alice', owner: true, stat: 'xp', expected: 501, said: 500 },
-      { playerName: 'alice', owner: true, stat: 'coins', expected: 50, said: 10 },
-      { playerName: 'alice', owner: true, stat: 'location', said: { name: 'Altrove', code: 'M1' } },
+      { player: { username: 'alice' }, owner: true, stat: 'xp', expected: 501, said: 500 },
+      { player: { username: 'alice' }, owner: true, stat: 'coins', expected: 50, said: 10 },
+      {
+        player: { username: 'alice' },
+        owner: true,
+        stat: 'location',
+        said: { name: 'Altrove', code: 'M1' },
+      },
     ]);
     expect(run.read('stat', { stat: 'coins' })).toMatchObject({ value: 10, exact: true });
     await run.core.stop();
@@ -1357,7 +1398,7 @@ describe('skills and equipment, as /abilita and /equipaggia answer', () => {
       exact: false,
     });
     expect(run.of('loregame.equipment').at(-1)).toMatchObject({
-      playerName: 'alice',
+      player: { username: 'alice' },
       owner: true,
       kind: 'equipped',
       removed: 'un mestolo',
@@ -1393,7 +1434,10 @@ describe('skills and equipment, as /abilita and /equipaggia answer', () => {
     await run.owner('/me');
     await run.bot(PROFILE);
     await play(run, '/abilita', MENU('II', 1));
-    expect(run.of('loregame.skills').at(-1)).toMatchObject({ playerName: 'alice', points: 1 });
+    expect(run.of('loregame.skills').at(-1)).toMatchObject({
+      player: { username: 'alice' },
+      points: 1,
+    });
     expect(run.read('stat', { stat: 'skill_points' })).toMatchObject({ value: 1, exact: true });
     expect(run.read('stat', { stat: 'skills' })).toMatchObject({ value: { Sciacallaggio: 2 } });
     expect(run.of('loregame-state.statsDrift')).toEqual([]);
@@ -1515,7 +1559,7 @@ describe('the skills menu, as its buttons change it (D144)', () => {
     run.clock.advance(5000);
     await run.edit(menu.answer, MENU(1, 0), { replyTo: menu.id, time: said });
     expect(run.of('loregame.skills').at(-1)).toMatchObject({
-      playerName: 'alice',
+      player: { username: 'alice' },
       edited: true,
       points: 0,
       t: run.clock.now(),
@@ -1655,8 +1699,8 @@ describe('the inventory, as /zaino and /i list it', () => {
       held: 1,
     });
     expect(run.read('holders', { item: 'un sasso' })).toEqual([
-      { playerName: 'bob', playerId: null, qty: 7, exact: true },
-      { playerName: 'alice', playerId: null, qty: 2, exact: true },
+      { player: { username: 'bob' }, qty: 7, exact: true },
+      { player: { username: 'alice' }, qty: 2, exact: true },
     ]);
     // An empty inventory has no pages: it is whole.
     const carols = await run.group('carol', '/zaino');
@@ -1849,7 +1893,7 @@ describe('the places, as /vai and /v answer', () => {
     // How far alice can climb: B2 takes her stone, and B3 nothing now (carol's arrival consumed
     // none); no place known above it.
     expect(run.read('reach')).toMatchObject({
-      player: 'alice',
+      player: { username: 'alice' },
       ladder: 'B',
       from: 'B1',
       path: ['B2', 'B3'],
@@ -2011,8 +2055,8 @@ describe('neutrality, as a ticket gives it and its end takes it', () => {
     await run.owner('/usa neutralizzante');
     await run.bot(TICKET);
     expect(run.of('loregame.neutral')).toMatchObject([
-      { playerName: 'alice', owner: true, kind: 'neutralized' },
-      { playerName: 'alice', owner: true, kind: 'neutralized' },
+      { player: { username: 'alice' }, owner: true, kind: 'neutralized' },
+      { player: { username: 'alice' }, owner: true, kind: 'neutralized' },
     ]);
     // Two tickets: 20 hours, exactly; both gone.
     expect(run.read('stat', { stat: 'effects' })).toMatchObject({
@@ -2041,7 +2085,7 @@ describe('neutrality, as a ticket gives it and its end takes it', () => {
       'bob, prendi il biglietto ma ti sbriciola in mano! Aspetta, ti sta succedendo qualcosa di strano... perché hai perso colore?'
     );
     expect(run.of('loregame.neutral')).toMatchObject([
-      { playerName: 'bob', owner: false, kind: 'neutralized' },
+      { player: { username: 'bob' }, owner: false, kind: 'neutralized' },
     ]);
     expect(run.read('player', { name: 'bob' })).not.toBeNull();
     // The end, in the group, is no one's; in private, the owner's, who is not in a neutral place.
@@ -2170,7 +2214,7 @@ describe("a sighting before the season's start (#25)", () => {
     };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B3: { first: iso(T0 + 2 * H), last: iso(T0 + 2 * H) },
@@ -2197,7 +2241,7 @@ describe('the steps seen, kept by 0.57 by when last (#19)', () => {
     kept.state.players.bob.steps_seen = { B1: when };
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 7 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 8 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B1: { first: when, last: when },
@@ -2206,32 +2250,53 @@ describe('the steps seen, kept by 0.57 by when last (#19)', () => {
   });
 });
 
-describe('people, kept by 0.55 by their username (#17)', () => {
-  it('are kept by their username, their `name`, until an event links it to an id', async () => {
+describe('people, kept by 0.66 by both an id and a username (#17)', () => {
+  it('are kept by reference after the migration to 0.67.0, and identified by the directory', async () => {
     const dir2 = path.join(dir, 'by-name');
     const run = await bootState(dir2, { group: true });
     const bobs = await run.group('bob', '/lore');
     await run.group('LoreGameBot', gain('una pigna [B1]'), { replyTo: bobs });
+    const carols = await run.group('carol', '/lore');
+    await run.group('LoreGameBot', gain('un sasso [B1]'), { replyTo: carols });
     await run.core.stop();
     const docs = path.join(dir2, 'data', 'instances', 'loregame-state');
     const file = fs.readdirSync(docs).find((f) => f.startsWith('state')) as string;
     const kept = JSON.parse(fs.readFileSync(path.join(docs, file), 'utf8'));
-    // As 0.55 kept it: no owner's id, no player's name.
-    delete kept.state.owner.id;
-    delete kept.state.players.bob.name;
+    // As 0.66 kept it: the owner by both, each player with their `name`, Carol by her id.
+    kept.state.owner = { as_of: null, name: 'alice', id: OWNER_ID, flow: null };
+    kept.state.players.bob.name = 'bob';
+    kept.state.players['3000'] = { ...kept.state.players.carol, name: 'carol' };
+    delete kept.state.players.carol;
+    kept.state.discoveries.items['un sasso'].by = { id: null, name: 'Carol' };
+    kept.state.discoveries.items['una pigna'].by = { id: null, name: 'bob' };
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    // Back before 0.56.0's migration (and those after it), which run again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 9 }));
+    // Back before 0.67.0's migration, which runs again.
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
     const migrated = await bootState(dir2, { group: true, ids: true });
-    expect(migrated.read('get', { path: 'owner' })).toMatchObject({ id: null });
-    expect(migrated.read('get', { path: 'players.bob' })).toMatchObject({ name: 'bob', turns: 1 });
-    // Bob seen with his id: moved to it.
+    expect(migrated.read('get', { path: 'owner.player' })).toEqual({ id: OWNER_ID });
+    expect(migrated.read('get', { path: 'players.bob' })).toMatchObject({ turns: 1 });
+    expect(migrated.read('get', { path: 'players.bob' })).not.toHaveProperty('name');
+    // The username the state knew the id of, by it; one it did not, alone.
+    expect(migrated.read('discoveries', {})).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'una pigna', by: { username: 'bob' } }),
+        expect.objectContaining({ name: 'un sasso', by: { id: '3000' } }),
+      ])
+    );
+    // Bob seen with his id: everything kept by his username moved to it.
     const again = await migrated.group('bob', '/lore', { senderId: '2000' });
     await migrated.group('LoreGameBot', gain('una pigna [B1]'), { replyTo: again });
     expect(migrated.read('get', { path: 'players' })).toEqual({
-      '2000': expect.objectContaining({ name: 'bob', turns: 2 }) as unknown,
+      '2000': expect.objectContaining({ turns: 2 }) as unknown,
+      '3000': expect.objectContaining({ turns: 1 }) as unknown,
     });
+    expect(migrated.read('discovery', { kind: 'item', name: 'una pigna' })).toMatchObject({
+      by: { id: '2000' },
+    });
+    // Asked by his username: the directory's id for it, at query time.
+    expect(migrated.read('player', { name: 'BOB' })).toMatchObject({ turns: 2 });
+    expect(migrated.read('discoveries', { player: 'bob' })).toMatchObject([{ name: 'una pigna' }]);
     await migrated.core.stop();
   });
 });
@@ -2244,26 +2309,25 @@ describe('people, by their stable id (#17)', () => {
     const bobs = await run.group('bob', '/lore', { senderId: '2000' });
     await run.group('LoreGameBot', gain('una pigna [B1]'), { replyTo: bobs });
     expect(run.of('loregame.playerTurn').at(-1)).toMatchObject({
-      playerName: 'bob',
-      playerId: '2000',
+      player: { id: '2000' },
     });
-    expect(run.read('get', { path: 'players.2000' })).toMatchObject({ name: 'bob', turns: 1 });
-    // The owner gives Carol, never seen, a stone: she is kept by her name until she is seen.
+    expect(run.read('get', { path: 'players.2000' })).toMatchObject({ turns: 1 });
+    expect(run.read('get', { path: 'players.2000' })).not.toHaveProperty('name');
+    // The owner gives Carol, never seen, a stone: she is kept by her username alone until she is
+    // seen.
     await run.group('alice', '/dai carol sasso', { own: true, senderId: OWNER_ID });
     await run.group('LoreGameBot', 'Hai inviato 1x un sasso [B1] a carol!');
     expect(run.of('loregame.gift').at(-1)).toMatchObject({
-      playerName: 'alice',
-      playerId: OWNER_ID,
-      toName: 'carol',
-      toId: null,
+      player: { id: OWNER_ID },
+      to: { username: 'carol' },
     });
     expect(players()).toEqual(expect.arrayContaining(['2000', 'carol']));
-    expect(run.read('get', { path: 'owner' })).toMatchObject({ name: 'alice', id: OWNER_ID });
+    expect(run.read('get', { path: 'owner' })).toMatchObject({ player: { id: OWNER_ID } });
     // Carol plays: what was kept of her moves to her id, the stone too.
     const carols = await run.group('carol', '/lore', { senderId: '3000' });
     await run.group('LoreGameBot', gain('una pigna [B1]'), { replyTo: carols });
     expect(players()).not.toContain('carol');
-    expect(run.read('get', { path: 'players.3000' })).toMatchObject({ name: 'carol', turns: 1 });
+    expect(run.read('get', { path: 'players.3000' })).toMatchObject({ turns: 1 });
     expect(run.read('inventory', { player: 'carol' })).toMatchObject({
       items: { 'un sasso': { qty: 1 } },
     });
@@ -2272,14 +2336,15 @@ describe('people, by their stable id (#17)', () => {
     expect(run.of('loregame.renamed')).toMatchObject([
       { playerId: '2000', playerName: 'bobby', previousName: 'bob' },
     ]);
-    expect(run.read('player', { name: 'bobby' })).toMatchObject({ name: 'bobby', turns: 1 });
-    expect(run.read('player', { name: '2000' })).toMatchObject({ name: 'bobby' });
+    expect(run.read('player', { name: 'bobby' })).toMatchObject({ turns: 1 });
+    expect(run.read('player', { name: '2000' })).toMatchObject({ turns: 1 });
     expect(run.read('player', { name: 'bob' })).toBeNull();
     // Another takes the name Bob left: a new player, not Bob.
     const dave = await run.group('bob', '/lore', { senderId: '4000' });
     await run.group('LoreGameBot', gain('una pigna [B1]'), { replyTo: dave });
-    expect(run.read('get', { path: 'players.4000' })).toMatchObject({ name: 'bob', turns: 1 });
-    expect(run.read('get', { path: 'players.2000' })).toMatchObject({ name: 'bobby', turns: 1 });
+    expect(run.read('get', { path: 'players.4000' })).toMatchObject({ turns: 1 });
+    expect(run.read('get', { path: 'players.2000' })).toMatchObject({ turns: 1 });
+    expect(run.read('player', { name: 'bob' })).toMatchObject({ turns: 1 });
     await run.core.stop();
   });
 
@@ -2289,17 +2354,15 @@ describe('people, by their stable id (#17)', () => {
     const ev = (type: string, extra: Record<string, unknown>, t = at) =>
       ({ type, t, chat: GROUP, owner: false, ...extra }) as never;
     let s = initialState();
-    s = reduce(
-      s,
-      ev('loregame.ban', { playerName: 'erin', playerId: null, until: at + 3_600_000 })
-    );
+    s = reduce(s, ev('loregame.ban', { player: { username: 'erin' }, until: at + 3_600_000 }));
     expect(Object.keys(s.bans)).toEqual(['erin']);
-    s = reduce(s, ev('loregame.profile', { playerName: 'erin', playerId: null, level: 3 }));
+    s = reduce(s, ev('loregame.profile', { player: { username: 'erin' }, level: 3 }));
+    // Her username identified as her id (the directory's, handed by the node).
+    s = reduce(s, ev(IDENTIFIED_EVENT, { id: '5000', username: 'Erin' }));
     s = reduce(
       s,
       ev('loregame.playerTurn', {
-        playerName: 'Erin',
-        playerId: '5000',
+        player: { id: '5000' },
         command: '/lore',
         outcome: { kind: 'nothing', bot: 'LoreGameBot', reason: 'lost' },
         message: '1',
@@ -2308,15 +2371,15 @@ describe('people, by their stable id (#17)', () => {
     );
     expect(Object.keys(s.bans)).toEqual(['5000']);
     expect(Object.keys(s.players)).toEqual(['5000']);
-    expect(s.players['5000']).toMatchObject({ name: 'Erin' });
-    // A name-keyed entry for one already kept by id: the id's wins.
+    expect(s.players['5000']).not.toHaveProperty('name');
+    // A username-keyed entry for one already kept by id: the id's wins.
     const both = {
       ...s,
-      players: { ...s.players, frank: { ...initialPlayer('x'), name: 'frank', turns: 9 } },
+      players: { ...s.players, frank: { ...initialPlayer('x'), turns: 9 } },
     };
     const linked = reduce(
-      { ...both, players: { ...both.players, '6000': { ...initialPlayer('x'), name: 'frank' } } },
-      ev('loregame.neutral', { playerName: 'frank', playerId: '6000', kind: 'neutralized' })
+      { ...both, players: { ...both.players, '6000': initialPlayer('x') } },
+      ev(IDENTIFIED_EVENT, { id: '6000', username: 'frank' })
     );
     expect(Object.keys(linked.players).sort()).toEqual(['5000', '6000']);
     expect(linked.players['6000']?.turns).toBe(0);
@@ -2357,7 +2420,14 @@ describe('gifts, as /give and /dai answer', () => {
     await run.group('alice', '/dai bob sasso', { own: true });
     await run.group('LoreGameBot', 'Hai inviato 2x un sasso [B1] a @BOB!');
     expect(run.of('loregame.gift')).toMatchObject([
-      { playerName: 'alice', owner: true, kind: 'item', toName: 'BOB', toOwner: false, qty: 2 },
+      {
+        player: { username: 'alice' },
+        owner: true,
+        kind: 'item',
+        to: { username: 'BOB' },
+        toOwner: false,
+        qty: 2,
+      },
     ]);
     expect(run.read('get', { path: 'inventory.items.un sasso' })).toMatchObject({
       qty: 1,
@@ -2372,15 +2442,15 @@ describe('gifts, as /give and /dai answer', () => {
     await run.group('bob', '/give alice 20');
     await run.group('LoreGameBot', 'Hai inviato 20 monete a alice!');
     expect(run.of('loregame.gift').at(-1)).toMatchObject({
-      playerName: 'bob',
+      player: { username: 'bob' },
       toOwner: true,
       coins: 20,
     });
     expect(run.read('stat', { stat: 'coins' })).toMatchObject({ value: 70, exact: true });
     expect(run.read('holders', { item: 'un sasso' })).toEqual([
-      // Bob, first named BOB by the giver, under the username he was seen with since.
-      { playerName: 'bob', playerId: null, qty: 2, exact: false },
-      { playerName: 'alice', playerId: null, qty: 1, exact: true },
+      // Bob, first named BOB by the giver: kept by that username alone, no id known.
+      { player: { username: 'BOB' }, qty: 2, exact: false },
+      { player: { username: 'alice' }, qty: 1, exact: true },
     ]);
     await run.core.stop();
   });
@@ -2411,9 +2481,9 @@ describe('gifts, as /give and /dai answer', () => {
     expect(run.of('loregame.gift')[0]).toMatchObject({
       chat: GROUP,
       answer: '5001',
-      playerName: 'alice',
+      player: { username: 'alice' },
       owner: true,
-      toName: 'bob',
+      to: { username: 'bob' },
       t,
     });
     // The owner's /accumulo heard after its answer: paired, the owner's readiness told.
@@ -2460,10 +2530,10 @@ describe('gifts, as /give and /dai answer', () => {
     await run.group('carol', '/paga 6', { replyTo: bobSays });
     await run.group('LoreGameBot', '[N] Hai inviato 6 monete a bob!');
     expect(run.of('loregame.gift').at(-1)).toMatchObject({
-      playerName: 'carol',
+      player: { username: 'carol' },
       kind: 'coins',
       coins: 6,
-      toName: 'bob',
+      to: { username: 'bob' },
     });
     // Carol's, played in private: the notice alone.
     await run.bot('[N] Hai ricevuto 3x una pigna [B1] da carol!');
@@ -2616,7 +2686,11 @@ describe('the market, every company’s and every player’s (§5.11)', () => {
     expect(run.read('get', { path: 'market.companies' })).toMatchObject({
       'pinco-spa': {
         name: 'Pinco Spa 🍕',
-        page: { leader: 'bob', members: [{ player: 'bob', faction: '😇' }], value: 99 },
+        page: {
+          leader: { username: 'bob' },
+          members: [{ player: { username: 'bob' }, faction: '😇' }],
+          value: 99,
+        },
       },
     });
     await run.group(
@@ -2870,7 +2944,7 @@ describe('the shop, the same for every player (§5.12)', () => {
     const asked = await run.group('bob', '/negozio');
     await run.group('LoreGameBot', SHOP('bob', PIGNA, MESTOLO, GENERATORE), { replyTo: asked });
     expect(run.of('loregame.shop')).toMatchObject([
-      { playerName: 'bob', owner: false, sagra: null },
+      { player: { username: 'bob' }, owner: false, sagra: null },
     ]);
     let shop = shopNow(run);
     expect(shop).toMatchObject({ day: '2026-11-06', today: true, sagra: null });
@@ -2964,7 +3038,14 @@ describe('the shop, the same for every player (§5.12)', () => {
       time,
     });
     expect(run.of('loregame.purchase')).toMatchObject([
-      { playerName: 'bob', owner: false, item: 'un mestolo', rarity: 'M4', price: 1000, qty: 1 },
+      {
+        player: { username: 'bob' },
+        owner: false,
+        item: 'un mestolo',
+        rarity: 'M4',
+        price: 1000,
+        qty: 1,
+      },
     ]);
     expect(run.read('inventory', { player: 'bob' })).toMatchObject({
       items: { 'un mestolo': { qty: 1, via: 'purchase', rarity: 'M4' } },
@@ -2995,12 +3076,23 @@ describe('the shop, the same for every player (§5.12)', () => {
       'La tua idea si materializza... hai generato una pigna [B2]!\n\nHai ottenuto 100₭!'
     );
     expect(run.of('loregame.generated')).toMatchObject([
-      { playerName: 'bob', owner: false, kind: 'item', name: 'una pigna', code: 'B2', reward: 100 },
+      {
+        player: { username: 'bob' },
+        owner: false,
+        kind: 'item',
+        name: 'una pigna',
+        code: 'B2',
+        reward: 100,
+      },
     ]);
     expect(run.read('catalogue')).toMatchObject({ 'una pigna': { via: 'generated' } });
     await run.group('LoreGameBot', 'bob, apri lo scatolone 📦 e trovi:\n> un mestolo [M4]');
     expect(run.of('loregame.used')).toMatchObject([
-      { playerName: 'bob', item: 'uno scatolone da trasloco 📦', found: [{ item: 'un mestolo' }] },
+      {
+        player: { username: 'bob' },
+        item: 'uno scatolone da trasloco 📦',
+        found: [{ item: 'un mestolo' }],
+      },
     ]);
     expect(run.read('inventory', { player: 'bob' })).toMatchObject({
       items: { 'un mestolo': { qty: 1, via: 'used' } },
@@ -3130,8 +3222,12 @@ describe('the catalogue, every item seen in the game (§6)', () => {
       'LoreGameBot',
       '@bob, prendi in mano:\n- una pentola [B2] x1\n- una rapa [B1] x1\n\ne mescoli.\n\nOttieni: il brodo [L1]!'
     );
-    expect(run.of('loregame.recipes')).toMatchObject([{ playerName: 'bob', owner: false }]);
-    expect(run.of('loregame.recipe')).toMatchObject([{ playerName: 'bob', name: 'La zuppa' }]);
+    expect(run.of('loregame.recipes')).toMatchObject([
+      { player: { username: 'bob' }, owner: false },
+    ]);
+    expect(run.of('loregame.recipe')).toMatchObject([
+      { player: { username: 'bob' }, name: 'La zuppa' },
+    ]);
     expect(run.of('loregame.recipeMade')).toMatchObject([
       { made: { item: 'il brodo' }, story: 'e mescoli.', answer: expect.any(String) },
     ]);
@@ -3141,7 +3237,7 @@ describe('the catalogue, every item seen in the game (§6)', () => {
       recipe: 'La zuppa',
       item: 'il brodo',
       story: 'e mescoli.',
-      by: { name: 'bob' },
+      by: { username: 'bob' },
       chat: GROUP,
     });
     expect(run.read('discoveries', { kind: 'item', player: 'bob' })).toMatchObject([
@@ -3384,7 +3480,10 @@ describe('the pictures of the places', () => {
     expect(mediaOf(again, 'B1')).toEqual(pictures);
     expect(filesOf(d)).toEqual(files);
     expect(files.map((f) => fs.readFileSync(path.join(docs, 'files', f)))).toEqual(bytes);
-    // Bob's mark through time: the seed's B3 from 1 September, by id or username.
+    // Bob's mark through time: the seed's B3 from 1 September, by id, or by username once the
+    // account's people directory knows it (it resolves the username at query time).
+    expect(again.read('mark', { name: 'bob', at: '2026-09-01T12:00:00.000Z' })).toBeNull();
+    await again.group('bob', 'ciao a tutti', { senderId: '2000' });
     expect(again.read('mark', { name: 'bob', at: '2026-09-01T12:00:00.000Z' })).toEqual({
       step: 3,
       code: 'B3',
@@ -3393,7 +3492,7 @@ describe('the pictures of the places', () => {
     expect(again.read('mark', { name: '2000', at: '2026-08-31T00:00:00.000Z' })).toBeNull();
     expect(again.read('mark', { name: '3000' })).toMatchObject({ code: 'M2' });
     expect(again.read('mark', { name: 'nobody' })).toBeNull();
-    expect(again.read('get', { path: 'owner.id' })).toBe(OWNER_ID);
+    expect(again.read('get', { path: 'owner.player' })).toEqual({ id: OWNER_ID });
     await again.core.stop();
   });
 
@@ -3632,41 +3731,47 @@ describe('who created what (#20)', () => {
         name: 'La lampada blu 💡',
         code: 'B2',
         source: 'live',
-        author: { playerName: 'bob', playerId: '2000', via: 'seen' },
+        author: { player: { id: '2000' }, via: 'seen' },
       }),
     ]);
     expect(run.read('creation', { kind: 'story', text: 'Un drago dorme.' })).toMatchObject({
       id: `${GROUP}/${told}`,
       code: 'B1',
-      author: { playerName: 'carol', playerId: '3000' },
+      author: { player: { id: '3000' } },
     });
     expect(run.of('loregame-state.created')).toHaveLength(2);
     // Amended: by its id, the author before kept; a creation never seen added; nothing named, why.
     expect(
-      run.act('amendCreation', { id: lamp, playerId: '3000', reason: 'a forwarded confirmation' })
+      run.act('amendCreation', {
+        id: lamp,
+        player: { id: '3000' },
+        reason: 'a forwarded confirmation',
+      })
     ).toEqual({ ok: true, id: lamp });
     await run.settle();
     expect(run.read('creation', { id: lamp })).toMatchObject({
-      author: { playerName: 'carol', playerId: '3000', via: 'amended' },
-      history: [{ before: { id: '2000', name: 'bob', via: 'seen' } }],
+      author: { player: { id: '3000' }, via: 'amended' },
+      history: [{ before: { player: { id: '2000' }, via: 'seen' } }],
     });
     expect(run.of('loregame-state.creationAmended')).toMatchObject([
-      { id: lamp, before: { playerName: 'bob', playerId: '2000' } },
+      { id: lamp, before: { id: '2000' } },
     ]);
     expect(
       run.act('amendCreation', {
         kind: 'guardian',
         name: 'Gino',
-        playerId: '2000',
+        player: { id: '2000' },
         reason: 'owner',
         made: '2026-10-01T10:00:00.000Z',
       })
     ).toEqual({ ok: true, id: 'guardian:Gino' });
-    expect(run.act('amendCreation', { id: 'nope', playerId: '1', reason: 'x' })).toEqual({
+    expect(run.act('amendCreation', { id: 'nope', player: { id: '1' }, reason: 'x' })).toEqual({
       ok: false,
       error: 'no such creation',
     });
-    expect(run.act('amendCreation', { kind: 'item', playerId: '1', reason: 'x' })).toMatchObject({
+    expect(
+      run.act('amendCreation', { kind: 'item', player: { id: '1' }, reason: 'x' })
+    ).toMatchObject({
       ok: false,
       error: expect.stringContaining('names no creation'),
     });
@@ -3683,7 +3788,7 @@ describe('who created what (#20)', () => {
           at: new Date(T0).toISOString(),
           chat: GROUP,
           message: made,
-          author: { id: '2000', name: null, via: 'seen' },
+          author: { player: { id: '2000' }, via: 'seen' },
         },
         {
           kind: 'guardian',
@@ -3693,7 +3798,7 @@ describe('who created what (#20)', () => {
           at: '2026-10-01T10:01:00.000Z',
           chat: GROUP,
           message: '5',
-          author: { id: '4000', name: null, via: 'seen' },
+          author: { player: { id: '4000' }, via: 'seen' },
         },
         {
           kind: 'item',
@@ -3703,7 +3808,7 @@ describe('who created what (#20)', () => {
           at: '2026-09-01T10:00:00.000Z',
           chat: GROUP,
           message: '4',
-          author: { id: '4000', name: null, via: 'seen' },
+          author: { player: { id: '4000' }, via: 'seen' },
         },
       ],
     };
@@ -3711,12 +3816,14 @@ describe('who created what (#20)', () => {
     const again = await bootState(d, { group: true, ids: true });
     await again.settle();
     expect(fs.existsSync(path.join(docs, 'creations-seed.json'))).toBe(false);
-    expect(again.read('creation', { id: lamp })).toMatchObject({ author: { playerId: '3000' } });
+    expect(again.read('creation', { id: lamp })).toMatchObject({
+      author: { player: { id: '3000' } },
+    });
     expect(again.read('creation', { kind: 'guardian', name: 'Gino' })).toMatchObject({
       id: `${GROUP}/5`,
       code: 'L3',
       at: '2026-10-01T10:01:00.000Z',
-      author: { playerId: '2000', via: 'amended' },
+      author: { player: { id: '2000' }, via: 'amended' },
     });
     expect(again.read('creations', { player: '4000' })).toMatchObject([{ name: 'Il sasso' }]);
     expect(again.of('loregame-state.created')).toEqual([]);
@@ -3740,12 +3847,14 @@ describe('who created what (#20)', () => {
     delete kept.state.creations;
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 7 }));
     const migrated = await bootState(d);
     expect(migrated.read('creations')).toEqual([]);
     // Not running: an amendment says so.
     await migrated.core.stop();
-    expect(migrated.act('amendCreation', { id: 'x', playerId: '1', reason: 'owner' })).toEqual({
+    expect(
+      migrated.act('amendCreation', { id: 'x', player: { id: '1' }, reason: 'owner' })
+    ).toEqual({
       ok: false,
       error: 'not running',
     });
@@ -3765,8 +3874,7 @@ describe('a rebuild from exports (#21)', () => {
         type: 'loregame.generated',
         t: T0 - 5 * 1440 * MIN,
         chat: GROUP,
-        playerName: 'dave',
-        playerId: '4000',
+        player: { id: '4000' },
         owner: false,
         kind: 'item',
         name: 'Il faro',
@@ -3787,13 +3895,13 @@ describe('a rebuild from exports (#21)', () => {
       run.act('amendCreation', {
         kind: 'guardian',
         name: 'Gino',
-        playerId: '2000',
+        player: { id: '2000' },
         reason: 'owner',
         made: '2026-10-01T10:00:00.000Z',
       })
     ).toEqual({ ok: true, id: 'guardian:Gino' });
     expect(
-      run.act('amendCreation', { id: 'guardian:Gino', playerId: '3000', reason: 'a proof' })
+      run.act('amendCreation', { id: 'guardian:Gino', player: { id: '3000' }, reason: 'a proof' })
     ).toEqual({ ok: true, id: 'guardian:Gino' });
     await run.settle();
     await run.core.stop();
@@ -3808,14 +3916,14 @@ describe('a rebuild from exports (#21)', () => {
     // The history's creation, the log's item, and the amendments again, in order.
     expect(again.read('creation', { kind: 'item', name: 'Il faro' })).toMatchObject({
       id: `${GROUP}/77`,
-      author: { playerId: '4000', via: 'seen' },
+      author: { player: { id: '4000' }, via: 'seen' },
     });
     expect(again.read('catalogue')).toHaveProperty('un sasso');
     expect(again.read('creation', { kind: 'guardian', name: 'Gino' })).toMatchObject({
       at: '2026-10-01T10:00:00.000Z',
-      author: { playerId: '3000', via: 'amended' },
+      author: { player: { id: '3000' }, via: 'amended' },
       // Added by an amendment: its first author, then each change.
-      history: [{ before: { id: '2000' }, reason: 'a proof' }],
+      history: [{ before: { player: { id: '2000' } }, reason: 'a proof' }],
     });
     // Nothing announced: history, not news. The history taken; the state before kept.
     expect(again.of('loregame-state.created')).toEqual([]);
@@ -3908,8 +4016,7 @@ describe('a reset of the game (#28)', () => {
             type: 'loregame.ban',
             t: i === 0 ? T0 - 30 * MIN : T0 + 90 * MIN,
             chat: GROUP,
-            playerName: player,
-            playerId: null,
+            player: { username: player },
             owner: false,
             until: T0 + 10 * H,
           })),
@@ -3997,7 +4104,7 @@ describe('a reset of the game (#28)', () => {
     kept.state.season = { since: '2026-11-06T00:00:00.000Z' };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
     const migrated = await bootState(d);
     expect(migrated.read('get', { path: 'season' })).toEqual({
       since: '2026-11-06T00:00:00.000Z',
@@ -4022,7 +4129,7 @@ describe('who discovered what (#22), kept by 0.60', () => {
     delete kept.state.discoveries;
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
     const migrated = await bootState(d);
     // Added empty, then (0.63.0) each item an inventory holds found by its holder: the owner's.
     expect(migrated.read('discoveries')).toMatchObject([
@@ -4062,14 +4169,14 @@ describe('an item owned before, kept by 0.62 as found by a later drop', () => {
     };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
     const migrated = await bootState(d);
     expect(migrated.read('discovery', { kind: 'item', name: generatore })).toEqual({
       kind: 'item',
       name: generatore,
       at: '2026-11-06T09:00:00.000Z',
       // The owner's, as the state knows them.
-      by: { id: kept.state.owner.id, name: kept.state.owner.name },
+      by: kept.state.owner.player,
       via: 'purchase',
       chat: null,
       message: null,
@@ -4116,7 +4223,7 @@ describe('a recipe created in the group, read through the parser (#24)', () => {
       {
         kind: 'recipe',
         name: 'La zuppa 🍲',
-        playerName: 'bob',
+        player: { id: '2000' },
         text: 'e mescoli piano.',
         cost: 60,
       },
@@ -4125,7 +4232,7 @@ describe('a recipe created in the group, read through the parser (#24)', () => {
       code: 'L2',
       gives: 'Il brodo cosmico 🍲',
       text: 'e mescoli piano.',
-      author: { playerName: 'bob', playerId: '2000' },
+      author: { player: { id: '2000' } },
     });
     await run.core.stop();
   });
@@ -4147,7 +4254,7 @@ describe('a generator’s flow (#27)', () => {
     expect(run.of('loregame.flow')).toMatchObject([
       {
         chat: '@LoreGameBot',
-        playerName: 'alice',
+        player: { username: 'alice' },
         owner: true,
         open: true,
         flow: 'item',
@@ -4273,7 +4380,9 @@ describe('a generator’s flow (#27)', () => {
     await run.group('', '/acc', { own: true });
     await run.group('bob', '/acc');
     await run.group('LoreGameBot', USED);
-    expect(run.of('loregame.playerAccumulo')).toMatchObject([{ playerName: 'bob', owner: false }]);
+    expect(run.of('loregame.playerAccumulo')).toMatchObject([
+      { player: { username: 'bob' }, owner: false },
+    ]);
     expect(run.of('loregame.accumulo')).toEqual([]);
     // A player's send, which the hold should have stopped: its input as well.
     const r = await run.core.controls.act('loregame', 'sent', {
@@ -4311,10 +4420,169 @@ describe('a generator’s flow (#27)', () => {
       delete p['flow'];
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'owner.flow' })).toBeNull();
     expect(migrated.read('get', { path: 'players.bob.flow' })).toBeNull();
     await migrated.core.stop();
+  });
+});
+
+describe('the migration to 0.67.0: every player by reference', () => {
+  it('names each person by their id where the state knows it, else their username alone', () => {
+    const old = {
+      owner: { as_of: null, name: 'alice', id: '1000', flow: null },
+      // As a store reads it: `__proto__` an own key, like any other.
+      players: JSON.parse(
+        '{"2000":{"name":"Bob","turns":1},"carol":{"name":"carol","turns":2},"__proto__":{"name":null,"turns":0}}'
+      ) as Record<string, unknown>,
+      bans: { bob: { until: null, since: 'x' }, carol: { until: null, since: 'x' } },
+      shop: { day: null, bought: { BOB: ['una pigna'], '2000': ['un sasso'], erin: [] } },
+      market: {
+        companies: {
+          'pinco-spa': {
+            name: 'Pinco Spa',
+            page: {
+              leader: 'bob',
+              members: [{ player: 'bob' }, { player: 'erin' }],
+            },
+          },
+          'tizio-srl': { name: 'Tizio Srl', page: null },
+        },
+      },
+      market_history: { gone: { x: { name: 'X', page: { leader: 'alice' } } } },
+      creations: {
+        a: {
+          author: { id: null, name: 'bob', via: 'seen' },
+          history: [{ before: { id: '3000', name: 'carol' }, at: 'x', reason: 'r' }],
+        },
+        b: { author: { id: null, name: null, via: 'seen' } },
+      },
+      discoveries: {
+        items: {
+          'un sasso': { by: { id: null, name: 'erin' } },
+          'una pigna': { by: { id: '2000', name: 'bob' } },
+          'un ramo': { by: { player: 'kept' } },
+          'un faro': { by: null },
+        },
+        recipes: { 'La zuppa': { by: { id: null, name: 'ALICE' } } },
+      },
+    };
+    // The migrated document, read as a test reads JSON: by path.
+    const s = JSON.parse(JSON.stringify(withPlayerRefs(old)));
+    expect(s['owner']).toEqual({ as_of: null, player: { id: '1000' }, flow: null });
+    expect(s['players']['2000']).toEqual({ turns: 1 });
+    expect(s['players']['carol']).toEqual({ turns: 2 });
+    expect(Object.keys(s['players'])).toContain('__proto__');
+    // A username the state knows the id of: by the id; else as it was.
+    expect(Object.keys(s['bans'])).toEqual(['2000', 'carol']);
+    expect(s['shop']['bought']).toEqual({ BOB: ['una pigna'], '2000': ['un sasso'], erin: [] });
+    expect(s['market']['companies']['pinco-spa']['page']).toEqual({
+      leader: { id: '2000' },
+      members: [{ player: { id: '2000' } }, { player: { username: 'erin' } }],
+    });
+    expect(s['market']['companies']['tizio-srl']['page']).toBeNull();
+    expect(s['market_history']['gone']['x']['page']['leader']).toEqual({ id: '1000' });
+    expect(s['creations']['a']).toEqual({
+      author: { player: { id: '2000' }, via: 'seen' },
+      history: [{ before: { player: { id: '3000' } }, at: 'x', reason: 'r' }],
+    });
+    expect(s['creations']['b']['author']).toEqual({ player: null, via: 'seen' });
+    expect(s['discoveries']['items']).toEqual({
+      'un sasso': { by: { username: 'erin' } },
+      'una pigna': { by: { id: '2000' } },
+      'un ramo': { by: { player: 'kept' } },
+      'un faro': { by: null },
+    });
+    expect(s['discoveries']['recipes']['La zuppa']['by']).toEqual({ id: '1000' });
+    // A state with no sections to name: as it is, by reference where it can.
+    expect(withPlayerRefs({ owner: { as_of: null, name: null, id: null } })).toMatchObject({
+      owner: { player: null },
+      players: {},
+    });
+    // Already by reference: as it is.
+    const now = initialState() as unknown as Record<string, unknown>;
+    expect(withPlayerRefs(now)['owner']).toEqual(now['owner']);
+  });
+
+  it('translates a creations seed waiting in the store, and the state kept before a rebuild', async () => {
+    const d = path.join(dir, 'refs-seed');
+    const run = await bootState(d);
+    await run.turn(gain('un sasso [B1]'));
+    await run.core.stop();
+    const docs = path.join(d, 'data', 'instances', 'loregame-state');
+    const file = fs.readdirSync(docs).find((f) => f.startsWith('state')) as string;
+    const kept = JSON.parse(fs.readFileSync(path.join(docs, file), 'utf8'));
+    kept.state.owner = { as_of: null, name: 'alice', id: null, flow: null };
+    fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
+    fs.writeFileSync(
+      path.join(docs, 'state-before-history.json'),
+      JSON.stringify({ state: { owner: { as_of: null, name: null, id: '1000', flow: null } } })
+    );
+    fs.writeFileSync(
+      path.join(docs, 'creations-seed.json'),
+      JSON.stringify({
+        creations: [
+          {
+            kind: 'item',
+            name: 'Il sasso',
+            code: 'B1',
+            text: null,
+            at: new Date(T0).toISOString(),
+            chat: GROUP,
+            message: '4',
+            author: { id: '4000', name: null, via: 'seen' },
+          },
+        ],
+      })
+    );
+    const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    const again = await bootState(d);
+    await again.settle();
+    expect(again.read('get', { path: 'owner.player' })).toEqual({ username: 'alice' });
+    expect(again.read('creations', { player: '4000' })).toMatchObject([{ name: 'Il sasso' }]);
+    const before = JSON.parse(
+      fs.readFileSync(path.join(docs, 'state-before-history.json'), 'utf8')
+    );
+    expect(before.state.owner).toEqual({ as_of: null, player: { id: '1000' }, flow: null });
+    await again.core.stop();
+  });
+});
+
+describe('a player named by a query, at query time', () => {
+  const people = (known: Record<string, string>) => ({
+    person: (x: string) =>
+      Object.hasOwn(known, x) ? { id: known[x] as string, seen: 0 } : undefined,
+  });
+  it('is the id the people directory gives a username, unless the state keeps them by it', () => {
+    const s = {
+      ...initialState(),
+      owner: { as_of: null, player: { username: 'alice' }, flow: null },
+      players: { carol: initialPlayer('x'), '2000': initialPlayer('x') },
+    };
+    const dir = people({ bob: '2000', carol: '3000', alice: '1000' });
+    expect(resolvedWho(s, 'bob', dir)).toBe('2000');
+    // Kept by the username still (not identified yet): asked by it.
+    expect(resolvedWho(s, 'Carol', dir)).toBe('Carol');
+    expect(resolvedWho(s, 'alice', dir)).toBe('alice');
+    // An id, or a username no one knows: as it is.
+    expect(resolvedWho(s, '2000', dir)).toBe('2000');
+    expect(resolvedWho(s, 'zed', dir)).toBe('zed');
+  });
+
+  it('takes an amendment by reference: never both, never neither', () => {
+    const ok = { id: 'x', reason: 'r' };
+    expect(amendInput.safeParse({ ...ok, player: { id: '2000' } }).success).toBe(true);
+    expect(amendInput.safeParse({ ...ok, player: { username: 'bob' } }).success).toBe(true);
+    expect(amendInput.safeParse({ ...ok, player: { id: '2000', username: 'bob' } }).success).toBe(
+      false
+    );
+    expect(amendInput.safeParse({ ...ok, playerId: '2000' }).success).toBe(false);
+    expect(idsIn({ player: { id: '1' }, to: { username: 'b' }, leader: { id: '2' } })).toEqual([
+      '1',
+      '2',
+    ]);
+    expect(idsIn({ members: [{ player: { id: '3' } }, { player: null }] })).toEqual(['3']);
   });
 });

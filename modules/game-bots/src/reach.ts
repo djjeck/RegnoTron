@@ -26,11 +26,14 @@
 import {
   guardianMade,
   inventoryOfPlayer,
+  keyOfQuery,
   type LoreState,
+  ownerKey,
   placesOf,
   statOf,
 } from '#src/loregame-state.ts';
 import { ladderOf } from '#src/places.ts';
+import { type PlayerRef, refOfKey } from '#src/player-ref.ts';
 import { type TripItem } from '#src/trips.ts';
 
 /** The ladder of each faction, as the profile names it. */
@@ -59,7 +62,8 @@ export interface ReachNext {
 
 /** How far a player can climb now. */
 export interface Reach {
-  player: string | null;
+  /** Whom it is of, by reference (src/player-ref.ts); none if the owner is not known. */
+  player: PlayerRef | null;
   /** Their faction's ladder (`B`, `M`, `N`); none if their alignment is not known. */
   ladder: string | null;
   /** Where they are; none if not known. */
@@ -112,7 +116,7 @@ function wayBack(places: Places, from: string, own: string): string[] | undefine
 /** How far `player` (the owner unless named) can climb now, as the state knows them. */
 export function reachOf(s: LoreState, player?: string): Reach {
   const places = placesOf(s);
-  const name = player ?? s.owner.name;
+  const name = player ?? ownerKey(s);
   const stat = (path: string) => (name === null ? null : statOf(s, path, name));
   const alignment = stat('alignment')?.value;
   const ladder = typeof alignment === 'string' ? (LADDERS[alignment] ?? null) : null;
@@ -121,7 +125,7 @@ export function reachOf(s: LoreState, player?: string): Reach {
   const lv = stat('level')?.value;
   const level = typeof lv === 'number' ? lv : null;
   const reach: Reach = {
-    player: name,
+    player: name === null ? null : refOfKey(keyOfQuery(s, name) ?? name),
     ladder,
     from,
     level,

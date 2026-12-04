@@ -246,8 +246,8 @@ charges by one at each `/lore`, and that once full, `/accumulo` zeroes the rest 
   command waiting in that chat, which needs the group's chat edge to deliver every sender. Nothing
   in it says who trained.
 - **`loregame.training`** carries every player's answer the parser pairs, the owner's included
-  (`playerName`, `playerId`, `owner`, `result`: `trained` with `gym`, `learned`, `extra` and its
-  `levelUp`, or `soon` with `retryMs`).
+  (`player`, `owner`, `result`: `trained` with `gym`, `learned`, `extra` and its `levelUp`, or
+  `soon` with `retryMs`).
 - **Played by the shell's `player`**, as the accumulo (§5.2): the parser names `/allenati` in its
   vocabulary, and `loregame-state` declares its mechanics, a cooldown of a day (`cooldownMin: 1440`)
   after each success. A training is the success; "too soon" holds it for the wait it states. The
@@ -268,13 +268,13 @@ over every interval between the owner's profiles since October, a training rose 
 **A level-up** ends a message of the bot's: `🎉 Congratulazioni, hai raggiunto il livello <n>! 🎉`,
 then `Ottieni:` and its list (§5). In the exports since October it ends turns and trainings alone,
 but it is not tied to them: the parser reads it off **any** message of the bot's that ends in one,
-whatever brought it, and publishes it as an event of its own, `loregame.levelUp` (`playerName`,
-`playerId`, `owner`, `level`, `coins`, `skillPoints`, `items`, `other`). A level-up names nobody, so
-the parser places it as it places the rest: in private the owner's; in the group the sender of the
-message it replies to, whatever that message was; else the player whose training it paired (§5.3).
-One it cannot place is no one's (none since October: all 21 placed [M]). The turn's and the
-training's outcomes still carry the level-up they ended in, but the state reads it from
-`loregame.levelUp` alone, so it is counted once.
+whatever brought it, and publishes it as an event of its own, `loregame.levelUp` (`player`, `owner`,
+`level`, `coins`, `skillPoints`, `items`, `other`). A level-up names nobody, so the parser places it
+as it places the rest: in private the owner's; in the group the sender of the message it replies to,
+whatever that message was; else the player whose training it paired (§5.3). One it cannot place is
+no one's (none since October: all 21 placed [M]). The turn's and the training's outcomes still carry
+the level-up they ended in, but the state reads it from `loregame.levelUp` alone, so it is counted
+once.
 
 **XP** [M] is the profile's ⚔️ (§5.5), measured over every interval between the owner's profiles
 since October (25 of 25 exact), and again by `lore-check` over every player's profiles whose turns
@@ -320,9 +320,9 @@ lines are read by what they say, not where they stand (the season before had the
 `👤 Configurazioni giocatore` (the settings) also starts with 👤, and is not a profile. What each
 skill does, the `/abilita` menu says (§5.6).
 
-**`loregame.profile`** carries every profile the parser reads (`playerName`, `playerId`, `owner`,
-and each line's value: `company`, `level`, `xp`, `progress`, `alignment`, `episode`, `recipes`,
-`coins`, `obsession`, `equipment`, `skills`, `effects`, `titles`, `location`, `unread`).
+**`loregame.profile`** carries every profile the parser reads (`player`, `owner`, and each line's
+value: `company`, `level`, `xp`, `progress`, `alignment`, `episode`, `recipes`, `coins`,
+`obsession`, `equipment`, `skills`, `effects`, `titles`, `location`, `unread`).
 
 ### 5.6 The skills menu
 
@@ -409,11 +409,11 @@ which page it is from its buttons (D145: the first has no ◀️, the last no �
 one page, the whole list); a later page is the player's whose first page it follows, or whose
 command it replies to.
 
-**`loregame.inventory`** carries every listing and page the parser reads: `playerName`, `playerId`,
-`owner`, `filter`, `items` (each `item`, `qty`, `rarity`, `tags`, `level`), `cut` (an item cut
-between this page and another, not read), `page` (`first`, `last`, both for a listing without
-buttons; none when its buttons are not known: an export, a shell before MegaBotTron1999 0.1.47),
-`message` (whose edits its pages are) and `edited`.
+**`loregame.inventory`** carries every listing and page the parser reads: `player`, `owner`,
+`filter`, `items` (each `item`, `qty`, `rarity`, `tags`, `level`), `cut` (an item cut between this
+page and another, not read), `page` (`first`, `last`, both for a listing without buttons; none when
+its buttons are not known: an export, a shell before MegaBotTron1999 0.1.47), `message` (whose edits
+its pages are) and `edited`.
 
 ### 5.9 The places
 
@@ -547,9 +547,9 @@ The game's places ("stagioni") ask a level and items to enter, consumed at the a
 place's: `place`, `level`, `items`, `guardians` (each a place's code) and `met` (the guardians
 already made, where the block is split; the same for every player). **`loregame.neutral`** carries a
 ticket used (`neutralized`, its player by the name the answer gives) and the owner's neutrality
-ended (`restored`, heard in private alone): `playerName`, `playerId`, `owner`, `kind`. A guardian
-made is read from its generator's outcome (§5.13). **Not read yet:** where a player thrown out of a
-neutral place above `N1` lands (the state guesses the same step of their faction's ladder).
+ended (`restored`, heard in private alone): `player`, `owner`, `kind`. A guardian made is read from
+its generator's outcome (§5.13). **Not read yet:** where a player thrown out of a neutral place
+above `N1` lands (the state guesses the same step of their faction's ladder).
 
 ### 5.10 Gifts
 
@@ -597,12 +597,12 @@ whichever of its messages it hears, in whichever order:
   its echo; only a notice heard before the group's answer is paired takes its place.
 
 **`loregame.gift`** carries every gift the parser pairs, or the owner's notice of one, once: the
-giver (`playerName`, `playerId`, `owner`), `kind` (`item`, with `item`, `qty`, `rarity`, `tags`,
-`level`; `coins`, with `coins`), the receiver (`toName`, `toId`, `toOwner`; a notice received names
-the owner), from whichever of its messages came first: its `chat`, and `answer`, the id of the bot's
-message it was read from (the answer, or the owner's notice; `null` if the message had none). The
-state moves the items from the giver's inventory to the receiver's, or the coins from the one's
-`coins` to the other's; the receiver known whatever the case of their name.
+giver (`player`, `owner`), `kind` (`item`, with `item`, `qty`, `rarity`, `tags`, `level`; `coins`,
+with `coins`), the receiver (`to`, `toOwner`; a notice received names the owner), from whichever of
+its messages came first: its `chat`, and `answer`, the id of the bot's message it was read from (the
+answer, or the owner's notice; `null` if the message had none). The state moves the items from the
+giver's inventory to the receiver's, or the coins from the one's `coins` to the other's; the
+receiver known whatever the case of their name.
 
 ### 5.11 The market
 
@@ -651,9 +651,9 @@ a player's open investments, as the market they asked for lists them (`positions
 `invested`, `value`, `pct`; and `total`); **`loregame.invest`** an investment (`company`, `amount`,
 `invested`, `entry`, `coins`); **`loregame.cashout`** a withdrawal (`all`, and `positions`, each
 `company`, `amount` of what was invested, `cashed`, and what is `left` there at its value, none when
-all of it was taken): each with its `playerName`, `playerId` and `owner`. **`loregame.company`**
-carries a company's page, whoever asked, its leader (`leaderName`, `leaderId`) and its members (each
-`playerName`, `playerId`, `faction`, `level`, `power`).
+all of it was taken): each with its `player` and `owner`. **`loregame.company`** carries a company's
+page, whoever asked, its leader (`leader`) and its members (each `player`, `faction`, `level`,
+`power`).
 
 **Not supported**, as past the game's changes: the encounter of level 0 that ends in
 `Ma non accade nulla...` (last seen on 3 Aug 2026), and the power line without its ⚡️ (March 2026).
@@ -713,14 +713,13 @@ bob, oggi nel negozio:
   each message as it was last edited, holds none of them. `/buy` is another bot's (a fishing game's,
   whose `Hai acquistato con successo …!` the exports hold once), not @LoreGameBot's.
 
-**`loregame.shop`** carries every listing the parser reads, in any chat, whoever asked: `playerName`
-(as the listing names them), `playerId`, `owner`, `sagra` (none on an ordinary day), `items` (each
-`item`, `rarity`, `tags`, `price` in coins, and `bought`, the `✅`) and `edited`.
-`npm run lore-check` reads every one of the exports' 178 listings, over 76 days; the shop sold 35
-items in them, 8 of them generators (`[generatore]`). The sagra announced in the group
-(`È arrivata la sagra …!`) is not read: the day's first listing names it. **`loregame.purchase`**
-carries each purchase read: `playerName`, `playerId`, `owner`, `item`, `rarity`, `tags`, `price` and
-`qty` (1).
+**`loregame.shop`** carries every listing the parser reads, in any chat, whoever asked: `player` (as
+the listing names them), `owner`, `sagra` (none on an ordinary day), `items` (each `item`, `rarity`,
+`tags`, `price` in coins, and `bought`, the `✅`) and `edited`. `npm run lore-check` reads every one
+of the exports' 178 listings, over 76 days; the shop sold 35 items in them, 8 of them generators
+(`[generatore]`). The sagra announced in the group (`È arrivata la sagra …!`) is not read: the day's
+first listing names it. **`loregame.purchase`** carries each purchase read: `player`, `owner`,
+`item`, `rarity`, `tags`, `price` and `qty` (1).
 
 ### 5.13 Generators and `/usa`
 
@@ -785,18 +784,18 @@ usable, 21 guardians, 8 seasons, 7 blueprints), every one paired with its player
 created of 6 (§5.14); each confirmation no outcome answered was cancelled, refused (a name taken,
 coins lacking) or left. A creation made in another player's private chat with the bot is never seen:
 its author is the amendment's (§6.4). **`loregame.generated`** carries each outcome paired:
-`playerName`, `playerId`, `owner`, `kind` (`item`, `story`, `guardian`, `season`, `utility`,
-`equipment`, `blueprint`), `name`, `code` (an item's rarity, a guardian's level, a season's or a
-story's code), `gained` (the item it gave: equipment assembled, a blueprint's copy; `item`,
-`rarity`, `tags`, `level`), `reward` and `cost` in coins, and `removed` (the faction whose season
-generators went), and `answer`, the outcome's message id (its photo, §6.2). Since game-bots 0.59.0
-(#20) it carries `text` too, a story's, as its confirmation recites it: in quotes and a full stop
-before its question [M: every one since the reset, 60 stories],
-`… che recita: "<text>". Sei sicuro?`, for a new story (`Stai per generare una nuova storia …`) and
-one added to a place's (`Stai per aggiungere una storia per <place> …`, since 0.59.1); the text as
-its player wrote it, lines and inner quotes kept. An item made usable is named by its confirmation
-(`name`), its outcome naming none. **`loregame.used`** carries each box opened: `playerName`,
-`playerId`, `owner`, `item` and `found` (each `item`, `rarity`, `tags`, `level`).
+`player`, `owner`, `kind` (`item`, `story`, `guardian`, `season`, `utility`, `equipment`,
+`blueprint`), `name`, `code` (an item's rarity, a guardian's level, a season's or a story's code),
+`gained` (the item it gave: equipment assembled, a blueprint's copy; `item`, `rarity`, `tags`,
+`level`), `reward` and `cost` in coins, and `removed` (the faction whose season generators went),
+and `answer`, the outcome's message id (its photo, §6.2). Since game-bots 0.59.0 (#20) it carries
+`text` too, a story's, as its confirmation recites it: in quotes and a full stop before its question
+[M: every one since the reset, 60 stories], `… che recita: "<text>". Sei sicuro?`, for a new story
+(`Stai per generare una nuova storia …`) and one added to a place's
+(`Stai per aggiungere una storia per <place> …`, since 0.59.1); the text as its player wrote it,
+lines and inner quotes kept. An item made usable is named by its confirmation (`name`), its outcome
+naming none. **`loregame.used`** carries each box opened: `player`, `owner`, `item` and `found`
+(each `item`, `rarity`, `tags`, `level`).
 
 **Every step of every flow** (#27, since game-bots 0.66.0), as `generatorStepOf`
 (`src/generators.ts`) reads the bot's message: its `flow` (the command's kind; none for a format
@@ -903,12 +902,12 @@ chat the account reads, by time:
   their confirmation gave; each within 30 minutes of the flow's last step. **One that several flows
   could continue is ambiguous**: none is chosen, and the Flows check counts it (`tools/lore-check`).
 - **`loregame.flow`** is published for any player, only when their flow opens or closes, never at
-  each step, as the bans are: `chat` (the bot's message's), `playerName`, `playerId`, `owner`,
-  `open`, `flow` (`item`, `story`, `guardian`, `season`, `utility`, `equipment`, `blueprint`,
-  `recipe`; none when a shared refusal reopened a flow never known), `step` (the step that opened or
-  closed it; none for an answer to a command that is no step), `message` (the bot's message's id)
-  and `playback`. The parser keeps the flows across a restart (its store's `flows`), as it keeps the
-  bans; `loregame-state` keeps them and holds the owner's commands while theirs is open (§6).
+  each step, as the bans are: `chat` (the bot's message's), `player`, `owner`, `open`, `flow`
+  (`item`, `story`, `guardian`, `season`, `utility`, `equipment`, `blueprint`, `recipe`; none when a
+  shared refusal reopened a flow never known), `step` (the step that opened or closed it; none for
+  an answer to a command that is no step), `message` (the bot's message's id) and `playback`. The
+  parser keeps the flows across a restart (its store's `flows`), as it keeps the bans;
+  `loregame-state` keeps them and holds the owner's commands while theirs is open (§6).
 
 Over the exports (`npm run lore-check`, every season, measured on 4 Dec 2026), the **Flows** check
 reads every message of the bot's in a `/genera…` conversation: 1,207 `/genera…` commands, 4,594
@@ -989,12 +988,12 @@ emoji and starting with a capital, so a ladder seen later is read too.
 
 Over the exports, `npm run lore-check` reads all 53 lists, 34 answers and 7 recipes made; the game
 had 4 recipes, and each one made is known by the items it took. **`loregame.recipes`** carries a
-list: `playerName`, `playerId`, `owner`, `recipes` (each `name`, `level`, `lacking`, none for `[*]`,
-and `starred`). **`loregame.recipe`** carries an answer: `playerName`, `playerId`, `owner`, `name`,
-`lacking` and `held` (each `item`, `qty`, `rarity`, `tags`, `level`). **`loregame.recipeMade`**
-carries a recipe made: `playerName`, `playerId`, `owner`, `used` (each as above) and `made`; since
-game-bots 0.61.0 (#22), its `story`, the paragraphs between what it took and what it gave (`e …`),
-as written, and `answer`, the bot's message id.
+list: `player`, `owner`, `recipes` (each `name`, `level`, `lacking`, none for `[*]`, and `starred`).
+**`loregame.recipe`** carries an answer: `player`, `owner`, `name`, `lacking` and `held` (each
+`item`, `qty`, `rarity`, `tags`, `level`). **`loregame.recipeMade`** carries a recipe made:
+`player`, `owner`, `used` (each as above) and `made`; since game-bots 0.61.0 (#22), its `story`, the
+paragraphs between what it took and what it gave (`e …`), as written, and `answer`, the bot's
+message id.
 
 ### 5.15 Outages and replays
 
@@ -1277,21 +1276,21 @@ It is a floor, not the truth, while the turns are all it reads:
   the next start with the log, the amendments and pictures kept.
 - **Who discovered what** (§6.6): each item's and recipe's first turning up in the game this season,
   with who found it.
-- **Their profile** (§5.5), and their username (`owner.name`), as with every player's (§6.1).
+- **Their profile** (§5.5), and who they are (`owner.player`: the account's id once told, else their
+  username, §6.3), as with every player's (§6.1).
 - **Items and players are named by players**, anything, `__proto__` included.
 
 ### 6.1 Every player
 
-The state also keeps **every player** whose turns the account reads (`players`, by their stable id,
-each with their username as last seen, `name`; by their username until an event links it to an id,
-§6.3; the owner's included), from five events of the parser for any player, `loregame.playerTurn` (a
-turn, or a "too soon"; with the turn command's message id, `message`, and the bot's answer's,
-`answer`, so that a consumer can reply to a player's turn: a supergroup's message ids are the same
-for every member, a bot's too), `loregame.playerAccumulo` (an answer to `/accumulo`),
-`loregame.training` (an answer to `/allenati`), `loregame.levelUp` and `loregame.profile`: the bot
-replies to a turn command naming nobody, so the parser names the player by the message it replies
-to, and pairs an `/accumulo` or a training answer as it does the owner's (§5.2, §5.3, §5.4). Per
-player:
+The state also keeps **every player** whose turns the account reads (`players`, by their stable id;
+by their username alone until the people directory gives its id, §6.3; the owner's included), from
+five events of the parser for any player, `loregame.playerTurn` (a turn, or a "too soon"; with the
+turn command's message id, `message`, and the bot's answer's, `answer`, so that a consumer can reply
+to a player's turn: a supergroup's message ids are the same for every member, a bot's too),
+`loregame.playerAccumulo` (an answer to `/accumulo`), `loregame.training` (an answer to
+`/allenati`), `loregame.levelUp` and `loregame.profile`: the bot replies to a turn command naming
+nobody, so the parser names the player by the message it replies to, and pairs an `/accumulo` or a
+training answer as it does the owner's (§5.2, §5.3, §5.4). Per player:
 
 - **in the game:** their name and level, as a fight's line and a level-up (§5.4) say;
 - **turns seen**, the last one's time, and their **rest** (15 minutes, 30 after a fight lost, a "too
@@ -1451,34 +1450,61 @@ story's creation card its story's (§5.13). The state keeps **each place's pictu
 ### 6.3 People by their stable id
 
 A Telegram user may change their username at any time, or drop it, and another may take it; their
-numeric id is what lasts (MegaBotTron1999's D167). Since game-bots 0.56.0 (#17):
+numeric id is what lasts (MegaBotTron1999's D167). Since game-bots 0.67.0, a player is kept by their
+id alone, and their username is looked up when shown, never stored beside the id (game-bots 0.56.0,
+#17, first named people by both):
 
-- **Every event names a person by both** (`loregame.*`, and the state's `banned`, `unbanned` and
-  `statsDrift`): `playerName`, the username as before, and `playerId`, the stable id, `null` until
-  the account has seen them; a gift's receiver `toName` and `toId`, a company's `leaderName` and
-  `leaderId`, its members' `playerName` and `playerId`. The owner's id is the account's own. A
-  sender's id comes from the account's people directory, which knows everyone whose message it read;
-  a player only a bot's text names (a gift's receiver, a profile's `👤`, a company's page) has an id
-  only once the account has seen a message of theirs. One never seen stays id-less (the user
-  account's lookup is MegaBotTron1999's #86).
-- **`loregame.renamed`** (`playerId`, `playerName`, `previousName`): a person the account knows,
-  seen under a new username (the directory's `onRename`).
-- **The state keeps a player by their id**, with their username as last seen (`name`), and by their
-  username until an event links the two: then the entry moves to the id (a lazy re-key), with their
-  ban and the day's purchases; if both were kept, the id's wins. A rename keeps them under their id,
-  found by the new username and no longer by the old, which may become another player's. The owner's
-  id is `owner.id`. Queries take a username (any case) or an id; `state.holders` gives each holder's
-  `playerName` and `playerId`. A player without a username is still no one, as before.
-- **The migration to 0.56.0** gives each player kept a `name` (their key, a username) and the owner
-  an `id` (none): each moves to their id the first time an event names them with it.
+- **A player reference** (`src/player-ref.ts`): `{ id }` (their stable id) or `{ username }` (their
+  username, while no id can be resolved), **never both, never neither**: the schema
+  (`playerRefSchema`) and the type (`PlayerRef`) refuse a record carrying both fields, or none.
+- **Every event names a person by reference** (`loregame.*`, and the state's `banned`, `unbanned`,
+  `statsDrift`, `created`, `creationAmended` and `discovery`): `player`, by their id when the
+  account knows it (the owner's is the account's own; another's from the account's people directory,
+  which knows everyone whose message it read), else by their username alone, as the bot's text names
+  them (a gift's receiver, a profile's `👤`, a company's page, a player no connector has seen); a
+  gift's receiver `to`, a company's `leader` and its members' `player` likewise. `player` (or `to`)
+  is none only for the owner while the account knows neither their id nor their username.
+- **Two events pair an id with a username**, as what they tell, not as a reference:
+  **`loregame.renamed`** (`playerId`, `playerName`, `previousName`), a person the account knows,
+  seen under a new username (the directory's `onRename`); and **`loregame.identified`** (`id`,
+  `username`), the state's own, never published: a username the people directory now knows the id
+  of, handed to the reducer by the node before the first event naming that id in a run (live, or
+  read back from the log at a start or a rebuild).
+- **The state keeps each player, ban, day's purchases, creation author, discoverer and company
+  page's people by reference**, a player under their key (`players.<id>`, else
+  `players.<username>`), the owner as `owner.player`. A username kept alone is **swapped for the
+  id** once known: by `loregame.identified`, by a rename of a username kept, and for the owner by
+  the first event of theirs that names their id; if both were kept, the id's wins (a player's steps
+  seen are merged).
+- **Queries take a username (any case) or an id**, and answer by reference: showing a username is
+  the caller's, through the shell's people directory (`ctx.people.person(id)`). The node resolves a
+  username a query names to the id the account's people directory gives it, at query time, unless
+  the state still keeps that player by the username (the owner's, or a player's key):
+  `state.player({ name })`, `mark({ name })`, `ban`, `stat`, `profile`, `inventory`, `investments`,
+  `shop`, `recipe`, `trip`, `reach`, `creations` and `discoveries` (`player`). A username the
+  directory does not know (the account has not seen them since the instance started) finds a player
+  kept by id only by their id. `state.holders` answers each holder's `player` alone.
+- **The migration to 0.67.0** translates the state kept (and the state kept before a rebuild, and a
+  creations seed waiting in the store): each person by their id where the state knew it (an id it
+  kept them by, or the username a player kept by id had last), else by their username alone; each
+  player's `name` and the owner's `name` and `id` dropped; a ban and the day's purchases kept by a
+  username the state knew the id of, by that id.
 - **Exports** give each sender's id and display name, never a username, so nothing is seeded by id
   from them.
 
-**Breaks, for a consumer of the events (0.56.0):** `player` is now `playerName`, beside `playerId`;
-a gift's `to` is `toName` (with `toId`); a company's `leader` is `leaderName` (with `leaderId`) and
-its members' `player` `playerName`; the state's announcements likewise. `state.holders`' `player` is
-`playerName`. To migrate: read `playerName` where `player` was read, and key a person by `playerId`
-when it is not `null`. The queries' inputs (`player`, `name`) are unchanged, and take an id as well.
+**Breaks, for a consumer of the events (0.67.0):** `playerName` and `playerId` are now `player`, a
+reference (`{ id }` or `{ username }`); a gift's `toName` and `toId` are `to`; a company's
+`leaderName` and `leaderId` are `leader`, and its members' `playerName` and `playerId` `player`; the
+state's `banned`, `unbanned` and `statsDrift` likewise; `created` and `creationAmended` give
+`author: { player, via }`, and `creationAmended`'s `before` is a reference; a discovery's `by` is a
+reference; `state.holders`, `state.reach` and `state.trip` give `player` as a reference;
+`actions.amendCreation` takes `player` (a reference) instead of `playerId` and `playerName`. To
+migrate: key a person by `player.id` when given, else by `player.username`, and look a username up
+in the people directory to show one. **The state and the event log read the new form alone:** an
+event naming a person by `playerName`, `playerId`, `toName`, `toId`, `leaderName` or `leaderId` is
+refused (`loregame-state.refused`), so an instance's existing event log, and a history made before
+0.67.0 (§6.5), must be migrated to the new form before the node reads them again (a rebuild reads
+the whole log). The state's own migration translates what it keeps (above).
 
 ### 6.4 Who created what
 
@@ -1496,8 +1522,8 @@ content, each piece credited to the player who made it.
   name (a blueprint duplicated, equipment assembled again) is a creation of its own.
 - **Each entry:** `kind`, `name`, `code` (as §5.13), `text` (a story's), `at`, `chat` and `message`
   (its outcome's, the way to its picture; none if not seen), `source` (`live`, `export` or
-  `amended`: how it was first known), `author` (`id`, `name`, the username as last seen with it, and
-  `via`: `seen` or `amended`) and `history` (each amendment: the author before, when, why).
+  `amended`: how it was first known), `author` (`player`, a reference, §6.3, and `via`: `seen` or
+  `amended`) and `history` (each amendment: the author before, when, why).
 - **The season** bounds it (`season.since`, §6.1): a creation before it is not kept; a name made
   again after a reset is a new creation, possibly another author's. A new start drops those before
   it at the next start.
@@ -1505,16 +1531,16 @@ content, each piece credited to the player who made it.
   amendment's entry whenever it was made, and within two minutes one told otherwise (a seed of an
   HTML export, which names a chat by its title; an outcome without its message id). Merged, it keeps
   the message, the earliest time, and its author: an amended one always, else one with an id.
-- **An author known by username alone** (their id not seen yet) gets their id when an event links
-  the two (§6.3); a reader is given their username as the state last saw it.
+- **An author known by username alone** (their id not seen yet) is known by their id instead once
+  the state links the two (§6.3); a reader is given the reference, and looks the username up.
 - **Amendable after creation:** a creation in a private chat with the bot is never seen, so its
   author is learned later.
-  `actions.amendCreation({ id? | kind + name | kind + text, playerId, playerName?, reason, made? })`
-  sets it, or adds the creation with no message when it is not kept (`made`, when it was made, if
-  known); each change is kept in its `history` and announced as `loregame-state.creationAmended`,
-  and no seed or replay overrides it. Checking a proof is the caller's: the state takes the
-  amendment as given. Like a seed, it is handed to the state directly, not through the event log:
-  its announcement is what the log keeps of it.
+  `actions.amendCreation({ id? | kind + name | kind + text, player, reason, made? })` sets it, or
+  adds the creation with no message when it is not kept (`made`, when it was made, if known); each
+  change is kept in its `history` and announced as `loregame-state.creationAmended`, and no seed or
+  replay overrides it. Checking a proof is the caller's: the state takes the amendment as given.
+  Like a seed, it is handed to the state directly, not through the event log: its announcement is
+  what the log keeps of it.
 - **A recipe** (since game-bots 0.62.0, #24) is a creation of kind `recipe`: its `name`, `code` its
   level, `text` its description, and `gives`, the item it makes, which a consumer credits to the
   recipe's author when no creation of that item accounts for it.
@@ -1537,11 +1563,12 @@ that reads more reaches the past too.
 - **The history** (tools/lore-history, `src/history.ts`): every event the real `loregame` parser
   published over the exports, from the season's start, with each exported chat's span (its first and
   last message's times), the game-bots version that read them, and a format (1). Chats are named as
-  the account names them live (an HTML export's groups by `--chat`), and players by the usernames a
-  copy of the live state knows by their ids. **A generator's flow is left out** (`loregame.flow`,
-  since game-bots 0.66.0, §5.13): it is the live parser's, which keeps those it follows in its
-  store, and one the exports left open, the live parser knowing it closed, would hold the owner's
-  commands with nothing to lift it; the rebuilt state takes the flows from its live log alone.
+  the account names them live (an HTML export's groups by `--chat`), and players by reference
+  (§6.3), each username the messages or the live account's people directory (`--people`) give an id
+  of by that id. **A generator's flow is left out** (`loregame.flow`, since game-bots 0.66.0,
+  §5.13): it is the live parser's, which keeps those it follows in its store, and one the exports
+  left open, the live parser knowing it closed, would hold the owner's commands with nothing to lift
+  it; the rebuilt state takes the flows from its live log alone.
 - **The season's start** (since game-bots 0.64.0, #28) is the **latest reset in the exports**
   (`loregame.reset`, §5.9): every event before it is left out, and the history's `since` is the
   reset's time. Exports with no reset (a later range) give `since: null`, and every event is kept.
@@ -1560,13 +1587,13 @@ that reads more reaches the past too.
 - **Per fact** (since 0.60.2), a fact being a message's event of a type (its type, chat and message:
   the bot's answer it was read from, else the message itself):
   - **one the log saw edited is the log's:** the log holds more than one event of it (an inventory's
-    pages turned, a shop's listing), where an export holds the message's last version alone. The
-    history's event of it only gives the logged ones the ids they lack (logged before ids, #17),
-    where both name the person alike;
+    pages turned, a shop's listing), where an export holds the message's last version alone (until
+    0.67.0 the history's event of it gave the logged ones the ids they lacked; both now name people
+    by reference alone, §6.3);
   - **one both read once is the history's,** read by the parser of the day (one that pairs a
-    creation with its player, where the live one did not yet), naming each person as the log does
-    where the log gives their id: a dry run found an export crediting a handful of commands to
-    senders the account never heard, and the live account's directory is the truth of who sent what.
+    creation with its player, where the live one did not yet), naming each person by the log's id
+    where the log gives one: a dry run found an export crediting a handful of commands to senders
+    the account never heard, and the live account's directory is the truth of who sent what.
   - 0.60.0 took an exported chat from the export alone within its span, so a rebuild with the
     private chat's export lost the owner's inventory listed whole; 0.60.1 took every fact the log
     held from the log, so it lost three creations the live parser had not paired with their player.
@@ -1613,13 +1640,14 @@ its creation spoils the wait for it to drop; at its discovery, it is in the game
 - **A recipe is discovered** the first time anyone crafts it (`loregame.recipeMade`, §5.14): its
   `recipe`, as the state knows it by what it took or gave (`recipeMadeOf`: the bot's answer names
   none; none if no one recipe fits), the `item` it gave and its `rarity`, and its `story`.
-- **Each entry:** `at`, `by` (`id`, the Telegram id, once known; `name`, the username the event
-  named), `chat` and `message` (the bot's answer, or its listing). Items are kept by their exact
-  name, recipes by theirs (else, unknown, the item they gave's); the earliest discovery wins, so a
-  replay out of order keeps the first. A discoverer known by username alone gets their id when an
-  event links the two (§6.3). `place` (since 0.62.0, #24): the game's place it happened at, a drop's
-  turn's own, else the player's `location` as the state knew it then; none if not known. It cannot
-  be worked out later: a player's place moves at their next turn.
+- **Each entry:** `at`, `by` (a reference, §6.3: the Telegram id once known, else the username
+  alone; none if not known), `chat` and `message` (the bot's answer, or its listing). Items are kept
+  by their exact name, recipes by theirs (else, unknown, the item they gave's); the earliest
+  discovery wins, so a replay out of order keeps the first. A discoverer known by username alone is
+  known by their id instead once the state links the two (§6.3). `place` (since 0.62.0, #24): the
+  game's place it happened at, a drop's turn's own, else the player's `location` as the state knew
+  it then; none if not known. It cannot be worked out later: a player's place moves at their next
+  turn.
 - **A craft's recipe** is the one the recipes listed tell (`recipeMadeOf`), else (since 0.62.0) the
   recipe created whose description the craft recites exactly.
 - **The season** bounds it, as the creations (§6.4): one before `season.since` is not kept, and a

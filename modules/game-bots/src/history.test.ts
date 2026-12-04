@@ -54,25 +54,29 @@ describe('a history merged with the log', () => {
     });
     const h = history([
       // The log named its player by id: the history's reading, the log's player.
-      turn({ playerName: 'Bob B.', playerId: '2999' }),
-      // Logged before ids (#17), or unread then: the history's, its own ids.
-      turn({ answer: '10', playerName: 'carol', playerId: '3000' }),
+      turn({ player: { id: '2999' } }),
+      // Unpaired live: the history's, its own player.
+      turn({ answer: '10', player: { id: '3000' } }),
       // A message the log holds none of (the instance down): the history's.
-      turn({ answer: '11', playerName: 'erin', playerId: '5000' }),
+      turn({ answer: '11', player: { username: 'erin' } }),
+      // The log names them by username alone: the history's id kept.
+      turn({ answer: '12', player: { id: '6000' } }),
     ]);
     const at = (end: number) => ({ day: 'd', end });
     const log = [
-      { entry: turn({ playerName: 'bob', playerId: '2000', outcome: 'old' }), at: at(1) },
-      { entry: turn({ answer: '10', playerName: null, outcome: 'unpaired' }), at: at(2) },
+      { entry: turn({ player: { id: '2000' }, outcome: 'old' }), at: at(1) },
+      { entry: turn({ answer: '10', player: null, outcome: 'unpaired' }), at: at(2) },
+      { entry: turn({ answer: '12', player: { username: 'frank' } }), at: at(3) },
     ];
     expect(mergeHistory(h, log)).toEqual([
-      { entry: turn({ playerName: 'bob', playerId: '2000' }), at: undefined },
-      { entry: turn({ answer: '10', playerName: 'carol', playerId: '3000' }), at: undefined },
-      { entry: turn({ answer: '11', playerName: 'erin', playerId: '5000' }), at: undefined },
+      { entry: turn({ player: { id: '2000' } }), at: undefined },
+      { entry: turn({ answer: '10', player: { id: '3000' } }), at: undefined },
+      { entry: turn({ answer: '11', player: { username: 'erin' } }), at: undefined },
+      { entry: turn({ answer: '12', player: { id: '6000' } }), at: undefined },
     ]);
   });
 
-  it('keeps each edit of a message the log saw, the history filling the ids it lacks', () => {
+  it('keeps each edit of a message the log saw, as the log has it', () => {
     const page = (t: number, page: number, o: Record<string, unknown> = {}) => ({
       type: 'loregame.inventory',
       t,
@@ -82,27 +86,14 @@ describe('a history merged with the log', () => {
       ...o,
     });
     const h: History = {
-      ...history([
-        page(12 * DAY, 3, { playerName: 'alice', playerId: '1000', toName: 'x', toId: '9' }),
-      ]),
+      ...history([page(12 * DAY, 3, { player: { id: '1000' } })]),
       chats: { [DM]: { from: 10 * DAY, until: 20 * DAY } },
     };
     const log = [1, 2, 3].map((p) => ({
-      entry: page(12 * DAY + p, p, { playerName: 'Alice', toName: 'y' }),
+      entry: page(12 * DAY + p, p, { player: { username: 'Alice' } }),
       at: { day: 'd', end: p },
     }));
-    expect(mergeHistory(h, log).map((e) => e.entry)).toEqual(
-      // Named alike, its id given; named otherwise, not.
-      log.map((e) => ({ ...e.entry, playerId: '1000' }))
-    );
-    // Logged before ids (#17): its player named by `player`, matched all the same.
-    const old = [1, 2].map((p) => ({
-      entry: page(12 * DAY + p, p, { player: 'alice' }),
-      at: { day: 'd', end: p },
-    }));
-    expect(
-      mergeHistory(h, old).map((e) => (e.entry as Record<string, unknown>)['playerId'])
-    ).toEqual(['1000', '1000']);
+    expect(mergeHistory(h, log).map((e) => e.entry)).toEqual(log.map((e) => e.entry));
   });
 
   it('takes an event of no chat from the history before the log’s first, the log’s after', () => {
@@ -164,10 +155,10 @@ describe('what a rebuild keeps of the state before it', () => {
           name: 'Il faro',
           text: null,
           at: '2026-10-02T00:00:00.000Z',
-          author: { id: '3000', name: 'carol', via: 'amended' },
+          author: { player: { id: '3000' }, via: 'amended' },
           history: [
-            { before: { id: '1', name: null }, at: '2026-10-03T00:00:00.000Z', reason: 'r1' },
-            { before: { id: '2000', name: 'bob' }, at: '2026-10-04T00:00:00.000Z', reason: 'r2' },
+            { before: { player: { id: '1' } }, at: '2026-10-03T00:00:00.000Z', reason: 'r1' },
+            { before: { player: { id: '2000' } }, at: '2026-10-04T00:00:00.000Z', reason: 'r2' },
           ],
         },
         b: {
@@ -175,18 +166,18 @@ describe('what a rebuild keeps of the state before it', () => {
           name: null,
           text: 'Un drago dorme.',
           at: '2026-10-02T00:00:00.000Z',
-          author: { id: '3000', name: null, via: 'amended' },
-          history: [{ before: { id: null, name: null }, at: 'x', reason: 'r' }],
+          author: { player: { id: '3000' }, via: 'amended' },
+          history: [{ before: { player: null }, at: 'x', reason: 'r' }],
         },
         c: {
           kind: 'guardian',
           name: null,
           text: null,
           at: '2026-10-02T00:00:00.000Z',
-          author: { id: '5000', name: null, via: 'amended' },
+          author: { player: { id: '5000' }, via: 'amended' },
           history: [
-            { before: { id: '1', name: null }, at: 'x', reason: 'r' },
-            { before: { id: null, name: null }, at: 'x', reason: 'r3' },
+            { before: { player: { id: '1' } }, at: 'x', reason: 'r' },
+            { before: { player: null }, at: 'x', reason: 'r3' },
           ],
         },
         // Added by an amendment, never seen: added again, by its first author.
@@ -196,7 +187,7 @@ describe('what a rebuild keeps of the state before it', () => {
           text: null,
           at: '2026-10-01T00:00:00.000Z',
           source: 'amended',
-          author: { id: '2000', name: null, via: 'amended' },
+          author: { player: { id: '2000' }, via: 'amended' },
           history: [],
         },
         // Never amended: the rebuild gives it.
@@ -205,7 +196,7 @@ describe('what a rebuild keeps of the state before it', () => {
           name: 'Il sasso',
           text: null,
           at: '2026-10-02T00:00:00.000Z',
-          author: { id: '1', name: null, via: 'seen' },
+          author: { player: { id: '1' }, via: 'seen' },
           history: [],
         },
       },
@@ -230,27 +221,30 @@ describe('what a rebuild keeps of the state before it', () => {
         t: Date.parse('2026-10-03T00:00:00.000Z'),
         kind: 'item',
         name: 'Il faro',
-        playerId: '2000',
-        playerName: 'bob',
+        player: { id: '2000' },
         reason: 'r1',
         made: '2026-10-02T00:00:00.000Z',
       },
       expect.objectContaining({
         name: 'Il faro',
-        playerId: '3000',
-        playerName: 'carol',
+        player: { id: '3000' },
         reason: 'r2',
       }),
       // A story by its text; a time that is none, 0.
-      expect.objectContaining({ kind: 'story', text: 'Un drago dorme.', playerId: '3000', t: 0 }),
+      expect.objectContaining({
+        kind: 'story',
+        text: 'Un drago dorme.',
+        player: { id: '3000' },
+        t: 0,
+      }),
       // With no label, by its id; a step to an author of no id, left out.
-      expect.objectContaining({ id: 'c', playerId: '5000', reason: 'r3' }),
+      expect.objectContaining({ id: 'c', player: { id: '5000' }, reason: 'r3' }),
       {
         type: 'loregame.amendCreation',
         t: Date.parse('2026-10-01T00:00:00.000Z'),
         kind: 'guardian',
         name: 'Gino',
-        playerId: '2000',
+        player: { id: '2000' },
         reason: 'added by an amendment; kept across a rebuild',
         made: '2026-10-01T00:00:00.000Z',
       },

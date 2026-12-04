@@ -26,7 +26,7 @@ const made = (o: Partial<Creation> = {}): Creation => ({
   chat: '-1001000000001',
   message: '50',
   source: 'live',
-  author: { id: '1001', name: 'bob', via: 'seen' },
+  author: { player: { id: '1001' }, via: 'seen' },
   history: [],
   ...o,
 });
@@ -49,10 +49,10 @@ describe('the same creation told twice', () => {
     expect(withCreation(all, made())).toBe(all);
     const seeded = withCreation(
       all,
-      made({ source: 'export', author: { id: '1001', name: null, via: 'seen' } })
+      made({ source: 'export', author: { player: { id: '1001' }, via: 'seen' } })
     );
     expect(Object.keys(seeded)).toEqual(['-1001000000001/50']);
-    expect(seeded['-1001000000001/50']?.author).toEqual({ id: '1001', name: 'bob', via: 'seen' });
+    expect(seeded['-1001000000001/50']?.author).toEqual({ player: { id: '1001' }, via: 'seen' });
   });
 
   it('by its name within two minutes when its chat is named otherwise (an HTML export)', () => {
@@ -90,45 +90,36 @@ describe('the same creation told twice', () => {
 
   it('a message not known is the same within two minutes; the author with an id kept', () => {
     const all = one(
-      made({ chat: null, message: null, author: { id: null, name: 'bob', via: 'seen' } })
+      made({ chat: null, message: null, author: { player: { username: 'bob' }, via: 'seen' } })
     );
     const told = withCreation(all, made({ at: later(10_000) }));
     expect(Object.keys(told)).toEqual(['-1001000000001/50']);
-    expect(told['-1001000000001/50']?.author.id).toBe('1001');
+    expect(told['-1001000000001/50']?.author.player).toEqual({ id: '1001' });
   });
 });
 
 describe('an author amended', () => {
   it('keeps the author before in its history', () => {
     const all = one(made());
-    const r = amended(
-      all,
-      { id: '-1001000000001/50' },
-      { id: '2002', name: 'carol' },
-      later(1),
-      'proof'
-    );
+    const r = amended(all, { id: '-1001000000001/50' }, { id: '2002' }, later(1), 'proof');
     expect(r?.id).toBe('-1001000000001/50');
     expect(r?.creations['-1001000000001/50']).toMatchObject({
-      author: { id: '2002', name: 'carol', via: 'amended' },
-      history: [
-        { before: { id: '1001', name: 'bob', via: 'seen' }, at: later(1), reason: 'proof' },
-      ],
+      author: { player: { id: '2002' }, via: 'amended' },
+      history: [{ before: { player: { id: '1001' }, via: 'seen' }, at: later(1), reason: 'proof' }],
     });
     // By its kind and exact name too; by a name it does not have, none to amend.
     expect(
-      amended(all, { kind: 'item', name: 'La lampada blu 💡' }, { id: '2', name: null }, AT, 'x')
-        ?.id
+      amended(all, { kind: 'item', name: 'La lampada blu 💡' }, { id: '2' }, AT, 'x')?.id
     ).toBe('-1001000000001/50');
-    expect(amended(all, { id: 'nope' }, { id: '2', name: null }, AT, 'x')).toBeUndefined();
-    expect(amended(all, {}, { id: '2', name: null }, AT, 'x')).toBeUndefined();
+    expect(amended(all, { id: 'nope' }, { id: '2' }, AT, 'x')).toBeUndefined();
+    expect(amended(all, {}, { id: '2' }, AT, 'x')).toBeUndefined();
   });
 
   it('adds a creation never seen, which a later telling fills in, its author kept', () => {
     const r = amended(
       {},
       { kind: 'story', text: 'Un drago dorme.' },
-      { id: '2002', name: null },
+      { id: '2002' },
       later(5),
       'proof',
       AT
@@ -152,23 +143,23 @@ describe('an author amended', () => {
     expect(Object.keys(all)).toEqual(['-1001000000001/50']);
     expect(all['-1001000000001/50']).toMatchObject({
       at: seen.at,
-      author: { id: '2002', via: 'amended' },
+      author: { player: { id: '2002' }, via: 'amended' },
       source: 'amended',
     });
     // A seed or a replay after never overrides it.
-    expect(withCreation(all, seen)['-1001000000001/50']?.author.id).toBe('2002');
+    expect(withCreation(all, seen)['-1001000000001/50']?.author.player?.id).toBe('2002');
     // An item by its name; nothing to call it, none.
-    expect(
-      amended({}, { kind: 'item', name: 'Il sasso' }, { id: '2', name: null }, AT, 'x')?.id
-    ).toBe('item:Il sasso');
-    expect(amended({}, { kind: 'item' }, { id: '2', name: null }, AT, 'x')).toBeUndefined();
+    expect(amended({}, { kind: 'item', name: 'Il sasso' }, { id: '2' }, AT, 'x')?.id).toBe(
+      'item:Il sasso'
+    );
+    expect(amended({}, { kind: 'item' }, { id: '2' }, AT, 'x')).toBeUndefined();
   });
 
   it('an amended author wins over a telling, whichever comes first', () => {
-    const amendedOne = made({ author: { id: '2002', name: null, via: 'amended' } });
+    const amendedOne = made({ author: { player: { id: '2002' }, via: 'amended' } });
     const all = one(made());
     // A seed carrying an amended author is not one, but the rule is the merge's.
-    expect(withCreation(all, amendedOne)['-1001000000001/50']?.author.id).toBe('2002');
+    expect(withCreation(all, amendedOne)['-1001000000001/50']?.author.player?.id).toBe('2002');
   });
 });
 
@@ -180,14 +171,19 @@ describe('the season, and ids learned later', () => {
     expect(madeSince(all, '2026-01-01T00:00:00.000Z')).toBe(all);
   });
 
-  it('gives an author known by username alone their id, once linked', () => {
-    const all = one(made({ author: { id: null, name: 'Bob', via: 'seen' } }));
+  it('swaps an author known by username alone for their id, once linked, in their history too', () => {
+    const all = one(made({ author: { player: { username: 'Bob' }, via: 'seen' } }));
     expect(linkedAuthors(all, '1001', 'bob')['-1001000000001/50']?.author).toEqual({
-      id: '1001',
-      name: 'Bob',
+      player: { id: '1001' },
       via: 'seen',
     });
     expect(linkedAuthors(all, '1001', 'carol')).toBe(all);
+    const amendedAway = amended(all, { id: '-1001000000001/50' }, { id: '2002' }, later(1), 'x');
+    const linked = linkedAuthors(amendedAway?.creations ?? {}, '1001', 'BOB');
+    expect(linked['-1001000000001/50']).toMatchObject({
+      author: { player: { id: '2002' }, via: 'amended' },
+      history: [{ before: { player: { id: '1001' }, via: 'seen' } }],
+    });
   });
 
   it('keeps any name, `__proto__` included', () => {

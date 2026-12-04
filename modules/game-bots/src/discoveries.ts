@@ -13,12 +13,14 @@
  *   story, the bot's `e …` line.
  * - **Each kept once,** by the item's exact name, or the recipe's (else, unknown, the item it gave):
  *   the earliest discovery wins, so a replay out of order keeps the first.
- * - **By whom:** their Telegram id and username, as the event named them (the owner's, theirs); one
- *   known by username alone gets their id when the state links the two (`linkedDiscoverers`).
+ * - **By whom:** a player reference (src/player-ref.ts), their id, else their username alone; one
+ *   known by username alone is known by their id instead once the state links the two
+ *   (`linkedDiscoverers`).
  *
  * Items and recipes are named by players, anything, `__proto__` included: kept in maps by own keys.
  */
 import { z } from 'zod';
+import { isUsername, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 
 /** How an item was discovered. */
 export const DISCOVERY_VIA = [
@@ -31,12 +33,11 @@ export const DISCOVERY_VIA = [
 ] as const;
 export type DiscoveryVia = (typeof DISCOVERY_VIA)[number];
 
-const by = z
-  .object({
-    id: z.string().nullable().describe('Their Telegram id, once known'),
-    name: z.string().nullable().describe('Their username, as the event named them'),
-  })
-  .describe('Who discovered it');
+const by = playerRefSchema
+  .nullable()
+  .describe(
+    'Who discovered it: their id, else their username until their id is known; none if not known'
+  );
 
 export const itemDiscoverySchema = z.object({
   at: z.string().describe('When'),
@@ -129,16 +130,15 @@ export function foundSince(d: Discoveries, since: string | null): Discoveries {
   return items === d.items && recipes === d.recipes ? d : { items, recipes };
 }
 
-/** The discoveries with those by `name` alone (any case) given `id`, now that the state links them. */
-export function linkedDiscoverers(d: Discoveries, id: string, name: string): Discoveries {
-  const lower = name.toLowerCase();
-  const link = <D extends { by: { id: string | null; name: string | null } }>(
-    all: Record<string, D>
-  ): Record<string, D> => {
+/**
+ * The discoveries with those by `username` alone (any case) by `id` instead, now that the state
+ * knows it (game-bots 0.67.0: the username swapped for the id).
+ */
+export function linkedDiscoverers(d: Discoveries, id: string, username: string): Discoveries {
+  const link = <D extends { by: PlayerRef | null }>(all: Record<string, D>): Record<string, D> => {
     let next = all;
     for (const [k, x] of Object.entries(all))
-      if (x.by.id === null && x.by.name?.toLowerCase() === lower)
-        next = withKey(next, k, { ...x, by: { ...x.by, id } });
+      if (isUsername(x.by, username)) next = withKey(next, k, { ...x, by: { id } });
     return next;
   };
   const items = link(d.items);
@@ -146,7 +146,7 @@ export function linkedDiscoverers(d: Discoveries, id: string, name: string): Dis
   return items === d.items && recipes === d.recipes ? d : { items, recipes };
 }
 
-/** A discovery as a consumer reads it: its kind and name, and the discoverer's latest username. */
+/** A discovery as a consumer reads it: its kind and name, its discoverer by reference. */
 export type DiscoveryView =
   | ({ kind: 'item'; name: string } & ItemDiscovery)
   | ({ kind: 'recipe'; name: string } & RecipeDiscovery);
@@ -156,44 +156,30 @@ export interface DiscoveriesFilter {
   kind?: 'item' | 'recipe' | undefined;
   /** At or after (ISO). */
   since?: string | undefined;
-  /** The discoverer: their id, or username in any case. */
+  /**
+   * The discoverer: their id, or the username they are kept by in any case (`loregame-state`
+   * resolves a username the people directory knows to its id before asking).
+   */
   player?: string | undefined;
 }
 
-/**
- * Every discovery, the earliest first, each its discoverer's username the latest `nameOf` knows
- * by their id; filtered by kind, time and discoverer.
- */
-export function discoveriesOf(
-  d: Discoveries,
-  nameOf: (id: string) => string | undefined,
-  filter: DiscoveriesFilter = {}
-): DiscoveryView[] {
-  const named = <D extends { by: { id: string | null; name: string | null } }>(x: D): D => {
-    const latest = x.by.id === null ? undefined : nameOf(x.by.id);
-    return latest === undefined || latest === x.by.name
-      ? x
-      : { ...x, by: { ...x.by, name: latest } };
-  };
+/** Every discovery, the earliest first, filtered by kind, time and discoverer. */
+export function discoveriesOf(d: Discoveries, filter: DiscoveriesFilter = {}): DiscoveryView[] {
   const all: DiscoveryView[] = [
     ...(filter.kind === 'recipe'
       ? []
-      : Object.entries(d.items).map(([name, x]) => ({ kind: 'item' as const, name, ...named(x) }))),
+      : Object.entries(d.items).map(([name, x]) => ({ kind: 'item' as const, name, ...x }))),
     ...(filter.kind === 'item'
       ? []
-      : Object.entries(d.recipes).map(([name, x]) => ({
-          kind: 'recipe' as const,
-          name,
-          ...named(x),
-        }))),
+      : Object.entries(d.recipes).map(([name, x]) => ({ kind: 'recipe' as const, name, ...x }))),
   ];
   const from = filter.since === undefined ? undefined : Date.parse(filter.since);
-  const who = filter.player?.toLowerCase();
+  const who = filter.player;
   return all
     .filter(
       (x) =>
         (from === undefined || Date.parse(x.at) >= from) &&
-        (who === undefined || x.by.id === filter.player || x.by.name?.toLowerCase() === who)
+        (who === undefined || x.by?.id === who || isUsername(x.by, who))
     )
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.name.localeCompare(b.name));
 }
