@@ -51,6 +51,19 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * A history of no event whose start is `since` (a reset, as tools/lore-history finds it), put in
+ * the node's store under `d`: the next start rebuilds the state from the log, from that start (#28).
+ */
+const startAt = (d: string, since: string): void => {
+  const docs = path.join(d, 'data', 'instances', 'loregame-state');
+  fs.mkdirSync(docs, { recursive: true });
+  fs.writeFileSync(
+    path.join(docs, 'history.json'),
+    JSON.stringify({ format: 1, version: '0.65.0', made: since, since, chats: {}, events: [] })
+  );
+};
+
 // Invented places and items; the bot's own phrases are the game's.
 const HEADER = 'Lore - Il Bosco Inventato ⛅️ [B1]\n\nUna storia.';
 const gain = (item: string, level = ''): string =>
@@ -2068,9 +2081,10 @@ describe('neutrality, as a ticket gives it and its end takes it', () => {
 });
 
 describe("each player's high-water mark (#18)", () => {
-  it("keeps the highest step seen since the season's start the node's config gives", async () => {
+  it("keeps the highest step seen since the season's start a history gives", async () => {
     const d = path.join(dir, 'season');
-    const run = await bootState(d, { group: true, config: { season_start: '2026-11-06' } });
+    startAt(d, '2026-11-06T00:00:00.000Z');
+    const run = await bootState(d, { group: true });
     expect(run.read('get', { path: 'season' })).toEqual({
       since: '2026-11-06T00:00:00.000Z',
       stale: false,
@@ -2089,21 +2103,19 @@ describe("each player's high-water mark (#18)", () => {
       sections: expect.arrayContaining(['players']) as unknown,
     });
     await run.core.stop();
-    // The owner moves the start past it: no mark, the sighting dropped; unset or set back, the
-    // start stays (#28: the config never moves it back), and the sighting dropped.
-    const later = await bootState(d, { group: true, config: { season_start: '2026-11-07' } });
-    expect(later.read('get', { path: 'players.bob.high_water' })).toBeNull();
-    expect(later.read('get', { path: 'players.bob.steps_seen' })).toEqual({});
+    // A history from a later reset moves the start past it: the sighting before it dropped, bob
+    // never seen; one from an earlier reset never moves it back (#28).
+    startAt(d, '2026-11-07T00:00:00.000Z');
+    const later = await bootState(d, { group: true });
+    expect(later.read('get', { path: 'players.bob' })).toBeUndefined();
     await later.core.stop();
-    const none = await bootState(d, { group: true });
-    expect(none.read('get', { path: 'season' })).toEqual({
+    startAt(d, '2026-11-06T00:00:00.000Z');
+    const back = await bootState(d, { group: true });
+    expect(back.read('get', { path: 'season' })).toEqual({
       since: '2026-11-07T00:00:00.000Z',
       stale: false,
     });
-    expect(none.read('get', { path: 'players.bob.high_water' })).toBeNull();
-    await none.core.stop();
-    const back = await bootState(d, { group: true, config: { season_start: '2026-11-06' } });
-    expect(back.read('get', { path: 'season.since' })).toBe('2026-11-07T00:00:00.000Z');
+    expect(back.read('get', { path: 'players.bob' })).toBeUndefined();
     await back.core.stop();
   });
 });
@@ -2130,14 +2142,9 @@ describe("a sighting before the season's start (#25)", () => {
     run.clock.advance(H);
     await atB3(run);
     await run.core.stop();
-    // The state dropped: rebuilt from the whole log, the start the owner set known first.
-    const docs = path.join(d, 'data', 'instances', 'loregame-state');
-    fs.rmSync(path.join(docs, 'state.json'));
-    const again = await bootState(d, {
-      group: true,
-      at: T0 + 4 * H,
-      config: { season_start: start },
-    });
+    // A history from the reset: the state rebuilt from the whole log, the start known first.
+    startAt(d, start);
+    const again = await bootState(d, { group: true, at: T0 + 4 * H });
     expect(again.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B3: { first: iso(T0 + 2 * H), last: iso(T0 + 3 * H) },
     });
@@ -2147,7 +2154,8 @@ describe("a sighting before the season's start (#25)", () => {
 
   it('kept by 0.62.1 across the start, is kept from its last sighting', async () => {
     const d = path.join(dir, 'season-062');
-    const run = await bootState(d, { group: true, config: { season_start: start } });
+    startAt(d, start);
+    const run = await bootState(d, { group: true });
     run.clock.advance(2 * H);
     await atB3(run);
     await run.core.stop();
@@ -2162,7 +2170,7 @@ describe("a sighting before the season's start (#25)", () => {
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
-    const migrated = await bootState(d, { group: true, config: { season_start: start } });
+    const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B3: { first: iso(T0 + 2 * H), last: iso(T0 + 2 * H) },
       B5: { first: iso(T0 + 2 * H), last: iso(T0 + 2 * H) },
@@ -3717,15 +3725,7 @@ describe('who created what (#20)', () => {
     const third = await bootState(d, { group: true, ids: true });
     await third.settle();
     expect(fs.existsSync(path.join(docs, 'creations-seed.json'))).toBe(true);
-    // Its season: a start set drops those before it.
     await third.core.stop();
-    const fourth = await bootState(d, {
-      group: true,
-      ids: true,
-      config: { season_start: '2026-09-15' },
-    });
-    expect(fourth.read('creations', { player: '4000' })).toEqual([]);
-    await fourth.core.stop();
   });
 
   it('kept by 0.58: the section is added, empty', async () => {
@@ -3861,14 +3861,15 @@ describe('a reset of the game (#28)', () => {
 
   it('seen live: the start set, the state stale, nothing cleared; the owner told, the node stopped until a rebuild', async () => {
     const d = path.join(dir, 'reset-live');
-    const run = await bootState(d, { group: true, config: { season_start: '2026-11-06' } });
+    startAt(d, '2026-11-06T00:00:00.000Z');
+    const run = await bootState(d, { group: true });
     // Before the reset: the owner's sasso, bob at B3.
     await run.turn(lit('un sasso [B1]'));
     await atB3(run);
     run.clock.advance(29 * MIN);
     const at = iso(T0 + H);
     const resetId = await run.group('LoreGameBot', RESET);
-    // The start is the reset's, later than the config's; nothing is cleared.
+    // The start is the reset's, later than the one held; nothing is cleared.
     expect(run.read('get', { path: 'season' })).toEqual({ since: at, stale: true });
     expect(run.read('held')).toEqual({ 'un sasso': 1 });
     expect(run.read('get', { path: 'players.bob.high_water' })).toMatchObject({ code: 'B3' });
@@ -3930,7 +3931,7 @@ describe('a reset of the game (#28)', () => {
     await rebuilt.core.stop();
   });
 
-  it('a history of no reset keeps the start the state held; the config never moves it back', async () => {
+  it('a history of no reset keeps the start the state held; a saved season_start is ignored', async () => {
     const d = path.join(dir, 'reset-none');
     const run = await bootState(d, { group: true });
     run.clock.advance(H);
@@ -3943,12 +3944,13 @@ describe('a reset of the game (#28)', () => {
       path.join(docsOf(d), 'history.json'),
       JSON.stringify({ format: 1, version: '0.64.0', made: at, since: null, chats: {}, events: [] })
     );
-    // The config's start, earlier (the reset's day, at midnight), moves nothing.
-    const config = { season_start: '2026-11-06' };
-    const rebuilt = await bootState(d, { group: true, at: T0 + 2 * H, config });
+    const rebuilt = await bootState(d, { group: true, at: T0 + 2 * H });
     expect(stateOf(rebuilt)).toBe('running');
     expect(rebuilt.read('get', { path: 'season' })).toEqual({ since: at, stale: false });
     await rebuilt.core.stop();
+    // A config saved by 0.64 that still holds `season_start`, later: the node loads (the schema
+    // drops a key it does not know), and the start stays the reset's.
+    const config = { season_start: iso(T0 + 2 * H) };
     const later = await bootState(d, { group: true, at: T0 + 3 * H, config });
     expect(stateOf(later)).toBe('running');
     expect(later.read('get', { path: 'season' })).toEqual({ since: at, stale: false });
@@ -3975,7 +3977,8 @@ describe('a reset of the game (#28)', () => {
 
   it('older than the start the state holds, moves nothing, and stops nothing', async () => {
     const d = path.join(dir, 'reset-older');
-    const run = await bootState(d, { group: true, config: { season_start: iso(T0 + 2 * H) } });
+    startAt(d, iso(T0 + 2 * H));
+    const run = await bootState(d, { group: true });
     await run.group('LoreGameBot', RESET);
     expect(run.read('get', { path: 'season' })).toEqual({ since: iso(T0 + 2 * H), stale: false });
     expect(stateOf(run)).toBe('running');
@@ -3985,7 +3988,8 @@ describe('a reset of the game (#28)', () => {
 
   it('kept by 0.63: the season is not stale', async () => {
     const d = path.join(dir, 'reset-063');
-    const run = await bootState(d, { config: { season_start: '2026-11-06' } });
+    const run = await bootState(d);
+    await run.turn(lit('un sasso [B1]'));
     await run.core.stop();
     const docs = docsOf(d);
     const kept = JSON.parse(fs.readFileSync(path.join(docs, 'state.json'), 'utf8'));
@@ -3993,7 +3997,7 @@ describe('a reset of the game (#28)', () => {
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
-    const migrated = await bootState(d, { config: { season_start: '2026-11-06' } });
+    const migrated = await bootState(d);
     expect(migrated.read('get', { path: 'season' })).toEqual({
       since: '2026-11-06T00:00:00.000Z',
       stale: false,
@@ -4031,8 +4035,7 @@ describe('who discovered what (#22), kept by 0.60', () => {
 describe('an item owned before, kept by 0.62 as found by a later drop', () => {
   it('is found by its earliest owner by the migration to 0.63.0, nothing announced', async () => {
     const d = path.join(dir, 'owned-062');
-    const config = { season_start: '2026-11-06' };
-    const run = await bootState(d, { config });
+    const run = await bootState(d);
     await run.turn(lit('un sasso [B1]'));
     await run.core.stop();
     const docs = path.join(d, 'data', 'instances', 'loregame-state');
@@ -4059,7 +4062,7 @@ describe('an item owned before, kept by 0.62 as found by a later drop', () => {
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
-    const migrated = await bootState(d, { config });
+    const migrated = await bootState(d);
     expect(migrated.read('discovery', { kind: 'item', name: generatore })).toEqual({
       kind: 'item',
       name: generatore,

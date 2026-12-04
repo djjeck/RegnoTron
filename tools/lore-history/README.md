@@ -25,9 +25,10 @@ npm run lore-history -- <export folder>… --owner "<your display name>" --usern
   reset's time. Exports with no reset (a later range) give `since: null`: everything is kept, and
   the node keeps the start it holds. `--since` is gone (refused): to start the season, export from
   before the reset. The tool prints the start it found.
-- **The node, taking it,** starts the season at the latest of the history's `since`, the start its
-  state held and its `season_start`, and drops every event before that, of the history and of its
-  own log: the state accumulates again from the reset.
+- **The node, taking it,** starts the season at the later of the history's `since` and the start its
+  state held, and drops every event before that, of the history and of its own log: the state
+  accumulates again from the reset. Since game-bots 0.65.0 the node has no `season_start` config: a
+  history's `since` and the resets the parser reads are the only start.
 - **Chats, as the account names them live:** a JSON export names a chat by its id, as the account
   does. An HTML export names it by its title: give its id with `--chat` (repeatable), or its events
   are kept under the title, a chat the live log never names, and the log's events of it are kept

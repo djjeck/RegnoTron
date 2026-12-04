@@ -310,23 +310,23 @@ sets the start, unless the state holds a later one, and `season.stale`, and clea
 live, the node tells the owner (`ctx.notify`) that the state still holds the season before it and to
 backfill from exports that include the reset (tools/lore-history), then clear the stop; and it stops
 (`ctx.stop`). At a start with no history to take and the state stale, it does so again. A replayed
-reset never stops or tells. A history taken clears `stale`.
+reset never stops or tells. A history taken clears `stale`. Only a reset sets the start (since
+0.65.0): live, replayed, or a history's `since`.
 
 Its config is `pin`, the paths of the state its panel draws first (the first two make the line on
-its card; by default `inventory.held` and `owner.as_of`), and `season_start`, when the game's
-current season began, applied only when later than the start the state holds (since 0.64.0: it never
-moves a reset's start back), and first by a read of the whole log; it is to be removed once a
-history has given the start. `state.mark({ name?, at? })` gives a player's mark as of any time this
-season (`{ step, code, since }`), and a seed of the exports' sightings (tools/sightings-seed,
+its card; by default `inventory.held` and `owner.as_of`). Its `season_start`, the owner's hand-set
+start, is gone since 0.65.0: a saved config that still holds it loads, the key ignored, and can be
+deleted. `state.mark({ name?, at? })` gives a player's mark as of any time this season
+(`{ step, code, since }`), and a seed of the exports' sightings (tools/sightings-seed,
 `sightings-seed.json` in its store) reaches it back before the live log.
 
 It keeps **who created what** this season (the section `creations`, docs/game-bots.md §6.4, since
 0.59.0): each thing a generator made (§5.13), by a unique id, its outcome's message
 (`<chat>/<message>`), with its kind, its exact name (a story: its text, as its confirmation recited
 it), its code, when, and its author (their id, and their username as last seen). A creation made
-before `season_start` is not kept, and a new start drops those before it. Its author can be amended
-(`actions.amendCreation`): a creation made in a private chat is never seen, so its author is learned
-later, from an owner's correction or a proof a consumer checked; each change is kept in its
+before the season's start is not kept, and a new start drops those before it. Its author can be
+amended (`actions.amendCreation`): a creation made in a private chat is never seen, so its author is
+learned later, from an owner's correction or a proof a consumer checked; each change is kept in its
 `history`, and no seed or replay overrides it. `loregame-state.created` announces each new one, from
 live news, and `loregame-state.creationAmended` each amendment. A seed of the exports'
 (tools/creations-seed, `creations-seed.json` in its store) reaches it back before the live log.
@@ -356,10 +356,10 @@ one the log saw edited is the log's (an inventory's pages turned), one both read
 (the parser of the day) with the live account's people, the history adding what the log lacks (a
 gap, a message not read live, what came before the log); every amendment of an author and the
 places' pictures' entries of the state before are given back to it, and nothing is announced. Since
-0.64.0 the season starts at the latest of the history's `since` (the latest reset in the exports),
-the start the state held and `season_start`, and every event before it, of the history and of the
-log, is dropped, the count logged. Run it again on fresh exports whenever there is more to backfill,
-or a parser that reads more.
+0.64.0 the season starts at the later of the history's `since` (the latest reset in the exports) and
+the start the state held, and every event before it, of the history and of the log, is dropped, the
+count logged. Run it again on fresh exports whenever there is more to backfill, or a parser that
+reads more.
 
 It survives restarts, resumes from its cursor in the event log, so each turn is applied once (those
 the parser published while it was down included), and announces each change as

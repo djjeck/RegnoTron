@@ -70,7 +70,10 @@ nodes. Modules run with the shell's full rights, unsandboxed: install only what 
   `epiclorelec-ready`, each bound to its parser's events and interface. It lists its bot's commands
   to play, one row each with its forms: in a group it sends the form that plays the most ready turns
   at once, the shared bare `/avventura` when several bots are ready, and on a tie the first in the
-  order above, the bot's own command before `/avventura`, abbreviations last.
+  order above, the bot's own command before `/avventura`, abbreviations last. Its season starts at
+  the game's latest reset, read from the bot (since game-bots 0.65.0, the only start): a
+  `loregame-state` node saved with a `season_start` config still runs; the key is ignored and may be
+  removed.
 - The nuclear clock posts only to the group its config names (`group`), which its chat-out edge to
   `telegram-bot` must send to, and only with its `nuclearClock` setting on.
 

@@ -17,7 +17,7 @@ npm run creations-seed -- <export folder>… --owner "<your display name>" --use
 ```
 
 - **The arguments** are lore-check's, and `--out`, the file written. `--since` is the season's
-  start, as the node's `season_start`: what came before it is left out.
+  start, the game's latest reset (the node's `season.since`): what came before it is left out.
 - **Who is who:** an export gives each sender's id and display name, never a username. A creation is
   the author's whose command its confirmation replies to: of the bot's confirmations of its kind in
   its chat, in the 15 minutes before its outcome, the latest replying to a command of a sender of

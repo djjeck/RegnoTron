@@ -162,9 +162,9 @@ import { TRAINING, TRAINING_COOLDOWN_MIN, TRAINING_MECHANICS } from '#src/traini
 export const LOREGAME_STATE = 'loregame-state';
 
 /**
- * The season's start set (#18), as the node's config gives it (`season_start`) when later than the
- * state's, or as a rebuild from a history starts it (#28): never published, handed to the reducer
- * by the node. It drops what came before it; a reset (`loregame.reset`) drops nothing.
+ * The season's start a rebuild from a history gives (#28), applied first: never published, handed
+ * to the reducer by the node. It drops what came before it; a reset (`loregame.reset`) drops
+ * nothing.
  */
 export const SEASON_EVENT = `${LOREGAME_PARSER}.season`;
 
@@ -724,7 +724,7 @@ export const stateSchema = z.object({
   season: z
     .object({
       since: date.describe(
-        "The season's start: the latest reset seen, or as the owner set it (none: every sighting counts)"
+        "The season's start: the latest reset seen, or a rebuild's from a history (none: every sighting counts)"
       ),
       stale: z
         .boolean()

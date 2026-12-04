@@ -17,8 +17,8 @@ npm run sightings-seed -- <export folder>… --owner "<your display name>" --use
 ```
 
 - **The arguments** are lore-check's, and `--out`, the file written. `--since` is the season's
-  start, as the node's `season_start` (an older season's steps are another ladder's): what came
-  before it is left out.
+  start, the game's latest reset (the node's `season.since`; an older season's steps are another
+  ladder's): what came before it is left out.
 - **Who is who:** an export gives each sender's id and display name, never a username. A turn is its
   command's sender's, an arrival's or a `/v`'s the sender's of the command the bot's answer replies
   to, the owner's profile the owner's; another player's profile names a username, which the export

@@ -1,6 +1,6 @@
 # The game bots RegnoTron reads
 
-Documented as of 3 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
+Documented as of 4 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
 has other game bots, each with its own game played one turn at a time. RegnoTron reads the turns of
 two of them, @LoreGameBot and @EpicLorelecBot, in `modules/game-bots/`: their reply grammars
 (`src/replies.ts`) and their parser plugins in `src/plugins/`. @InventoryBot's parser, the plugin
@@ -1232,12 +1232,11 @@ faction's player at `N1` with a ticket is at step 1.
     stops again, so it never runs on two seasons mixed. A replayed reset never stops or tells. The
     game's reset is not acted on otherwise: the parser's own state, and whatever depends on it, are
     the owner's to reset.
-  - **The node's `season_start`** (a date, `2026-08-17`, read as UTC midnight, or an ISO time) stays
-    until it is removed (#28's second step): it applies only when **later** than the start the state
-    holds, so it never moves a reset's start back. When it does apply, every mark is drawn again at
-    the next start, the steps seen before it dropped, so a mark may be none until the player is seen
-    again. A read of the whole log (a fresh state) applies it first; a rebuild, the latest of it,
-    the history's start and the state's (§6.5).
+  - **Only a reset sets the start** (since game-bots 0.65.0, #28's second step): one seen live or
+    replayed, or a history's `since` taken in a rebuild (§6.5), which applies it first. The node's
+    `season_start` config, the owner's hand-set stand-in until the reset was read from the logs, is
+    gone: a saved config that still holds it loads as before, the key ignored (the node's schema
+    drops a key it does not know), and can be deleted.
 - The migration to 0.57.0 starts every mark empty: they fill in from the next sightings.
 - **The marks through time** (#19, game-bots 0.58.0): each step's sightings are kept by when
   **first** and **last** seen (`steps_seen.<code>: { first, last }`), so that the mark a player held
@@ -1384,10 +1383,10 @@ that reads more reaches the past too.
 - **The season's start** (since game-bots 0.64.0, #28) is the **latest reset in the exports**
   (`loregame.reset`, §5.9): every event before it is left out, and the history's `since` is the
   reset's time. Exports with no reset (a later range) give `since: null`, and every event is kept.
-  `--since` is gone. Taking a history, the node starts the season at the latest of the history's
-  `since`, the start the state held, and `season_start`, and **drops every event dated before it, of
-  the history and of its own log**, so the state accumulates again from the reset; the rebuilt state
-  is not `stale` (§6.1). What it took is logged, with how many events of each it dropped.
+  `--since` is gone. Taking a history, the node starts the season at the later of the history's
+  `since` and the start the state held, and **drops every event dated before it, of the history and
+  of its own log**, so the state accumulates again from the reset; the rebuilt state is not `stale`
+  (§6.1). What it took is logged, with how many events of each it dropped.
 - **Recovering from a reset seen live** (§6.1: the node told the owner and stopped): export the
   group (and the private chat with the bot) from before the reset to now, run lore-history on the
   exports, put the history in the node's store, clear the node's stop in the editor, and apply. The
