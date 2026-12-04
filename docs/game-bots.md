@@ -469,9 +469,17 @@ The game's places ("stagioni") ask a level and items to enter, consumed at the a
   picture: a ladder's next step, its requirements at first a guardian of the step before (`N3`, made
   at `N2`). The generators work in one's faction's places alone, none in a neutral one
   (`Non puoi generare oggetti in questa stagione!`, a ticket's player at `N1`). **The game was reset
-  on 17 August 2026** (`Stai per resettare TUTTO...`, its second season): every place since is new,
-  and `M7` was `Il laboratorio segreto di Kia 🧪` (asking 6 items) before it and `Il Paradiso 2 ⛅️`
-  (entered with none consumed) after; each place is as last told.
+  on 17 August 2026 at 19:21:17 UTC** (its second season): every place since is new, and `M7` was
+  `Il laboratorio segreto di Kia 🧪` (asking 6 items) before it and `Il Paradiso 2 ⛅️` (entered with
+  none consumed) after; each place is as last told.
+- **A reset** is the admin's command, in the group, answered by two messages of the bot's: the
+  question, `Stai per resettare TUTTO... Sei proprio sicuro di voler procedere?`, and, once
+  confirmed, `Reset completato!`. The parser reads the second alone, the bot's whole message, in any
+  chat it reads, as **`loregame.reset`** (`chat`, `message`, at its time; `playback` when replayed,
+  since game-bots 0.64.0, #28); the question is no reset. The export that holds the reset of 17
+  August was made on US Eastern time, its sagra's midnight announcements stamped 18:00:01: its
+  `Reset completato!`, stamped 15:21:17, is 19:21:17 UTC. The state takes it as the season's start
+  (§6.1).
 - **Requirements change unannounced** [M]: the game's help says that generated items may become a
   place's requirements as it goes on
   (`Le meccaniche di gioco cambiano automaticamente col tempo. Alcuni oggetti generati potrebbero diventare requisiti di accesso a una stagione specifica (luogo), …`),
@@ -1208,14 +1216,28 @@ faction's player at `N1` with a ticket is at step 1.
   when they were last seen there), none until a step is seen; `players.<key>.steps_seen`, each code
   with when it was last seen, what the mark is drawn from. `state.player({ name })` gives both, by
   username or id; a rise is a change of `players` (`loregame-state.changed`).
-- **The season** is the owner's to tell: **the node's `season_start`** (a date, `2026-08-17`, read
-  as UTC midnight, or an ISO time: give the reset's time, as a date counts the whole day). A
-  sighting before it is never kept (#25, game-bots 0.62.2); with none, every one is. The state shows
-  it as `season.since`. **Set it at each reset of the game** (§5.9: the reset of 17 August 2026):
-  nothing in the bot's answers is read as one. When it changes, every mark is drawn again at the
-  next start, the steps seen before it dropped, so a mark may be none until the player is seen
-  again; set back earlier, what was dropped returns only with a rebuild (§6.5). A read of the whole
-  log (a fresh state, a rebuild) applies it first.
+- **The season** starts at **the latest reset of the game** (§5.9: 17 August 2026, 19:21:17 UTC;
+  since game-bots 0.64.0, #28). The state shows it as `season.since`; a sighting before it is never
+  kept (#25, game-bots 0.62.2); with none, every one is.
+  - **A reset seen** (`loregame.reset`, live or replayed) sets `season.since` to its time, unless
+    the state holds a later start (an older reset never moves it back), and sets **`season.stale`**:
+    the state still holds the season before it. **A reset clears nothing**: the marks, the
+    inventories, the creations and the discoveries stay as they were, until a rebuild from exports
+    that include the reset (§6.5) makes the season's state, which clears `stale`.
+  - **Seen live** (not played back), the node tells the owner (`ctx.notify`, which `owner-notice`
+    delivers): _A reset of the game was seen at <time>: the state still holds the season before it.
+    To recover, backfill from exports that include the reset (tools/lore-history), then clear this
+    node's stop._ And it **stops** (the shell's safety stop, kept across restarts until the owner
+    clears it in the editor). At a start with no history to take and the state `stale`, it tells and
+    stops again, so it never runs on two seasons mixed. A replayed reset never stops or tells. The
+    game's reset is not acted on otherwise: the parser's own state, and whatever depends on it, are
+    the owner's to reset.
+  - **The node's `season_start`** (a date, `2026-08-17`, read as UTC midnight, or an ISO time) stays
+    until it is removed (#28's second step): it applies only when **later** than the start the state
+    holds, so it never moves a reset's start back. When it does apply, every mark is drawn again at
+    the next start, the steps seen before it dropped, so a mark may be none until the player is seen
+    again. A read of the whole log (a fresh state) applies it first; a rebuild, the latest of it,
+    the history's start and the state's (§6.5).
 - The migration to 0.57.0 starts every mark empty: they fill in from the next sightings.
 - **The marks through time** (#19, game-bots 0.58.0): each step's sightings are kept by when
   **first** and **last** seen (`steps_seen.<code>: { first, last }`), so that the mark a player held
@@ -1318,7 +1340,7 @@ content, each piece credited to the player who made it.
   (its outcome's, the way to its picture; none if not seen), `source` (`live`, `export` or
   `amended`: how it was first known), `author` (`id`, `name`, the username as last seen with it, and
   `via`: `seen` or `amended`) and `history` (each amendment: the author before, when, why).
-- **The season** bounds it (`season_start`, §6.1): a creation before it is not kept; a name made
+- **The season** bounds it (`season.since`, §6.1): a creation before it is not kept; a name made
   again after a reset is a new creation, possibly another author's. A new start drops those before
   it at the next start.
 - **The same creation told twice is one:** by its id; else by its kind and name or text, an
@@ -1359,6 +1381,17 @@ that reads more reaches the past too.
   last message's times), the game-bots version that read them, and a format (1). Chats are named as
   the account names them live (an HTML export's groups by `--chat`), and players by the usernames a
   copy of the live state knows by their ids.
+- **The season's start** (since game-bots 0.64.0, #28) is the **latest reset in the exports**
+  (`loregame.reset`, §5.9): every event before it is left out, and the history's `since` is the
+  reset's time. Exports with no reset (a later range) give `since: null`, and every event is kept.
+  `--since` is gone. Taking a history, the node starts the season at the latest of the history's
+  `since`, the start the state held, and `season_start`, and **drops every event dated before it, of
+  the history and of its own log**, so the state accumulates again from the reset; the rebuilt state
+  is not `stale` (§6.1). What it took is logged, with how many events of each it dropped.
+- **Recovering from a reset seen live** (§6.1: the node told the owner and stopped): export the
+  group (and the private chat with the bot) from before the reset to now, run lore-history on the
+  exports, put the history in the node's store, clear the node's stop in the editor, and apply. The
+  node rebuilds from the reset on.
 - **Taken at the next start,** when the node's store holds one (`history`): the state before is kept
   as `state-before-history`, the state starts empty, and its catch-up reads the history with the
   whole log, merged in time order. The history's events take no place in the log: the cursor stays
@@ -1428,8 +1461,8 @@ its creation spoils the wait for it to drop; at its discovery, it is in the game
   be worked out later: a player's place moves at their next turn.
 - **A craft's recipe** is the one the recipes listed tell (`recipeMadeOf`), else (since 0.62.0) the
   recipe created whose description the craft recites exactly.
-- **The season** bounds it, as the creations (§6.4): one before `season_start` is not kept, and a
-  new start drops those before it.
+- **The season** bounds it, as the creations (§6.4): one before `season.since` is not kept, and a
+  new start drops those before it (a reset's drops nothing, §6.1).
 - **Reads:** `state.discoveries({ kind?, since?, player? })`, the earliest first, each discoverer by
   the username the state last saw them with; `state.discovery({ kind, name })`, one.
   **`loregame-state.discovery`** announces each, from live news alone (its `kind`, `name` and entry,

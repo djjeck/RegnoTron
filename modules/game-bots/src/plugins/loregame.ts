@@ -59,6 +59,10 @@
  * each marked bought or not by that player. A listing its buttons edit back into one is read again.
  * `/negozio` is in the vocabulary, so the shell pairs the owner's send with its listing.
  *
+ * **A reset of the game** (docs/game-bots.md §5.9, #28): the bot's `Reset completato!`, in any
+ * chat, is published as `loregame.reset` (`chat`, `message`), live or replayed; the question before
+ * it (`Stai per resettare TUTTO...`) is none. `loregame-state` takes it as the season's start.
+ *
  * **Bans** (docs/game-bots.md §5): the bot answers a banned player's every message with the ban.
  *
  * - To the owner's turn, it is an outcome (`banned`, with its `until`), declared a refusal
@@ -213,6 +217,13 @@ export const HEALTH_EVENT = `${LOREGAME_PARSER}.health`;
 const HEALTH_DOC = 'health';
 /** The event of every purchase at the shop (§5.12), as its listing's edits tell it. */
 export const PURCHASE_EVENT = `${LOREGAME_PARSER}.purchase`;
+/**
+ * The event of a reset of the game (§5.9, #28): the bot's `Reset completato!`, which answers the
+ * admin's confirmed reset. The question before it (`Stai per resettare TUTTO...`) is none.
+ */
+export const RESET_EVENT = `${LOREGAME_PARSER}.reset`;
+/** The bot's whole message that tells a reset done. */
+export const RESET_DONE = 'Reset completato!';
 /** The store's document of the bans it knows. */
 const BANS_DOC = 'bans';
 
@@ -872,6 +883,15 @@ const playerTurnEvent = z
 const playerAccumuloEvent = accumuloEvent
   .extend({ ...named, owner: z.boolean().describe('The player is the owner of the account') })
   .describe("How @LoreGameBot answered a player's /accumulo: any player's the account reads");
+const resetEvent = z
+  .object({
+    chat: z.string(),
+    message: z.string().nullable().describe("The bot's message's id in its chat, if known"),
+    playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
+  })
+  .describe(
+    "A reset of the game, as @LoreGameBot tells it done ('Reset completato!'): the season starts again"
+  );
 
 /**
  * What the bot's answer to the owner's `/accumulo` tells a node that sent it (D98), as the parser's
@@ -946,6 +966,7 @@ export const loregamePlugin: Plugin = {
       [RECIPES_EVENT]: recipesEvent,
       [RECIPE_EVENT]: recipeEvent,
       [RECIPE_MADE_EVENT]: recipeMadeEvent,
+      [RESET_EVENT]: resetEvent,
     },
     // The ban comes first: any other outcome of a turn is an `ok`.
     answers: [
@@ -1380,6 +1401,9 @@ export const loregamePlugin: Plugin = {
         );
       // A level-up, whatever brought it, for the player the message is about (§5.4).
       if (m.own !== true && m.senderUsername?.toLowerCase() === LOREGAMEBOT.toLowerCase()) {
+        // A reset of the game, done (§5.9, #28): the season starts again.
+        if (m.text.trim() === RESET_DONE)
+          publish(RESET_EVENT, { chat: m.chat, message: m.id ?? null, ...old }, m.time);
         const { levelUp } = splitLevelUp(m.text.normalize('NFC'));
         const by = isPrivate(m)
           ? { player: self ?? '', owner: true }

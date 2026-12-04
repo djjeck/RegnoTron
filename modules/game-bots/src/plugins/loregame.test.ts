@@ -176,4 +176,28 @@ describe('the loregame parser', () => {
     // The longer wait is the one that stands.
     expect(p.iface.rest()).toMatchObject({ until: T0 + 40 * MIN, why: 'it said too soon' });
   });
+
+  it('reads a reset of the game done, not the question before it (#28)', async () => {
+    const p = await run(GROUP);
+    const lore = { senderUsername: 'LoreGameBot', chat: GROUP };
+    const asked = p.hear({ chat: GROUP, senderUsername: 'admin', text: '/reset' });
+    // The question, its confirmation, then the reset done.
+    p.hear({
+      ...lore,
+      replyTo: asked,
+      text: 'Stai per resettare TUTTO... Sei proprio sicuro di voler procedere?',
+    });
+    const done = p.hear({ ...lore, replyTo: asked, text: 'Reset completato!' });
+    // Anyone else's words are none, and so is a message of the bot's that says more.
+    p.hear({ chat: GROUP, senderUsername: 'bob', text: 'Reset completato!' });
+    p.hear({ ...lore, text: 'Reset completato! O quasi.' });
+    // Replayed: read, marked so.
+    const old = p.hear({ ...lore, text: 'Reset completato!', playback: true });
+    const resets = p.all.filter((e) => e.type === 'loregame.reset');
+    expect(resets).toMatchObject([
+      { t: T0, chat: GROUP, message: done },
+      { chat: GROUP, message: old, playback: true },
+    ]);
+    expect(resets[0]).not.toHaveProperty('playback');
+  });
 });

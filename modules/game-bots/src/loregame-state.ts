@@ -133,6 +133,7 @@ import {
   RECIPES_EVENT,
   RENAMED_EVENT,
   REQUIREMENTS_EVENT,
+  RESET_EVENT,
   SHOP_EVENT,
   SKILLS_EVENT,
   TRAINING_EVENT,
@@ -161,8 +162,9 @@ import { TRAINING, TRAINING_COOLDOWN_MIN, TRAINING_MECHANICS } from '#src/traini
 export const LOREGAME_STATE = 'loregame-state';
 
 /**
- * The season's start set (#18), as the node's config gives it (`season_start`): never published,
- * handed to the reducer by the node when it differs from the state's.
+ * The season's start set (#18), as the node's config gives it (`season_start`) when later than the
+ * state's, or as a rebuild from a history starts it (#28): never published, handed to the reducer
+ * by the node. It drops what came before it; a reset (`loregame.reset`) drops nothing.
  */
 export const SEASON_EVENT = `${LOREGAME_PARSER}.season`;
 
@@ -208,6 +210,7 @@ export const CONSUMES: readonly string[] = [
   GIFT_EVENT,
   RENAMED_EVENT,
   SEASON_EVENT,
+  RESET_EVENT,
   SIGHTINGS_EVENT,
   CREATIONS_EVENT,
   AMEND_EVENT,
@@ -720,7 +723,14 @@ export const stateSchema = z.object({
   bans: z.record(z.string(), ban).describe('Banned players'),
   season: z
     .object({
-      since: date.describe("The season's start, as the owner set it (none: every sighting counts)"),
+      since: date.describe(
+        "The season's start: the latest reset seen, or as the owner set it (none: every sighting counts)"
+      ),
+      stale: z
+        .boolean()
+        .describe(
+          'A reset was seen after the season the state holds began: it still holds the season before it, until a rebuild from exports that include the reset (docs/game-bots.md §6.5)'
+        ),
     })
     .describe('The season the high-water marks are of (#18)'),
   accumulo: accumulo.describe('Accumulo'),
@@ -880,7 +890,7 @@ export function initialState(): LoreState {
   return {
     owner: { as_of: null, name: null, id: null },
     bans: {},
-    season: { since: null },
+    season: { since: null, stale: false },
     accumulo: initialAccumulo(),
     players: {},
     inventory: initialInventory(),
@@ -2294,6 +2304,18 @@ export function sightingOf(e: BusEvent): string | undefined {
 }
 
 /**
+ * A reset of the game seen (#28, docs/game-bots.md §6.1), live or replayed: the season starts at
+ * its time, unless the state holds a start as late or later (an older reset never moves it back),
+ * and the state is `stale`, holding the season before it. Nothing is dropped, nor any mark drawn
+ * again: a rebuild from exports that include the reset (§6.5) makes the season's state.
+ */
+function reduceReset(state: LoreState, e: BusEvent): LoreState {
+  const held = state.season.since;
+  if (held !== null && Date.parse(held) >= e.t) return state;
+  return { ...state, season: { since: asIso(e.t), stale: true } };
+}
+
+/**
  * Each player's high-water mark (#18, docs/game-bots.md §6.1): a turn's place, an arrival, a `/v`
  * or a profile's whereabouts is a step they were seen at, kept by its code with when first and last
  * seen; the mark is the highest seen since the season's start. A sighting before the start is not
@@ -2310,8 +2332,9 @@ function reduceHighWater(state: LoreState, e: BusEvent): LoreState {
         return [k, { ...p, steps_seen, high_water: highWaterOf(steps_seen, since) }];
       })
     );
-    return { ...state, season: { since }, players };
+    return { ...state, season: { ...state.season, since }, players };
   }
+  if (e.type === RESET_EVENT) return reduceReset(state, e);
   if (e.type === SIGHTINGS_EVENT) return reduceSightings(state, e);
   const code = sightingOf(e);
   if (code === undefined || stepOf(code) === undefined) return state;

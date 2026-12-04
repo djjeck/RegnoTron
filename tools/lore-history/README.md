@@ -11,14 +11,23 @@ it again, on fresh exports, whenever there is more to backfill.
 
 ```sh
 npm run lore-history -- <export folder>… --owner "<your display name>" --username <your username> \
-  --bot "<the bot's display name>" --since <the season's start> --out history.json \
+  --bot "<the bot's display name>" --out history.json \
   [--time-zone Europe/Rome] [--chat "<a group's title>=<its chat id>"]… \
   [--state <a copy of the node's state.json>] [--people <a copy of the account's people.json>]
 ```
 
-- **The arguments** are lore-check's, and `--out`, the file written. `--since` is the season's
-  start, as the node's `season_start`: what came before it is left out. Export the private chat with
-  the bot too, if its turns should reach back as well: a chat no export holds is the log's alone.
+- **The arguments** are lore-check's but `--since`, and `--out`, the file written. Export the
+  private chat with the bot too, if its turns should reach back as well: a chat no export holds is
+  the log's alone.
+- **The season's start is the latest reset in the exports** (since game-bots 0.64.0, #28): the bot's
+  `Reset completato!` (docs/game-bots.md §5.9), as the parser reads it. Every event before it is
+  left out, and so are the messages before it from each chat's span; the history's `since` is the
+  reset's time. Exports with no reset (a later range) give `since: null`: everything is kept, and
+  the node keeps the start it holds. `--since` is gone (refused): to start the season, export from
+  before the reset. The tool prints the start it found.
+- **The node, taking it,** starts the season at the latest of the history's `since`, the start its
+  state held and its `season_start`, and drops every event before that, of the history and of its
+  own log: the state accumulates again from the reset.
 - **Chats, as the account names them live:** a JSON export names a chat by its id, as the account
   does. An HTML export names it by its title: give its id with `--chat` (repeatable), or its events
   are kept under the title, a chat the live log never names, and the log's events of it are kept
@@ -49,6 +58,10 @@ npm run lore-history -- <export folder>… --owner "<your display name>" --usern
   their files kept), announces nothing, logs what it took, and removes the file. A history it cannot
   read is left in place, and logged; the state is as it was. To undo a rebuild, stop the instance,
   put `state-before-history.json` back as `state.json`, and start it.
+- **After a reset seen live** (docs/game-bots.md §6.1), the node has told the owner and stopped, its
+  state holding the season before the reset. To recover: export the group (and the private chat with
+  the bot) from before the reset to now, run this tool, put the history in the node's store, clear
+  the node's stop in the editor, and apply: it rebuilds from the reset on.
 - **Where to run it:** wherever the exports are, with the game-bots version the instance runs (the
   file names it): on your computer, or on the instance's host in a throwaway container. The exports
   never go on the volume, only the history: the parser's events, as its live log holds them.

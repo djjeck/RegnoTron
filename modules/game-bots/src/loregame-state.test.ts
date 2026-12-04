@@ -77,6 +77,7 @@ describe('the loregame state', () => {
       'loregame.gift',
       'loregame.renamed',
       'loregame.season',
+      'loregame.reset',
       'loregame.sightings',
       'loregame.creations',
       'loregame.amendCreation',
@@ -1458,7 +1459,7 @@ describe('the high-water mark (#18)', () => {
       t: at + 3 * H,
       since: '2026-11-06T13:00:00.000Z',
     } as never);
-    expect(s.season).toEqual({ since: '2026-11-06T13:00:00.000Z' });
+    expect(s.season).toEqual({ since: '2026-11-06T13:00:00.000Z', stale: false });
     expect(mark(s)).toMatchObject({ step: 2, code: 'B2' });
     // A sighting before the start is not kept, and the start dropped those before it.
     s = reduce(s, turnAt('M9', at));
@@ -1479,6 +1480,39 @@ describe('the high-water mark (#18)', () => {
     expect(
       reduce(s, { type: SEASON_EVENT, t: at + 6 * H, since: '2026-11-07T00:00:00.000Z' } as never)
     ).toBe(s);
+  });
+
+  it('takes a reset as the start, stale, dropping nothing; an older one changes nothing (#28)', () => {
+    const reset = (t: number) =>
+      ({ type: 'loregame.reset', t, chat: '-1001', message: '9' }) as never;
+    let s = reduce(initialState(), turnAt('B5', at));
+    s = reduce(s, reset(at + H));
+    expect(s.season).toEqual({ since: new Date(at + H).toISOString(), stale: true });
+    // Nothing dropped: the B5 seen before it still counts, until a rebuild.
+    expect(mark(s)).toMatchObject({ step: 5, code: 'B5' });
+    // An older reset, or the same, moves nothing; a later one moves the start.
+    expect(reduce(s, reset(at))).toBe(s);
+    expect(reduce(s, reset(at + H))).toBe(s);
+    s = reduce(s, reset(at + 2 * H));
+    expect(s.season.since).toBe(new Date(at + 2 * H).toISOString());
+    // A start the owner set keeps the state stale.
+    s = reduce(s, {
+      type: SEASON_EVENT,
+      t: at + 3 * H,
+      since: new Date(at + 3 * H).toISOString(),
+    } as never);
+    expect(s.season).toEqual({ since: new Date(at + 3 * H).toISOString(), stale: true });
+    // A reset as late as the start held, on a fresh state: the start, not stale.
+    const fresh = reduce(initialState(), {
+      type: SEASON_EVENT,
+      t: at,
+      since: new Date(at).toISOString(),
+    } as never);
+    expect(reduce(fresh, reset(at)).season).toEqual({
+      since: new Date(at).toISOString(),
+      stale: false,
+    });
+    expect(stateSchema.safeParse(s).success).toBe(true);
   });
 });
 
@@ -2277,7 +2311,7 @@ describe('an item, discovered by its first owner', () => {
     // Without a season's start, every holding counts; the owner's are theirs.
     const all = ownedFound({
       ...s,
-      season: { since: null },
+      season: { since: null, stale: false },
       discoveries: { items: {}, recipes: {} },
     }).items;
     expect(all['un elmo']).toMatchObject({ at: at(-10), by: { id: '2000', name: 'bob' } });

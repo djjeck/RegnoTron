@@ -31,9 +31,20 @@ const msg = (id: string, chat: string, time: number, m: Partial<Inbound> = {}) =
 const HEADER = '🌟 Lore 🌟';
 
 describe('a history from exports', () => {
-  it('keeps every parser event from the season’s start, and each chat’s span', () => {
+  it('keeps every parser event from the latest reset, and each chat’s span (#28)', () => {
+    const reset = (t: number) =>
+      ({
+        type: 'loregame.reset',
+        t,
+        instance: 'loregame',
+        chat: 'Il Lobby',
+        message: '9',
+      }) as BusEvent;
     const events = [
+      // An older reset, then the season's.
+      reset(T - 10 * MIN),
       { type: 'loregame.turn', t: T - MIN, instance: 'loregame' },
+      reset(T),
       { type: 'loregame.turn', t: T + MIN, instance: 'loregame', chat: '@LoreGameBot' },
       { type: 'loregame-state.changed', t: T + MIN },
     ] as BusEvent[];
@@ -41,9 +52,10 @@ describe('a history from exports', () => {
       msg('1', 'Il Lobby', T - 2 * MIN),
       msg('2', 'Il Lobby', T + 5 * MIN),
       msg('3', 'Il Lobby', T + 2 * MIN),
+      msg('9', 'Il Lobby', T),
       msg('4', '@LoreGameBot', T + MIN),
     ];
-    const h = historyOf(events, inbounds, { since: T, version: '0.60.0', made: 'now' });
+    const h = historyOf(events, inbounds, { version: '0.60.0', made: 'now' });
     expect(historySchema.safeParse(h).success).toBe(true);
     expect(h).toEqual({
       format: 1,
@@ -51,14 +63,49 @@ describe('a history from exports', () => {
       made: 'now',
       since: new Date(T).toISOString(),
       chats: {
-        'Il Lobby': { from: T + 2 * MIN, until: T + 5 * MIN },
+        'Il Lobby': { from: T, until: T + 5 * MIN },
         '@LoreGameBot': { from: T + MIN, until: T + MIN },
       },
-      // The parser's alone, without the instance the replay ran it on.
-      events: [{ type: 'loregame.turn', t: T + MIN, chat: '@LoreGameBot' }],
+      // The parser's alone, from the reset on, without the instance the replay ran it on.
+      events: [
+        { type: 'loregame.reset', t: T, chat: 'Il Lobby', message: '9' },
+        { type: 'loregame.turn', t: T + MIN, chat: '@LoreGameBot' },
+      ],
     });
-    // No start: every one.
-    expect(historyOf(events, inbounds, { version: '0.60.0', made: 'now' }).events).toHaveLength(2);
+    // No reset in the exports: no start, every one.
+    const none = historyOf(
+      events.filter((e) => e.type !== 'loregame.reset'),
+      inbounds,
+      { version: '0.60.0', made: 'now' }
+    );
+    expect(none.since).toBeNull();
+    expect(none.events).toHaveLength(2);
+    expect(none.chats['Il Lobby']).toEqual({ from: T - 2 * MIN, until: T + 5 * MIN });
+  });
+
+  it('starts the season at a reset the replayed parser reads, not at the question before it', async () => {
+    const lore = { senderUsername: 'LoreGameBot', chat: '-1001' };
+    const inbounds = [
+      msg('1', '@LoreGameBot', T, { own: true, text: '/lore' }),
+      msg('2', '@LoreGameBot', T + 1000, {
+        senderUsername: 'LoreGameBot',
+        text: `${HEADER}\n\nHai ottenuto un sasso [B1]!`,
+        replyTo: '1',
+      }),
+      msg('3', '-1001', T + MIN, {
+        ...lore,
+        text: 'Stai per resettare TUTTO... Sei proprio sicuro di voler procedere?',
+      }),
+      msg('4', '-1001', T + 2 * MIN, { ...lore, text: 'Reset completato!' }),
+    ];
+    const run = await replayLore(inbounds, { self: 'alice' });
+    const h = historyOf(
+      run.steps.map((s) => s.event),
+      inbounds,
+      { version: '0.64.0', made: 'now' }
+    );
+    expect(h.since).toBe(new Date(T + 2 * MIN).toISOString());
+    expect(h.events.map((e) => e.type)).toEqual(['loregame.reset']);
   });
 
   it('is what the replayed parser publishes', async () => {

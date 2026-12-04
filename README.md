@@ -109,11 +109,11 @@ player's ladder steps seen, by Telegram id, for `loregame-state` to take at its 
 `npm run creations-seed -- <export folders> … --since <the season's start> --out <file>` writes who
 created what, each author by Telegram id, for `loregame-state` to take at its next start:
 [tools/creations-seed/README.md](tools/creations-seed/README.md); the same.
-`npm run lore-history -- <export folders> … --since <the season's start> --out <file>` writes every
-event the parser reads in them, for `loregame-state` to rebuild itself from, with its log, at its
-next start (since game-bots 0.60.0, superseding the sightings' and creations' seeds; run it again
-whenever there is more to backfill): [tools/lore-history/README.md](tools/lore-history/README.md);
-the same.
+`npm run lore-history -- <export folders> … --out <file>` writes every event the parser reads in
+them from the season's start, the latest reset of the game they hold (since game-bots 0.64.0), for
+`loregame-state` to rebuild itself from, with its log, at its next start (since game-bots 0.60.0,
+superseding the sightings' and creations' seeds; run it again whenever there is more to backfill):
+[tools/lore-history/README.md](tools/lore-history/README.md); the same.
 
 To take newer shell code, move the submodule to a newer tag of MegaBotTron1999 and commit the new
 pin with the lockfile.

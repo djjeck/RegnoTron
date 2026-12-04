@@ -1,7 +1,8 @@
 /**
  * The game's history from Telegram Desktop exports (#21, docs/game-bots.md §6.5), as
  * `loregame-state` takes it to rebuild itself: every event the replayed parser published, and each
- * exported chat's span. Pure: the replay's events and the messages they came from.
+ * exported chat's span, from the season's start: the latest reset of the game in the exports (#28).
+ * Pure: the replay's events and the messages they came from.
  *
  * **Each person by their id, as live:** the live account keeps a people directory (MegaBotTron1999's
  * D167), so the parser names each player it publishes by their id too; the replay's account keeps
@@ -12,27 +13,40 @@
  */
 import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { type History, HISTORY_FORMAT } from '@regnotron/game-bots/history.ts';
+import { RESET_EVENT } from '@regnotron/game-bots/plugins/loregame.ts';
 
 /** The parser's events, as the replay recorded them. */
 const PARSER = /^loregame\./u;
 
 /**
+ * The season's start in `events` (#28): the latest reset of the game the parser read
+ * (`loregame.reset`, ms), none if the exports hold none.
+ */
+export function seasonStartOf(events: readonly BusEvent[]): number | undefined {
+  let start: number | undefined;
+  for (const e of events)
+    if (e.type === RESET_EVENT && (start === undefined || e.t > start)) start = e.t;
+  return start;
+}
+
+/**
  * The history of `events` (the replay's), read from `inbounds` (its messages, each chat named as the
- * account names it live), at or after `since` (ms): each event the parser published, and each
- * chat's span, its first and last message's times.
+ * account names it live), from the season's start, the latest reset among them (#28; all of them
+ * without one): each event the parser published, and each chat's span, its first and last message's
+ * times. Its `since` is the reset's time, none without one.
  */
 export function historyOf(
   events: readonly BusEvent[],
   inbounds: readonly Inbound[],
   o: {
-    since?: number;
     version: string;
     made: string;
     /** The usernames known, by id: for a player no message of the exports gives an id of. */
     usernames?: Readonly<Record<string, string>>;
   }
 ): History {
-  const kept = (t: number): boolean => o.since === undefined || t >= o.since;
+  const since = seasonStartOf(events.filter((e) => PARSER.test(e.type)));
+  const kept = (t: number): boolean => since === undefined || t >= since;
   const ids = peopleOf(inbounds, o.usernames);
   const chats: History['chats'] = {};
   for (const m of inbounds) {
@@ -47,7 +61,7 @@ export function historyOf(
     format: HISTORY_FORMAT,
     version: o.version,
     made: o.made,
-    since: o.since === undefined ? null : new Date(o.since).toISOString(),
+    since: since === undefined ? null : new Date(since).toISOString(),
     chats,
     events: events
       .filter((e) => PARSER.test(e.type) && kept(e.t))

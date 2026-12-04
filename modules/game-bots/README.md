@@ -241,6 +241,10 @@ edit missed, the next menu or profile tells it the same way.
 as `loregame.levelUp` for the player it is about (docs/game-bots.md §5.4): the owner's in private,
 else the sender of the message it replies to, else the player whose training it paired.
 
+**A reset of the game** (since 0.64.0, #28). The bot's `Reset completato!`, which answers the
+admin's confirmed reset, is published as `loregame.reset` (`chat`, `message`), live or replayed; the
+question before it (`Stai per resettare TUTTO...`) is none (docs/game-bots.md §5.9).
+
 ## The state: `loregame-state`
 
 The owner's state at @LoreGameBot, kept by MegaBotTron1999's `statePlugin` from what the `loregame`
@@ -298,14 +302,22 @@ their `/accumulo` answers, their trainings, any player's shop listing and the bo
 command held until its health moves on, since 0.52.0) folded in (`foldReadiness`), which a shell
 player reads before each command (`state.ready`, `state.commands`, `state.bot`).
 
+**The season** (`season.since`) starts at the latest reset of the game (since 0.64.0, #28): each
+player's **high-water mark** (`players.<key>.high_water`, the highest ladder step seen at since
+then, docs/game-bots.md §6.1) counts only what was seen since: a sighting before it is not kept
+(since 0.62.2, #25: a reset's places are new). A reset seen (`loregame.reset`, live or replayed)
+sets the start, unless the state holds a later one, and `season.stale`, and clears nothing. Seen
+live, the node tells the owner (`ctx.notify`) that the state still holds the season before it and to
+backfill from exports that include the reset (tools/lore-history), then clear the stop; and it stops
+(`ctx.stop`). At a start with no history to take and the state stale, it does so again. A replayed
+reset never stops or tells. A history taken clears `stale`.
+
 Its config is `pin`, the paths of the state its panel draws first (the first two make the line on
 its card; by default `inventory.held` and `owner.as_of`), and `season_start`, when the game's
-current season began: each player's **high-water mark** (`players.<key>.high_water`, the highest
-ladder step seen at since then, docs/game-bots.md §6.1) counts only what was seen since: a sighting
-before it is not kept (since 0.62.2, #25: a reset's places are new), and a read of the whole log
-applies it first. The owner sets it at each reset of the game, to the reset's time; without it,
-everything counts. `state.mark({ name?, at? })` gives a player's mark as of any time this season
-(`{ step, code, since }`), and a seed of the exports' sightings (tools/sightings-seed,
+current season began, applied only when later than the start the state holds (since 0.64.0: it never
+moves a reset's start back), and first by a read of the whole log; it is to be removed once a
+history has given the start. `state.mark({ name?, at? })` gives a player's mark as of any time this
+season (`{ step, code, since }`), and a seed of the exports' sightings (tools/sightings-seed,
 `sightings-seed.json` in its store) reaches it back before the live log.
 
 It keeps **who created what** this season (the section `creations`, docs/game-bots.md §6.4, since
@@ -343,8 +355,11 @@ state starts empty, and its catch-up reads the history with its whole log, per f
 one the log saw edited is the log's (an inventory's pages turned), one both read once the history's
 (the parser of the day) with the live account's people, the history adding what the log lacks (a
 gap, a message not read live, what came before the log); every amendment of an author and the
-places' pictures' entries of the state before are given back to it, and nothing is announced. Run it
-again on fresh exports whenever there is more to backfill, or a parser that reads more.
+places' pictures' entries of the state before are given back to it, and nothing is announced. Since
+0.64.0 the season starts at the latest of the history's `since` (the latest reset in the exports),
+the start the state held and `season_start`, and every event before it, of the history and of the
+log, is dropped, the count logged. Run it again on fresh exports whenever there is more to backfill,
+or a parser that reads more.
 
 It survives restarts, resumes from its cursor in the event log, so each turn is applied once (those
 the parser published while it was down included), and announces each change as

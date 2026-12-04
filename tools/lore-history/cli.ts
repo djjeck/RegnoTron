@@ -1,12 +1,13 @@
 /**
  * `npm run lore-history -- <export folder>… --owner "<display name>" --username <username>
- *  --bot "<the bot's display name>" --since YYYY-MM-DD --out <history.json> [--time-zone Europe/Rome]
+ *  --bot "<the bot's display name>" --out <history.json> [--time-zone Europe/Rome]
  *  [--chat "<a group's title>=<its chat id>"]… [--state <a copy of the node's state.json>]
  *  [--people <a copy of the account's people.json>]`
  *
  * Replays Telegram Desktop exports through the real `loregame` parser, as lore-check does, and
- * writes every event it published, with each chat's span: the history `loregame-state` rebuilds
- * itself from at its next start (#21, tools/lore-history/README.md). It holds what players said:
+ * writes every event it published from the season's start, the latest reset of the game in the
+ * exports (#28), with each chat's span: the history `loregame-state` rebuilds itself from at its
+ * next start (#21, tools/lore-history/README.md). It holds what players said:
  * it stays on your computer, and the instance's volume.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -36,9 +37,13 @@ async function main(args: readonly string[]): Promise<number> {
   const state = optionOf(out.rest, 'state');
   const people = optionOf(state.rest, 'people');
   const a = parseArgs(people.rest);
-  if (typeof a === 'string' || out.value === undefined || a.since === undefined) {
+  if (typeof a === 'string' || out.value === undefined || a.since !== undefined) {
     console.error(
-      typeof a === 'string' ? a : 'lore-history needs --out <history.json> and --since YYYY-MM-DD'
+      typeof a === 'string'
+        ? a
+        : out.value === undefined
+          ? 'lore-history needs --out <history.json>'
+          : "lore-history takes no --since: the season's start is the latest reset in the exports"
     );
     return 2;
   }
@@ -60,9 +65,14 @@ async function main(args: readonly string[]): Promise<number> {
   const history = historyOf(
     run.steps.map((s) => s.event),
     mapped,
-    { since: a.since, version, made: new Date().toISOString(), usernames }
+    { version, made: new Date().toISOString(), usernames }
   );
   writeFileSync(out.value, JSON.stringify(history));
+  console.error(
+    history.since === null
+      ? 'no reset of the game in the exports: every event kept, the state keeps its start'
+      : `the season's start, the latest reset in the exports: ${history.since}; every event before it left out`
+  );
   const kinds = new Map<string, number>();
   for (const e of history.events) kinds.set(e.type, (kinds.get(e.type) ?? 0) + 1);
   console.error(

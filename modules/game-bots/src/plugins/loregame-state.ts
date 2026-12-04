@@ -89,13 +89,22 @@
  *   the next start: the state starts empty and reduces the history and its own log together, each
  *   exported chat the export's within its span; the amended authors and the places' pictures of the
  *   state before are kept, and that state too, as `state-before-history`. Nothing is announced.
+ *   The season starts at the latest of the history's `since` (its latest reset), the start the
+ *   state before held and `season_start`; every event before it, of the history and of the log, is
+ *   dropped (#28), and the state is no longer `stale`.
+ * - **A reset of the game** (#28, docs/game-bots.md §6.1): `loregame.reset`, live or replayed, sets
+ *   `season.since` to its time (unless the state holds a later start) and `season.stale`, and
+ *   clears nothing. Seen live, the node tells the owner (`ctx.notify`) and stops (`ctx.stop`); at a
+ *   start with no history to take and the state stale, it does so again. A rebuild from exports
+ *   that include the reset recovers it, then the owner clears the stop.
  * - **Its events:** `loregame-state.banned` (a player's ban set or changed, with its end and
  *   whether they are the owner) and `loregame-state.unbanned` (ended: `lifted`, as the bot served
  *   them again, or `expired`), each for any player, from live news alone (not history).
  * - **Its config:** `pin`, by default `inventory.held` (how many items the owner holds) and
  *   `owner.as_of` (when it last changed), the line of its card; `season_start`, when the game's
- *   season began, which the players' high-water marks count from (#18, `season.since`); a
- *   sighting before it is never kept, and a read of the whole log applies it first (#25).
+ *   season began, which the players' high-water marks count from (#18, `season.since`), applied
+ *   only when later than the start the state holds (#28); a sighting before it is never kept, and
+ *   a read of the whole log applies it first (#25). It goes once a history has given the start.
  * - **Its queries' answers are kept until the state changes** (MegaBotTron1999's D227): the shell
  *   hands a query the live state and copies its answer, so each query that works one out keeps it
  *   by the state's identity and its input (`keptByState`, src/kept.ts). The reducer never changes
@@ -198,7 +207,7 @@ import {
   sightOf,
   wantsPicture,
 } from '#src/media.ts';
-import { LOREGAME_PARSER, REQUIREMENTS_EVENT } from '#src/plugins/loregame.ts';
+import { LOREGAME_PARSER, REQUIREMENTS_EVENT, RESET_EVENT } from '#src/plugins/loregame.ts';
 import { reachOf } from '#src/reach.ts';
 import { statsOf } from '#src/stats.ts';
 import { tripOf } from '#src/trips.ts';
@@ -987,6 +996,17 @@ const base = statePlugin<Kept>({
       if (discoveries === s.discoveries) return;
       store.write('state', { ...kept, state: { ...s, discoveries } });
     },
+    // 0.64.0 takes a reset of the game as the season's start (#28): the season is not stale, no
+    // reset having been seen yet.
+    (store: Store) => {
+      const kept = store.read<{ state?: Record<string, unknown> }>('state');
+      if (kept?.state === undefined) return;
+      const season = (kept.state['season'] ?? { since: null }) as Record<string, unknown>;
+      store.write('state', {
+        ...kept,
+        state: { ...kept.state, season: { ...season, stale: false } },
+      });
+    },
   ],
   queries: {
     discoveries: {
@@ -1265,7 +1285,7 @@ const config = (base.manifest.config as Config).extend({
     .refine((v) => !Number.isNaN(Date.parse(v)), 'not a date')
     .optional()
     .describe(
-      "When the game's current season began (a date, 2026-08-17, read as UTC midnight, or an ISO time): the players' high-water marks count only what was seen since. Set it at each reset of the game; none: everything counts"
+      "When the game's current season began (a date, 2026-08-17, read as UTC midnight, or an ISO time), applied only when later than the start the state holds (a reset seen, or a rebuild's): the players' high-water marks count only what was seen since. To be removed once a history from exports that include the reset has been taken; none: the state's own start"
     ),
 });
 
@@ -1374,6 +1394,29 @@ interface Photos {
   actions: { photo: FetchPhoto };
 }
 
+/** The season's start a kept state document holds (ISO), none if none. */
+function heldStartOf(doc: unknown): string | null {
+  const season = (doc as { state?: { season?: { since?: unknown } } } | undefined)?.state?.season;
+  const since = season?.since;
+  return typeof since === 'string' && !Number.isNaN(Date.parse(since)) ? since : null;
+}
+
+/** The latest of season starts (ISO), none if none is given. */
+function latestOf(...starts: (string | null)[]): string | null {
+  let out: string | null = null;
+  for (const s of starts)
+    if (s !== null && (out === null || Date.parse(s) > Date.parse(out)))
+      out = new Date(Date.parse(s)).toISOString();
+  return out;
+}
+
+/**
+ * What the owner is told of a reset seen (#28): when, that the state still holds the season before
+ * it, and how to recover.
+ */
+export const staleText = (at: string): string =>
+  `A reset of the game was seen at ${at}: the state still holds the season before it. To recover, backfill from exports that include the reset (tools/lore-history), then clear this node's stop.`;
+
 /** The history in a node's store (#21), if one fits; one that does not is left, with why. */
 function historyIn(ctx: PluginContext): History | undefined {
   const kept = ctx.store.read(HISTORY);
@@ -1406,7 +1449,10 @@ async function create(ctx: PluginContext): Promise<Instance> {
         if (pattern === LOREGAME_PARSER) deliver = handler;
         return ctx.bus.subscribe(pattern, (e, at) => {
           handler(e, at);
-          if (live) sight(e);
+          if (!live) return;
+          sight(e);
+          // A reset seen live, not played back, that left the state stale: stopped (#28).
+          if (e.type === RESET_EVENT && e['playback'] !== true) staleStop();
         });
       },
     },
@@ -1420,12 +1466,21 @@ async function create(ctx: PluginContext): Promise<Instance> {
     ctx.store.remove(STATE_DOC);
   }
   let merging = history;
+  const configStart = seasonStartOf(ctx.config as { season_start?: string });
   /**
-   * A read of the whole log (a fresh state, or one rebuilt): the season's start the owner set,
-   * first, so that no sighting before it is ever merged into one of this season's (#25).
+   * A rebuild's season start (#28): the latest of the history's (its latest reset), the one the
+   * state before held, and the config's. Every event before it, of the history and of the log, is
+   * dropped, so the state accumulates again from the reset.
    */
-  const seasonFirst = (cursor: LogCursor): LogTail['entries'] => {
-    const since = seasonStartOf(ctx.config as { season_start?: string });
+  const start =
+    history === undefined ? null : latestOf(history.since, heldStartOf(was), configStart);
+  /** How many events before the start a rebuild dropped, of the history and of the log. */
+  const dropped = { history: 0, log: 0 };
+  /**
+   * A read of the whole log (a fresh state, or one rebuilt): the season's start, first, so that no
+   * sighting before it is ever merged into one of this season's (#25).
+   */
+  const seasonFirst = (cursor: LogCursor, since: string | null): LogTail['entries'] => {
     if (since === null || Object.keys(cursor).length > 0) return [];
     const entry = { type: SEASON_EVENT, t: ctx.clock.now(), since };
     return [{ entry, at: undefined }] as unknown as LogTail['entries'];
@@ -1434,17 +1489,23 @@ async function create(ctx: PluginContext): Promise<Instance> {
     after: {
       value: (cursor: LogCursor, options?: { types?: readonly string[] }): LogTail => {
         const tail = ctx.events.after(cursor, options);
-        const first = seasonFirst(cursor);
-        if (merging === undefined)
+        if (merging === undefined) {
+          const first = seasonFirst(cursor, configStart);
           return first.length === 0 ? tail : { ...tail, entries: [...first, ...tail.entries] };
+        }
         const h = merging;
         merging = undefined;
+        const from = start === null ? Number.NEGATIVE_INFINITY : Date.parse(start);
+        const told = h.events.filter((e) => e.t >= from);
+        const logged = tail.entries.filter((e) => e.entry.t >= from);
+        dropped.history = h.events.length - told.length;
+        dropped.log = tail.entries.length - logged.length;
         // A history's event has no place in the log: the cursor stays the log's.
         return {
           ...tail,
           entries: [
-            ...first,
-            ...(mergeHistory(h, tail.entries, options?.types) as LogTail['entries']),
+            ...seasonFirst(cursor, start),
+            ...(mergeHistory({ ...h, events: told }, logged, options?.types) as LogTail['entries']),
           ],
         };
       },
@@ -1456,6 +1517,20 @@ async function create(ctx: PluginContext): Promise<Instance> {
   const reads = inner.interface?.state as Record<string, (input?: unknown) => unknown>;
   const places = (): LoreState['places'] =>
     (reads['get']?.({ path: 'places' }) ?? {}) as LoreState['places'];
+  /**
+   * The state stale, holding the season before a reset (#28): the owner told, the node stopped (the
+   * shell's safety stop, kept until the owner clears it), so it never runs mixing two seasons.
+   */
+  const staleStop = (): void => {
+    const season = reads['get']?.({ path: 'season' }) as LoreState['season'] | undefined;
+    if (season?.stale !== true || season.since === null) return;
+    const text = staleText(season.since);
+    ctx.log.warn(text);
+    ctx.notify(text);
+    ctx.stop(
+      `a reset of the game was seen at ${season.since}: the state holds the season before it`
+    );
+  };
 
   /** An entry for the entity `s` shows, handed to the state's reducer. */
   const give = (s: Sight, media: MediaEntry): void => {
@@ -1542,7 +1617,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
     for (const e of kept.events) deliver?.({ ...e, playback: true }, undefined);
     queueMicrotask(() => ctx.store.remove(HISTORY));
     ctx.log.info(
-      `${HISTORY} taken: ${h.events.length} event(s) of ${Object.keys(h.chats).length} chat(s), read by game-bots ${h.version} on ${h.made}; the state rebuilt from it and the log, ${kept.pictures} picture(s) and ${kept.amended} amended author(s) kept, the state before as ${BEFORE_HISTORY}`
+      `${HISTORY} taken: ${h.events.length} event(s) of ${Object.keys(h.chats).length} chat(s), read by game-bots ${h.version} on ${h.made}; the season from ${start ?? 'the first event'}, ${dropped.history} history event(s) and ${dropped.log} log event(s) before it dropped; the state rebuilt from it and the log, ${kept.pictures} picture(s) and ${kept.amended} amended author(s) kept, the state before as ${BEFORE_HISTORY}`
     );
   };
 
@@ -1704,10 +1779,13 @@ async function create(ctx: PluginContext): Promise<Instance> {
       seed();
       sightings();
       creationsSeed();
-      // The season's start the owner set, if the state holds another: every mark drawn again.
-      const since = seasonStartOf(ctx.config as { season_start?: string });
+      // The season's start the owner set, if later than the state's: every mark drawn again. An
+      // earlier one never moves the start back, a reset's included (#28).
       const held = (reads['get']?.({ path: 'season.since' }) ?? null) as string | null;
-      if (since !== held) deliver?.({ type: SEASON_EVENT, t: ctx.clock.now(), since }, undefined);
+      if (configStart !== null && (held === null || Date.parse(configStart) > Date.parse(held)))
+        deliver?.({ type: SEASON_EVENT, t: ctx.clock.now(), since: configStart }, undefined);
+      // No history to take, and the state holds the season before a reset: stopped again.
+      if (history === undefined) staleStop();
     },
     async stop() {
       live = false;
