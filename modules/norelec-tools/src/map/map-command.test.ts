@@ -65,6 +65,30 @@ describe('/map', () => {
     ]);
   });
 
+  it("keeps the picture's id from the sent message the shell answers with (D237)", async () => {
+    const m = fakeMap();
+    const handle = mapCommand({ map: m.map });
+    // MegaBotTron1999 0.1.114 resolves with the message's and the picture's ids, not the id alone.
+    const sent = { message: 'm-1', photo: 'photo-1' } as unknown as string;
+    await handle({ text: () => Promise.resolve(), photo: () => Promise.resolve(sent) });
+    const second = answer();
+    await handle(second.a);
+    expect(m.uploads).toEqual([['k1', 'photo-1']]);
+    expect(second.sent).toEqual(['photo-1']);
+  });
+
+  it.each([{ message: 'm-1' }, { message: 'm-1', photo: 7 }, null, 42])(
+    'keeps no file id from an answer without a picture id (%j)',
+    async (sent) => {
+      const m = fakeMap();
+      await mapCommand({ map: m.map })({
+        text: () => Promise.resolve(),
+        photo: () => Promise.resolve(sent as unknown as string),
+      });
+      expect(m.uploads).toEqual([]);
+    }
+  );
+
   it('keeps no file id when Telegram gives none', async () => {
     const m = fakeMap();
     await mapCommand({ map: m.map })({

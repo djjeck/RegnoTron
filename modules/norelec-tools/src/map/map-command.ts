@@ -23,7 +23,7 @@ export function mapCommand(deps: MapCommandDeps): (answer: Answer) => Promise<vo
     const photo = await deps.map.photo();
     if (photo === undefined) return answer.text(NOT_YET);
     const upload = async (): Promise<void> => {
-      const fileId = await answer.photo({ data: photo.png, mime: 'image/png' });
+      const fileId = pictureId(await answer.photo({ data: photo.png, mime: 'image/png' }));
       if (fileId !== undefined) deps.map.uploaded(photo.key, fileId);
     };
     if (photo.fileId === undefined) return upload();
@@ -34,4 +34,15 @@ export function mapCommand(deps: MapCommandDeps): (answer: Answer) => Promise<vo
       await upload();
     }
   };
+}
+
+/**
+ * The picture's id in what `answer.photo` resolves with: the id itself up to MegaBotTron1999
+ * 0.1.113, `{ message?, photo? }` (the sent message's id and the picture's) from 0.1.114 (its
+ * D237); anything else carries none.
+ */
+function pictureId(sent: unknown): string | undefined {
+  if (typeof sent === 'string') return sent;
+  if (typeof sent !== 'object' || sent === null || !('photo' in sent)) return undefined;
+  return typeof sent.photo === 'string' ? sent.photo : undefined;
 }
