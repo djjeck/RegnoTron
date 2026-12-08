@@ -126,6 +126,7 @@ describe('the loregame-state node', () => {
       'player',
       'stat',
       'profile',
+      'profilePicture',
       'bans',
       'inventory',
       'places',
@@ -588,7 +589,7 @@ describe("the bot's health, kept by 0.50.0", () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.50.1's migration (and those after it), which run again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 12 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 13 }));
     const migrated = await bootState(dir2);
     expect(migrated.read('health')).toMatchObject({
       state: 'up',
@@ -2215,7 +2216,7 @@ describe("a sighting before the season's start (#25)", () => {
     };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 7 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B3: { first: iso(T0 + 2 * H), last: iso(T0 + 2 * H) },
@@ -2242,7 +2243,7 @@ describe('the steps seen, kept by 0.57 by when last (#19)', () => {
     kept.state.players.bob.steps_seen = { B1: when };
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 9 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 10 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B1: { first: when, last: when },
@@ -2273,7 +2274,7 @@ describe('people, kept by 0.66 by both an id and a username (#17)', () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.67.0's migration, which runs again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
     const migrated = await bootState(dir2, { group: true, ids: true });
     expect(migrated.read('get', { path: 'owner.player' })).toEqual({ id: OWNER_ID });
     expect(migrated.read('get', { path: 'players.bob' })).toMatchObject({ turns: 1 });
@@ -3799,7 +3800,7 @@ describe('the guardians and their pictures (#31)', () => {
     delete kept.state.bestiary;
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
     const photo = (message: string, n: number) => ({
       chat: GROUP,
       message,
@@ -3824,6 +3825,148 @@ describe('the guardians and their pictures (#31)', () => {
     // Once: the marker is gone, and a start after it reads nothing again.
     expect(fs.readdirSync(docs).some((f) => f.startsWith('bestiary-backfill'))).toBe(false);
     await back.core.stop();
+  });
+});
+
+describe('the players’ profile pictures (#31)', () => {
+  const PROFILE = (player: string) =>
+    [
+      `👤 ${player}`,
+      '',
+      '👥 Nessuna azienda',
+      '',
+      'Livello 3 (233 ⚔️)',
+      '',
+      'Il Bene 😇',
+      'Episodio 10',
+      '50 ₭',
+    ].join('\n');
+  const iso = (t: number): string => new Date(t).toISOString();
+  const photo = (n: number) => ({ data: jpeg(n), mime: 'image/jpeg' });
+
+  it('keeps a player’s picture as each profile shows it, none included, by username or id', async () => {
+    const d = path.join(dir, 'profile-pictures');
+    const run = await bootState(d, { photos: true, ids: true });
+    // Bob's profile, asked in the group: a photo, his picture.
+    const asked = await run.group('alice', '/info bob', { own: true, senderId: OWNER_ID });
+    const first = await run.group('LoreGameBot', PROFILE('bob'), {
+      replyTo: asked,
+      photo: photo(21),
+    });
+    await run.fetched();
+    expect(run.of('loregame.profile').at(-1)).toMatchObject({
+      player: { username: 'bob' },
+      message: first,
+      media: 'photo',
+    });
+    const seen = {
+      id: mediaIdOf(jpeg(21)),
+      kind: 'image',
+      mime: 'image/jpeg',
+      width: 32,
+      height: 16,
+      source: { chat: GROUP, message: first, via: 'profile', at: iso(T0) },
+    };
+    expect(run.read('profilePicture', { player: 'bob' })).toEqual({
+      player: { username: 'bob' },
+      picture: seen,
+      as_of: iso(T0),
+      seen: iso(T0),
+      shown: true,
+      media: [seen],
+    });
+    expect(run.read('media', { id: mediaIdOf(jpeg(21)) })).toMatchObject({
+      ok: true,
+      media: { data: jpeg(21), mime: 'image/jpeg', width: 32, height: 16 },
+    });
+    // The same picture, later: one picture, seen later.
+    run.clock.advance(10 * MIN);
+    const again = await run.group('LoreGameBot', PROFILE('bob'), { photo: photo(21) });
+    await run.fetched();
+    expect(run.read('profilePicture', { player: 'BOB' })).toMatchObject({
+      picture: { id: mediaIdOf(jpeg(21)), source: { message: again } },
+      as_of: iso(T0 + 10 * MIN),
+      media: [{ source: { message: first } }],
+    });
+    // Removed: a profile without a picture, none as of it.
+    run.clock.advance(10 * MIN);
+    await run.group('LoreGameBot', PROFILE('bob'));
+    expect(run.read('profilePicture', { player: 'bob' })).toMatchObject({
+      picture: null,
+      as_of: iso(T0 + 20 * MIN),
+      seen: iso(T0 + 20 * MIN),
+      shown: false,
+      media: [{ id: mediaIdOf(jpeg(21)) }],
+    });
+    // A new one, kept beside the old; one the account cannot fetch, its profile seen alone.
+    run.clock.advance(10 * MIN);
+    await run.group('LoreGameBot', PROFILE('bob'), { photo: photo(22) });
+    await run.fetched();
+    expect(run.read('profilePicture', { player: 'bob' })).toMatchObject({
+      picture: { id: mediaIdOf(jpeg(22)) },
+      as_of: iso(T0 + 30 * MIN),
+      media: [{ id: mediaIdOf(jpeg(21)) }, { id: mediaIdOf(jpeg(22)) }],
+    });
+    run.clock.advance(10 * MIN);
+    await run.group('LoreGameBot', PROFILE('bob'), { photo: 'MESSAGE_ID_INVALID' });
+    await run.fetched();
+    expect(run.read('profilePicture', { player: 'bob' })).toMatchObject({
+      picture: { id: mediaIdOf(jpeg(22)) },
+      as_of: iso(T0 + 30 * MIN),
+      seen: iso(T0 + 40 * MIN),
+      shown: true,
+    });
+    // Bob seen by his id: his picture follows him there, read by either.
+    const turn = await run.group('bob', '/lore', { senderId: '2000' });
+    await run.group('LoreGameBot', gain('una pigna [B1]'), { replyTo: turn });
+    expect(run.read('profilePicture', { player: '2000' })).toMatchObject({
+      player: { id: '2000' },
+      picture: { id: mediaIdOf(jpeg(22)) },
+    });
+    expect(run.read('profilePicture', { player: 'bob' })).toMatchObject({ player: { id: '2000' } });
+    // Unnamed, the owner's: none before a profile of theirs; theirs, without a picture.
+    expect(run.read('profilePicture')).toBeNull();
+    expect(run.read('profilePicture', { player: 'nobody' })).toBeNull();
+    await run.owner('/me');
+    await run.bot(PROFILE('alice'));
+    expect(run.read('profilePicture')).toMatchObject({
+      player: { id: OWNER_ID },
+      picture: null,
+      shown: false,
+    });
+    await run.core.stop();
+  });
+
+  it('keeps the profile seen, no picture, without the photo edge', async () => {
+    const run = await bootState(path.join(dir, 'profile-no-edge'), { group: true });
+    await run.group('LoreGameBot', PROFILE('bob'), { media: { kind: 'photo' } });
+    await run.fetched();
+    expect(run.read('profilePicture', { player: 'bob' })).toMatchObject({
+      picture: null,
+      as_of: null,
+      seen: iso(T0),
+      shown: true,
+      media: [],
+    });
+    await run.core.stop();
+  });
+
+  it('adds none to the players of a state kept before 0.69.0', async () => {
+    const d = path.join(dir, 'profile-pictures-migration');
+    const run = await bootState(d, { group: true });
+    const bobs = await run.group('bob', '/lore');
+    await run.group('LoreGameBot', gain('un sasso [B1]'), { replyTo: bobs });
+    await run.core.stop();
+    const docs = path.join(d, 'data', 'instances', 'loregame-state');
+    const file = fs.readdirSync(docs).find((f) => f.startsWith('state')) as string;
+    const kept = JSON.parse(fs.readFileSync(path.join(docs, file), 'utf8'));
+    delete kept.state.players.bob.picture;
+    fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
+    const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    const again = await bootState(d, { group: true });
+    expect(again.read('get', { path: 'players.bob' })).toMatchObject({ turns: 1, picture: null });
+    await again.core.stop();
   });
 });
 
@@ -3973,7 +4116,7 @@ describe('who created what (#20)', () => {
     delete kept.state.creations;
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 8 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 9 }));
     const migrated = await bootState(d);
     expect(migrated.read('creations')).toEqual([]);
     // Not running: an amendment says so.
@@ -4230,7 +4373,7 @@ describe('a reset of the game (#28)', () => {
     kept.state.season = { since: '2026-11-06T00:00:00.000Z' };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
     const migrated = await bootState(d);
     expect(migrated.read('get', { path: 'season' })).toEqual({
       since: '2026-11-06T00:00:00.000Z',
@@ -4255,7 +4398,7 @@ describe('who discovered what (#22), kept by 0.60', () => {
     delete kept.state.discoveries;
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 7 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 8 }));
     const migrated = await bootState(d);
     // Added empty, then (0.63.0) each item an inventory holds found by its holder: the owner's.
     expect(migrated.read('discoveries')).toMatchObject([
@@ -4295,7 +4438,7 @@ describe('an item owned before, kept by 0.62 as found by a later drop', () => {
     };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
     const migrated = await bootState(d);
     expect(migrated.read('discovery', { kind: 'item', name: generatore })).toEqual({
       kind: 'item',
@@ -4546,7 +4689,7 @@ describe('a generator’s flow (#27)', () => {
       delete p['flow'];
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'owner.flow' })).toBeNull();
     expect(migrated.read('get', { path: 'players.bob.flow' })).toBeNull();
@@ -4663,7 +4806,7 @@ describe('the migration to 0.67.0: every player by reference', () => {
       })
     );
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
     const again = await bootState(d);
     await again.settle();
     expect(again.read('get', { path: 'owner.player' })).toEqual({ username: 'alice' });

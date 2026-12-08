@@ -110,6 +110,7 @@ import {
   type MediaEntry,
   mediaEntrySchema,
   mediaEventSchema,
+  profileShows,
   withMedia,
 } from '#src/media.ts';
 import {
@@ -163,6 +164,14 @@ import {
   USED_EVENT,
 } from '#src/plugins/loregame.ts';
 import { levelForXp, xpForLevel } from '#src/profile.ts';
+import {
+  laterPicture,
+  pictureSchema,
+  type ProfilePictureView,
+  profilePictureView,
+  withProfileMedia,
+  withProfileSeen,
+} from '#src/profile-picture.ts';
 import { loreRestMs, type Outcome } from '#src/replies.ts';
 import { SHOP, SHOP_MECHANICS, shopDayOf } from '#src/shop.ts';
 import { skillLevels } from '#src/skills.ts';
@@ -652,6 +661,7 @@ const player = z.object({
   flow: flowSchema.describe(
     "Their /genera… flow open, if one (#27; the owner's is the state's own `owner.flow`)"
   ),
+  picture: pictureSchema,
 });
 
 /** The level-ups kept per player, newest last. */
@@ -1016,6 +1026,7 @@ export function initialPlayer(at: string): Player {
     recipes: {},
     stats_drift: [],
     flow: null,
+    picture: null,
   };
 }
 
@@ -1531,6 +1542,19 @@ function playerAfterProfile(p: Player, e: BusEvent): Player {
     unread: d.unread,
   };
   const said = statsOf(profile, at);
+  // Its picture (#31): shown or not, when the event says (since 0.69.0, not an export's).
+  const shown = profileShows(e);
+  const chat = e['chat'];
+  const message = e['message'];
+  const picture =
+    shown === undefined
+      ? p.picture
+      : withProfileSeen(
+          p.picture,
+          at,
+          shown,
+          typeof chat === 'string' && typeof message === 'string' ? { chat, message } : null
+        );
   return {
     ...checked(p, said, e.t, at),
     as_of: at,
@@ -1538,6 +1562,7 @@ function playerAfterProfile(p: Player, e: BusEvent): Player {
     accumulo,
     profile,
     gear: learnt(p.gear, profile.equipment),
+    picture,
   };
 }
 
@@ -2585,7 +2610,8 @@ function refIn(e: BusEvent, field: string): PlayerRef | null {
  * The state with every record it keeps by `username` alone (any case) kept by `id` instead, now
  * that an event links the two (game-bots 0.67.0: the username swapped for the id): the player,
  * their ban, the day's purchases, their creations and discoveries, the companies' pages; their
- * entry by id wins if both were kept, with every step either was seen at.
+ * entry by id wins if both were kept, with every step either was seen at, and the profile picture
+ * either saw later.
  */
 function relink(s: LoreState, id: string, username: string): LoreState {
   if (username === '' || isId(username)) return s;
@@ -2604,7 +2630,13 @@ function relink(s: LoreState, id: string, username: string): LoreState {
       let steps_seen = kept.steps_seen;
       for (const [code, seen] of Object.entries(other.steps_seen))
         steps_seen = seenAt(steps_seen, code, seen.first, seen.last);
-      kept = { ...kept, steps_seen, high_water: highWaterOf(steps_seen, s.season.since) };
+      kept = {
+        ...kept,
+        steps_seen,
+        high_water: highWaterOf(steps_seen, s.season.since),
+        // Their profile picture as last seen by either (#31).
+        picture: laterPicture(kept.picture, other.picture),
+      };
     }
     next = { ...next, players: withKey(withoutKey(s.players, k), id, kept) };
   }
@@ -3324,6 +3356,17 @@ function reduceMedia(state: LoreState, e: BusEvent): LoreState {
     const bestiary = withGuardianMedia(state.bestiary, key, media);
     return bestiary === state.bestiary ? state : { ...state, bestiary };
   }
+  if (m.data.entity === 'player') {
+    // A player's profile picture (#31): theirs as the state keeps them now, the owner's included;
+    // none for a player it does not keep.
+    const k = (isOwner(state, key) ? ownerKey(state) : keyIn(state, key)) ?? undefined;
+    const p = k === undefined ? undefined : ownOf(state.players, k);
+    if (p === undefined || k === undefined) return state;
+    const picture = withProfileMedia(p.picture, media);
+    return picture === p.picture
+      ? state
+      : { ...state, players: withKey(state.players, k, { ...p, picture }) };
+  }
   const was = placeIn(state, { name, code: key });
   const next = withMedia(was.media, media);
   if (next.length === was.media.length) return state;
@@ -3332,7 +3375,8 @@ function reduceMedia(state: LoreState, e: BusEvent): LoreState {
 
 /** The entry of a picture kept, by its id, of whichever entity: none if no entity has it. */
 export function mediaEntryOf(s: LoreState, id: string): MediaEntry | undefined {
-  for (const p of [...Object.values(s.places), ...Object.values(s.bestiary)]) {
+  const pictured = Object.values(s.players).flatMap((p) => (p.picture === null ? [] : [p.picture]));
+  for (const p of [...Object.values(s.places), ...Object.values(s.bestiary), ...pictured]) {
     const found = p.media.find((m) => m.id === id);
     if (found !== undefined) return found;
   }
@@ -4406,6 +4450,18 @@ export function profileOf(s: LoreState, player?: string, stat?: string): unknown
     at = (at as Record<string, unknown>)[key];
   }
   return at ?? null;
+}
+
+/**
+ * A player's profile picture (#31, the owner's unless named, by id or username): as last seen, and
+ * when; none before a profile of theirs was seen since game-bots 0.69.0 (src/profile-picture.ts).
+ */
+export function profilePictureOf(s: LoreState, player?: string): ProfilePictureView | null {
+  const key = keyOfQuery(s, player);
+  const p = key === null ? null : playerOf(s, key);
+  if (key === null || p === null) return null;
+  const k = keyIn(s, key) ?? key;
+  return profilePictureView(refOfKey(k), p.picture);
 }
 
 /**

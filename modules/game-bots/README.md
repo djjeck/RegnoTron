@@ -16,7 +16,8 @@ The turns of the group's game bots, read on the turn plugins of `@megabottron199
 - `src/training.ts`: @LoreGameBot's training: the bot's answers to `/allenati` (`parseTraining`),
   whose they are (`TrainingWatch`) and its cooldown of a day (`TRAINING_MECHANICS`);
 - `src/profile.ts`: @LoreGameBot's profile, the answer to `/info` and `/me` (`parseProfile`), and
-  its levels' XP (`xpForLevel`, `levelForXp`);
+  its levels' XP (`xpForLevel`, `levelForXp`); `src/profile-picture.ts`: a player's profile picture
+  as the profiles show it (#31);
 - `src/skills.ts`: the `/abilita` menu (`parseSkillMenu`); `src/equipment.ts`: the answers to
   `/equipaggia` (`parseEquip`); `src/stats.ts`: a player's stats now, and their mismatches;
 - `src/answer-watch.ts`: whose answer a message of the bot's own is, in the group, where it replies
@@ -150,7 +151,8 @@ account; the account's own echo) waits for one answer.
 
 **Profiles.** Any profile of the bot's (`/info`, `/me`, `/info <username>`), in any chat, is
 published as `loregame.profile` for the player its first line names (docs/game-bots.md §5.5): every
-line read, one it cannot read kept in `unread`.
+line read, one it cannot read kept in `unread`; since 0.69.0 with its message's id (`message`) and
+what the message carries besides its text (`media`: `photo`, the player's profile picture, #31).
 
 **The inventory.** `/zaino` and `/i` are published as `loregame.inventory`, a page at a time: the
 first from the message, each turned from its edit (MegaBotTron1999's D144), with which page it is
@@ -402,7 +404,18 @@ migration to 0.68.0** adds it empty and leaves a mark (`bestiary-backfill` in it
 start reads the event log once for the fights and the guardians made in it (a guardian made before
 0.68.0 is given its confirmation by its player's flow closed at it, `loregame.flow`, since 0.66.0),
 then fetches the picture of each that has none, from its confirmation, else its latest fight, if the
-message is still there. A player's profile picture is not read (docs/game-bots.md §5.5).
+message is still there.
+
+It keeps **each player's profile picture** (`players.<key>.picture`, docs/game-bots.md §6.1, since
+0.69.0, #31; `src/profile-picture.ts`), as last seen in any profile of theirs the account reads (a
+profile is a photo of it): fetched through `photo` at each profile heard live that carries media,
+since a player may change it at any time, or **none, as of** a profile without one.
+`state.profilePicture({ player? })` reads it, the owner's unless named (a username or an id):
+`picture` (as last seen, for `state.media({ id })`; none if their latest profile showed none), when
+last seen so (`as_of`), the latest profile seen (`seen`, after `as_of` while its picture is not
+fetched) and whether it carried one (`shown`), and every picture kept (`media`). It sends nothing: a
+module that wants it fresh sends `/info <username>` itself, through its own chat-out edge, and the
+state sees the answer like any other. The migration to 0.69.0 adds it, none, to every player.
 
 It can be **rebuilt from the exports** (docs/game-bots.md §6.5, since 0.60.0): a history in its
 store (`history.json`, tools/lore-history: every event the parser reads in the exports, with each
@@ -411,11 +424,11 @@ state starts empty, and its catch-up reads the history with its whole log, per f
 one the log saw edited is the log's (an inventory's pages turned), one both read once the history's
 (the parser of the day) with the live account's people, the history adding what the log lacks (a
 gap, a message not read live, what came before the log); every amendment of an author and the
-places' and the guardians' pictures' entries of the state before are given back to it, and nothing
-is announced. Since 0.64.0 the season starts at the later of the history's `since` (the latest reset
-in the exports) and the start the state held, and every event before it, of the history and of the
-log, is dropped, the count logged. Run it again on fresh exports whenever there is more to backfill,
-or a parser that reads more.
+places', the guardians' and the profile pictures' entries of the state before are given back to it,
+and nothing is announced. Since 0.64.0 the season starts at the later of the history's `since` (the
+latest reset in the exports) and the start the state held, and every event before it, of the history
+and of the log, is dropped, the count logged. Run it again on fresh exports whenever there is more
+to backfill, or a parser that reads more.
 
 It survives restarts, resumes from its cursor in the event log, so each turn is applied once (those
 the parser published while it was down included), and announces each change as
@@ -432,16 +445,17 @@ have gained what the reply lost: it changes no count, and marks the inventory `u
 
 **Its queries are cheap to ask again** (since 0.62.1; MegaBotTron1999's D227, its plugin guide's
 rules 2.5 to 2.7): the shell runs a query on the live state and copies its answer, and each query
-that works its answer out (`reach`, `recipe`, `player`, `stat`, `profile`, `inventory`, `holders`,
-`creations`, `creation`, `bestiary`, `discoveries`, `discovery`, `mark`, `ban`, `market`,
-`marketHistory`, `investments`, `held`, `count`) keeps it by the state's identity and its input
-(`src/kept.ts`), until the state changes: its reducer returns a new state for a change and never
-changes the one it is handed, and no query changes it. A query that names a player by username
-(`player`, `mark`, `ban`, `stat`, `profile`, `inventory`, `investments`, `shop`, `recipe`, `trip`,
-`reach`, `creations`, `bestiary`, `discoveries`) is asked by the id the account's people directory
-gives it, at query time (since 0.67.0), unless the state still keeps that player by the username.
-Those that hand a section back as it is (`places`, `recipes`, `catalogue`, `shopSeen`, …) cost
-nothing to answer; `shop` and `trip`, which depend on the time asked, are worked out at each call.
+that works its answer out (`reach`, `recipe`, `player`, `stat`, `profile`, `profilePicture`,
+`inventory`, `holders`, `creations`, `creation`, `bestiary`, `discoveries`, `discovery`, `mark`,
+`ban`, `market`, `marketHistory`, `investments`, `held`, `count`) keeps it by the state's identity
+and its input (`src/kept.ts`), until the state changes: its reducer returns a new state for a change
+and never changes the one it is handed, and no query changes it. A query that names a player by
+username (`player`, `mark`, `ban`, `stat`, `profile`, `profilePicture`, `inventory`, `investments`,
+`shop`, `recipe`, `trip`, `reach`, `creations`, `bestiary`, `discoveries`) is asked by the id the
+account's people directory gives it, at query time (since 0.67.0), unless the state still keeps that
+player by the username. Those that hand a section back as it is (`places`, `recipes`, `catalogue`,
+`shopSeen`, …) cost nothing to answer; `shop` and `trip`, which depend on the time asked, are worked
+out at each call.
 
 | Interface                                                                        | Answers                                                                                                                                                                                            |
 | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -451,7 +465,7 @@ nothing to answer; `shop` and `trip`, which depend on the time asked, are worked
 | `state.held()`                                                                   | Every item held, with its count                                                                                                                                                                    |
 | `state.inventory({ player? })`                                                   | A player's inventory (the owner's unless named), and when it was listed whole                                                                                                                      |
 | `state.places()`                                                                 | The game's places: what entering each takes, where one can go from it, their pictures (`media`)                                                                                                    |
-| `state.media({ id })`                                                            | A picture's (a place's, a guardian's) bytes, by its id (`sha256:<hex>`): `{ ok, media: { data, mime, width?, height? } \| null }` or `{ ok: false, error }`                                        |
+| `state.media({ id })`                                                            | A picture's (a place's, a guardian's, a profile's) bytes, by its id (`sha256:<hex>`): `{ ok, media: { data, mime, width?, height? } \| null }` or `{ ok: false, error }`                           |
 | `state.guardians()`                                                              | The places a guardian has been made at (by anyone), or not, as last told                                                                                                                           |
 | `state.market()`                                                                 | The market now: the companies there are, by id, each its name and latest value; the updates' interval, the next due, those missed                                                                  |
 | `state.marketHistory({ company?, since?, until?, gone? })`                       | Each company's values through time, by id: those there are (those gone too with `gone`; one by its id or any name it had), oldest first                                                            |
@@ -471,6 +485,7 @@ nothing to answer; `shop` and `trip`, which depend on the time asked, are worked
 | `state.accumulo()`                                                               | The owner's accumulo: the count, the bot's word, the drift                                                                                                                                         |
 | `state.player({ name })`                                                         | A player by username or id: level, turns, rest, accumulo, training, XP                                                                                                                             |
 | `state.profile({ player?, stat? })`                                              | A player's last profile (the owner's unless named), or one stat by dotted path                                                                                                                     |
+| `state.profilePicture({ player? })`                                              | A player's profile picture (the owner's unless named, username or id): `{ player, picture, as_of, seen, shown, media }`, `picture` as last seen (none: shown none); none before a profile          |
 | `state.stat({ player?, stat })`                                                  | A player's stat now (`xp`, `coins`, `location.code`, …): `{ value, exact, as_of }`                                                                                                                 |
 | `state.ready()`                                                                  | Each of the bot's commands' readiness, for a shell player (D141)                                                                                                                                   |
 | `state.commands()`                                                               | The bot's commands with their aliases and mechanics                                                                                                                                                |

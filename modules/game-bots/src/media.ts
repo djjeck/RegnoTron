@@ -6,7 +6,9 @@
  * A picture is fetched once, at its entity's first sight heard live, through the account's `photo`
  * action (D151): a place's from its creation card (a season's generator outcome), else an arrival
  * or a `/v`; a guardian's (#31) from its creation's confirmation (a photo of it), else a turn that
- * fought it (a turn's answer shows the enemy met, not its story, §5). Pure logic here: the schema of an entry, its id from its bytes, the file it is kept in,
+ * fought it (a turn's answer shows the enemy met, not its story, §5). A player's profile picture
+ * (#31) is fetched at each profile of theirs heard live with one, since a player may change it at
+ * any time. Pure logic here: the schema of an entry, its id from its bytes, the file it is kept in,
  * whether an entity still wants a picture, and which parser event is a sight of which entity. The
  * fetching is the plugin's (src/plugins/loregame-state.ts).
  *
@@ -16,10 +18,12 @@
 import { type BusEvent } from '@megabottron1999/core';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { keyOfRef, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 import {
   GENERATED_EVENT,
   LOREGAME_PARSER,
   PLAYER_TURN_EVENT,
+  PROFILE_EVENT,
   TRAVEL_EVENT,
 } from '#src/plugins/loregame.ts';
 
@@ -32,9 +36,17 @@ export const MEDIA_EVENT = `${LOREGAME_PARSER}.media`;
 /**
  * Where a picture was seen: a creation card (a season's or a story's generator outcome), an
  * arrival, a turn's answer (a guardian's, fought), a `/v`; a guardian's creation's confirmation
- * (#31); or the exports (tools/media-seed).
+ * (#31); a player's profile (#31); or the exports (tools/media-seed).
  */
-export const MEDIA_VIA = ['creation', 'arrival', 'turn', 'v', 'export', 'confirmation'] as const;
+export const MEDIA_VIA = [
+  'creation',
+  'arrival',
+  'turn',
+  'v',
+  'export',
+  'confirmation',
+  'profile',
+] as const;
 export type MediaVia = (typeof MEDIA_VIA)[number];
 
 export const mediaSourceSchema = z.object({
@@ -113,11 +125,14 @@ export function withMedia(media: readonly MediaEntry[], entry: MediaEntry): Medi
   return [...media.slice(0, i), entry, ...media.slice(i)];
 }
 
-/** The entities the state keeps pictures of: the places, and the guardians (#31). */
-export const MEDIA_ENTITIES = ['place', 'guardian'] as const;
+/** The entities the state keeps pictures of: the places, the guardians and the players (#31). */
+export const MEDIA_ENTITIES = ['place', 'guardian', 'player'] as const;
 export type MediaEntity = (typeof MEDIA_ENTITIES)[number];
 
-/** An entity whose picture an event shows: a place, by its code; a guardian, by its exact name. */
+/**
+ * An entity whose picture an event shows: a place, by its code; a guardian, by its exact name; a
+ * player, by the key of their reference (their id, else their username).
+ */
 export interface Sight {
   entity: MediaEntity;
   key: string;
@@ -143,6 +158,25 @@ const generatedSight = z.looseObject({
   confirmation: z.string().nullable().optional(),
 });
 
+/** A profile (§5.5) as a sight of its player's picture: its message, and what it carries. */
+export const profileSight = z.looseObject({
+  chat: z.string(),
+  player: playerRefSchema,
+  message: z.string().nullable().optional(),
+  media: z.string().nullable().optional(),
+});
+
+/**
+ * Whether a profile event showed its player's picture (#31): `true`, its message carried media (a
+ * photo, the picture); `false`, nothing; none when the event does not say (one before game-bots
+ * 0.69.0, or an export's, whose messages tell no media).
+ */
+export function profileShows(e: BusEvent): boolean | undefined {
+  const media = e['media'];
+  if (media === undefined) return undefined;
+  return media !== null;
+}
+
 const fightSight = z.looseObject({
   chat: z.string(),
   outcome: z.looseObject({
@@ -156,10 +190,26 @@ const fightSight = z.looseObject({
  * place (their answers are a photo of it), and a season made (its creation card); a guardian made
  * (its confirmation, a photo of it with the picture its player gave), and the guardian a turn
  * fought (#31: a turn's answer is a photo of the enemy met, not of its story nor its place [M]).
- * A turn that met no enemy shows its story, which the state does not keep.
+ * A turn that met no enemy shows its story, which the state does not keep. A profile that carries
+ * media shows its player's picture (#31, §5.5).
  */
 export function sightOf(e: BusEvent): Sight | undefined {
   const at = new Date(e.t).toISOString();
+  if (e.type === PROFILE_EVENT) {
+    const p = profileSight.safeParse(e);
+    if (!p.success || profileShows(e) !== true || typeof p.data.message !== 'string') return;
+    const player = p.data.player as PlayerRef;
+    const key = keyOfRef(player);
+    return {
+      entity: 'player',
+      key,
+      name: key,
+      chat: p.data.chat,
+      message: p.data.message,
+      via: 'profile',
+      at,
+    };
+  }
   if (e.type === PLAYER_TURN_EVENT) {
     const f = fightSight.safeParse(e);
     const enemy = f.success ? f.data.outcome.fight?.enemy : undefined;

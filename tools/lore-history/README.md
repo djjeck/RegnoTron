@@ -10,7 +10,9 @@ last version alone), and who sent a message is the live account's where the log 
 it again, on fresh exports, whenever there is more to backfill. A generator's flow (`loregame.flow`,
 docs/game-bots.md §5.13) is left out (since game-bots 0.66.0): it is the live parser's, which keeps
 those it follows, and one the exports left open would hold the owner's commands with nothing to lift
-it; the state takes the flows from its live log alone.
+it; the state takes the flows from its live log alone. A profile's `media` (its player's picture,
+since game-bots 0.69.0, docs/game-bots.md §5.5) is left out too: an exported message tells no media,
+so the state reads it as not told, and takes the log's where both read the profile.
 
 ```sh
 npm run lore-history -- <export folder>… --owner "<your display name>" --username <your username> \

@@ -13,6 +13,7 @@ import {
   fakeConnectorPlugin,
   GraphFile,
   type Heard,
+  type InboundMedia,
   type Instance,
   type Media,
   type Plugin,
@@ -157,7 +158,8 @@ export async function bootState(
   };
   /**
    * A message in the group: from `sender`, replying to `replyTo`; the bot's, if `sender` is its;
-   * with `photo`, the photo the account fetches for it (a why: refused).
+   * with `photo`, a photo (its text the caption), the one the account fetches for it (a why:
+   * refused); `media`, what it carries besides its text otherwise.
    */
   const group = async (
     senderUsername: string,
@@ -168,12 +170,22 @@ export async function bootState(
       buttons?: string[][];
       photo?: Media | string;
       senderId?: string;
+      media?: InboundMedia;
     } = {}
   ): Promise<string> => {
     const id = String(n++);
     const { photo, ...heard } = m;
     if (photo !== undefined) account.givePhoto(GROUP, id, photo);
-    account.hear({ chat: GROUP, senderUsername, time: clock.now(), id, text, ...heard });
+    const media = heard.media ?? (photo === undefined ? undefined : { kind: 'photo' as const });
+    account.hear({
+      chat: GROUP,
+      senderUsername,
+      time: clock.now(),
+      id,
+      text,
+      ...heard,
+      ...(media === undefined ? {} : { media }),
+    });
     await settle();
     return id;
   };

@@ -15,7 +15,7 @@
 import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { type History, HISTORY_FORMAT } from '@regnotron/game-bots/history.ts';
 import { type PlayerRef } from '@regnotron/game-bots/player-ref.ts';
-import { FLOW_EVENT, RESET_EVENT } from '@regnotron/game-bots/plugins/loregame.ts';
+import { FLOW_EVENT, PROFILE_EVENT, RESET_EVENT } from '@regnotron/game-bots/plugins/loregame.ts';
 
 /** The parser's events, as the replay recorded them. */
 const PARSER = /^loregame\./u;
@@ -27,6 +27,17 @@ const PARSER = /^loregame\./u;
  * it; the live log alone tells the state the flows.
  */
 const historical = (e: BusEvent): boolean => PARSER.test(e.type) && e.type !== FLOW_EVENT;
+
+/**
+ * `e` without what its message carried besides its text where the exports cannot tell it: a
+ * profile's `media` (its player's picture, #31), which an export's message never says, so that the
+ * state reads it as not told rather than as none (the log's, where it read the same message).
+ */
+function untold(e: BusEvent): BusEvent {
+  if (e.type !== PROFILE_EVENT || !Object.hasOwn(e, 'media')) return e;
+  const { media: _, ...rest } = e;
+  return rest as BusEvent;
+}
 
 /**
  * The season's start in `events` (#28): the latest reset of the game the parser read
@@ -75,7 +86,7 @@ export function historyOf(
     chats,
     events: events
       .filter((e) => historical(e) && kept(e.t))
-      .map(({ instance: _, ...e }) => withRefs(e as BusEvent, ids)),
+      .map(({ instance: _, ...e }) => withRefs(untold(e as BusEvent), ids)),
   };
 }
 

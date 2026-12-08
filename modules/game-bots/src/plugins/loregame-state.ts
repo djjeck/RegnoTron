@@ -90,6 +90,11 @@
  *   author? })` reads them, each with its author (its creation's) and latest picture. Added, empty,
  *   by the migration to 0.68.0, which leaves `bestiary-backfill`: the next start reads the log
  *   once for them, and fetches the pictures they lack.
+ * - **Profile pictures** (#31, docs/game-bots.md §6.1, src/profile-picture.ts): each player's
+ *   `picture`, as the profiles the account reads show it (a profile is a photo, its picture the
+ *   player's): fetched through `photo` at each profile heard live that carries one, or none as of a
+ *   profile without one. `state.profilePicture({ player? })` reads it. Added, none known, by the
+ *   migration to 0.69.0.
  * - **A rebuild from exports** (#21, docs/game-bots.md §6.5, src/history.ts): a history in its store
  *   (`history`, tools/lore-history: every parser event a replay of the exports gave) is taken at
  *   the next start: the state starts empty and reduces the history and its own log together, each
@@ -219,6 +224,7 @@ import {
   type Player,
   playerOf,
   profileOf,
+  profilePictureOf,
   recipeOf,
   recipesOf,
   reduce,
@@ -372,6 +378,22 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     output: z.unknown(),
     run: keptByState((s: LoreState, input: { player?: string; stat?: string }) =>
       profileOf(s, input.player, input.stat)
+    ),
+  },
+  profilePicture: {
+    help: "A player's profile picture (#31), the owner's unless named (username or id), as their profiles show it: `picture`, as last seen (its id, for `media({ id })`; none if their latest profile showed none, or none was fetched), and `as_of`, when last seen so; `seen`, when a profile of theirs was last seen, and `shown`, whether it carried one (`seen` after `as_of`: its picture not fetched yet, or not fetchable); every picture kept (`media`). None before a profile of theirs was seen",
+    input: z.object({ player: z.string().optional() }),
+    output: z
+      .looseObject({
+        player: playerRefSchema.nullable(),
+        picture: mediaEntrySchema.nullable(),
+        as_of: z.string().nullable(),
+        seen: z.string(),
+        shown: z.boolean(),
+      })
+      .nullable(),
+    run: keptByState((s: LoreState, input: { player?: string }) =>
+      profilePictureOf(s, input.player)
     ),
   },
   bans: {
@@ -535,6 +557,7 @@ const BY_PLAYER: Readonly<Record<string, string>> = {
   mark: 'name',
   player: 'name',
   profile: 'player',
+  profilePicture: 'player',
   reach: 'player',
   recipe: 'player',
   shop: 'player',
@@ -1540,6 +1563,24 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
         });
         store.write(BESTIARY_BACKFILL, { from: 'the migration to game-bots 0.68.0' });
       },
+      // 0.69.0 keeps each player's profile picture (#31): none known, until a profile of theirs.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>(STATE_DOC);
+        if (kept?.state === undefined) return;
+        const players = (kept.state['players'] ?? {}) as Record<string, Record<string, unknown>>;
+        store.write(STATE_DOC, {
+          ...kept,
+          state: {
+            ...kept.state,
+            players: Object.fromEntries(
+              Object.entries(players).map(([key, p]) => [
+                key,
+                { ...p, picture: p['picture'] ?? null },
+              ])
+            ),
+          },
+        });
+      },
     ],
     queries: resolving(QUERIES, people),
   };
@@ -1826,7 +1867,9 @@ async function create(ctx: PluginContext): Promise<Instance> {
   const places = (): LoreState['places'] =>
     (reads['get']?.({ path: 'places' }) ?? {}) as LoreState['places'];
   const bestiary = (): Bestiary => (reads['get']?.({ path: 'bestiary' }) ?? {}) as Bestiary;
-  /** The pictures kept of the entity `s` shows. */
+  const players = (): LoreState['players'] =>
+    (reads['get']?.({ path: 'players' }) ?? {}) as LoreState['players'];
+  /** The pictures kept of the place or guardian `s` shows. */
   const mediaKept = (s: Sight): MediaEntry[] => {
     const all: Record<string, { media: MediaEntry[] }> =
       s.entity === 'place' ? places() : bestiary();
@@ -1910,8 +1953,20 @@ async function create(ctx: PluginContext): Promise<Instance> {
     const s = sightOf(e);
     if (s !== undefined) want(s);
   };
-  /** The picture `s` shows, fetched if its entity still wants one. */
+  /**
+   * The picture `s` shows, fetched if its entity still wants one; a player's (#31) at each profile
+   * of theirs that carries one, since they may change it at any time. A player's not fetched is
+   * kept as nothing: their record tells the profile seen, and when its picture was last fetched.
+   */
   const want = (s: Sight): void => {
+    if (s.entity === 'player') {
+      const tag = `player:${s.key}:${s.chat}/${s.message}`;
+      const photo = ctx.useOptional<Photos>(PHOTO_INPUT);
+      if (fetching.has(tag) || photo === undefined) return;
+      fetching.add(tag);
+      queue = queue.then(() => fetch(s, photo, false)).finally(() => fetching.delete(tag));
+      return;
+    }
     const tag = `${s.entity}:${s.key}`;
     if (fetching.has(tag)) return;
     const media = mediaKept(s);
@@ -2096,7 +2151,10 @@ async function create(ctx: PluginContext): Promise<Instance> {
       const kept = ctx.store.files.read(file);
       if (kept === undefined) return { ok: true, media: null };
       const data = new Uint8Array(kept.buffer, kept.byteOffset, kept.byteLength);
-      const entry = mediaEntryOf({ places: places(), bestiary: bestiary() } as LoreState, input.id);
+      const entry = mediaEntryOf(
+        { places: places(), bestiary: bestiary(), players: players() } as LoreState,
+        input.id
+      );
       const size = imageSize(data);
       const width = entry?.width ?? size?.width;
       const height = entry?.height ?? size?.height;
@@ -2150,7 +2208,7 @@ export const loregameStatePlugin: Plugin = {
         type: 'interface',
         members: ['actions.photo'],
         optional: true,
-        help: "The account's photos (telegram-user, D151): each picture of a place or a guardian fetched once, at its first sight; without it, where it was seen, no bytes",
+        help: "The account's photos (telegram-user, D151): each picture of a place or a guardian fetched once, at its first sight, and a player's profile picture at each profile of theirs heard; without it, where a place or guardian was seen, no bytes",
       },
     },
     interface: {
@@ -2158,7 +2216,7 @@ export const loregameStatePlugin: Plugin = {
       state: {
         ...base.manifest.interface?.state,
         media: {
-          help: "A picture's bytes, by its id (sha256:<hex>, as the places' and the guardians' `media` give it): its data, type and size; none if not kept",
+          help: "A picture's bytes, by its id (sha256:<hex>, as the places', the guardians' and the profile pictures' `media` give it): its data, type and size; none if not kept",
           input: z.object({ id: z.string() }),
           output: mediaResultSchema,
         },

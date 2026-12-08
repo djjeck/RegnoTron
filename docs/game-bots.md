@@ -1,6 +1,6 @@
 # The game bots RegnoTron reads
 
-Documented as of 7 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
+Documented as of 8 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
 has other game bots, each with its own game played one turn at a time. RegnoTron reads the turns of
 two of them, @LoreGameBot and @EpicLorelecBot, in `modules/game-bots/`: their reply grammars
 (`src/replies.ts`) and their parser plugins in `src/plugins/`. @InventoryBot's parser, the plugin
@@ -326,14 +326,19 @@ lines are read by what they say, not where they stand (the season before had the
 `👤 Configurazioni giocatore` (the settings) also starts with 👤, and is not a profile. What each
 skill does, the `/abilita` menu says (§5.6).
 
-**The profile is a photo** [M: both profiles in the account's raw log of 7–8 Dec 2026, 8 hours], its
-caption the lines above: the player's profile picture, which a player may change at any time
-[owner]. The parser reads the caption alone; the picture is not read, nor kept (#31 asks for it on
-demand, open: §6.7).
+**The profile is a photo** [M: both profiles in the account's raw log of 8 Dec 2026, 8 hours deep,
+each a reply to the owner's `/info` in private: a photo, the lines above its caption, which the
+connector gives as the message's text], its picture the player's profile picture, which a player may
+change at any time [owner]. The parser reads the caption, and tells what the message carried; the
+state keeps the picture (§6.1, since game-bots 0.69.0, #31). Whether a profile can come without a
+picture (a player who has none) is not seen yet [?]: the state records one so as none.
 
 **`loregame.profile`** carries every profile the parser reads (`player`, `owner`, and each line's
 value: `company`, `level`, `xp`, `progress`, `alignment`, `episode`, `recipes`, `coins`,
-`obsession`, `equipment`, `skills`, `effects`, `titles`, `location`, `unread`).
+`obsession`, `equipment`, `skills`, `effects`, `titles`, `location`, `unread`), and since game-bots
+0.69.0 its message's id (`message`) and what the message carries besides its text, as the connector
+says (`media`: `photo`, the picture; none, nothing). The events logged before 0.69.0 carry neither
+[M: 150 in the live log, 18 Nov–8 Dec 2026].
 
 ### 5.6 The skills menu
 
@@ -1328,6 +1333,23 @@ training answer as it does the owner's (§5.2, §5.3, §5.4). Per player:
   its own (`profile`: `level`, `xp`, `coins`, `skills`, `equipment`, …), the effects with when they
   end; it sets their level. `state.profile({ player?, stat? })` answers it whole, or one stat by its
   dotted path (`skills.Stoccaggio`, `equipment.weapon.level`), the owner's unless named;
+- **their profile picture** (`picture`, since game-bots 0.69.0, #31, `src/profile-picture.ts`), as
+  last seen in any profile of theirs the account reads (`/me`, `/info`, `/info <username>`, in any
+  chat; a profile is a photo of it, §5.5). Each profile tells it as of its time: one that carries
+  media has its picture fetched through `photo`, live, as the places' are (§6.2), every time, since
+  a player may change it whenever they like; one without records **none, as of its time**, so a
+  picture since removed is known. The record: the latest profile seen (`seen`), whether it carried a
+  picture (`shown`) and its message (`message`); the picture as last seen (`current`, an entry of
+  §6.2, or none) and when (`as_of`: the latest profile it was fetched from, or seen without one);
+  and every picture kept (`media`, newest last, the same picture seen again one entry). A fetch that
+  fails, or none without the `photo` edge, leaves `current` as it was, older than `seen`. **Read:**
+  `state.profilePicture({ player? })`, the owner's unless named (a username in any case, or an id):
+  `{ player, picture, as_of, seen, shown, media }`, `picture` the entry whose bytes
+  `state.media({ id })` gives (none: their latest profile showed none, or none was fetched yet);
+  none before a profile of theirs was seen since 0.69.0. Nothing here sends a command: a module that
+  wants it fresh sends `/info <username>` itself, through its own chat-out edge (the owner's
+  account, in its private chat with the bot), and the state sees the answer like any other. The
+  migration to 0.69.0 adds it, none, to every player kept;
 - **their stats now** (`stats`): the last profile's, each moved by the commands the parser reads
   since, with whether it is still `exact` and when it changed (`as_of`). A turn moves `xp` (§5.4),
   `episode` (one more) and `location` (its place: the profile's location was the last turn's place
@@ -1434,9 +1456,10 @@ faction's player at `N1` with a ticket is at step 1.
 The game shows a picture with much of what the state keeps: a place's creation card, an arrival and
 a `/v` are a photo of the place (§5.9); a turn's answer is its story's, or the enemy met's, a
 guardian (§5); a story's creation card its story's, a guardian's confirmation its guardian's
-(§5.13). The state keeps **each place's pictures** (`media` in `places`, newest last) and, since
-game-bots 0.68.0, **each guardian's** (`media` in `bestiary`, §6.7), so that a plugin wanting one
-asks the state, not Telegram:
+(§5.13); a profile its player's profile picture (§5.5). The state keeps **each place's pictures**
+(`media` in `places`, newest last), since game-bots 0.68.0 **each guardian's** (`media` in
+`bestiary`, §6.7), and since 0.69.0 **each player's profile pictures** (`picture.media` in
+`players`, §6.1), so that a plugin wanting one asks the state, not Telegram:
 
 - **Fetched once, at first sight, live:** when the state applies an event that shows a place still
   wanting a picture (none kept, nor a message found to hold another kind of media) — its creation
@@ -1447,14 +1470,17 @@ asks the state, not Telegram:
   log at a start fetches nothing. A place pictured is not fetched again, so a picture changed later
   is seen only in a seed. A guardian's the same way (§6.7): its confirmation (`loregame.generated`'s
   `confirmation`), else a turn that fought it (`loregame.playerTurn`'s `answer`); its backfill
-  (§6.7) is the one fetch a start makes.
+  (§6.7) is the one fetch a start makes. A player's profile picture is the exception: fetched at
+  each profile of theirs heard live that carries media (`loregame.profile`'s `message`), since it
+  may change at any time (§6.1).
 - **An entry** is `{ id, kind, mime?, width?, height?, source: { chat, message, via, at } }`: `id`
   `sha256:<hex>` of the bytes; `kind` `image` (kept), `other` (the message holds no photo: another
   kind of media, its source alone), or `unknown` (not fetched: no `photo` edge, or the fetch failed;
   tried again at the next sight); `via` `creation`, `arrival`, `v`, `export` (a seed), `turn` (a
-  guardian's, fought) or `confirmation` (a guardian's, made). Without the edge, the first sight's
-  source is kept, no bytes. A picture that changes is a new entry, the old kept; the same picture
-  seen again is one.
+  guardian's, fought), `confirmation` (a guardian's, made) or `profile` (a player's). Without the
+  edge, a place's or a guardian's first sight's source is kept, no bytes (a player's profile seen is
+  in their record, §6.1). A picture that changes is a new entry, the old kept; the same picture seen
+  again is one.
 - **The bytes** are the state node's files (D149), `sha256-<hex>`, one per picture whatever the
   places showing it; never in `state.json`. `state.media({ id })` answers them as the core's
   `MediaResult` (D153), `{ ok: true, media: { data, mime, width?, height? } | null }` or
@@ -1635,8 +1661,12 @@ that reads more reaches the past too.
 - **Kept across it**, from the state before, what no message tells: every amendment of a creation's
   author, in order, each at its own time (a creation an amendment added, added again by its first
   author; each found by its kind and name or story text, the id the rebuild gives it being the
-  export's); and the places' pictures' entries (the files stay in the store). Handed to the reducer
-  as history: nothing is announced, and no picture is fetched.
+  export's); and the pictures' entries, the places', the guardians' and the players' profile
+  pictures' (the files stay in the store). Handed to the reducer as history: nothing is announced,
+  and no picture is fetched.
+- **A profile's media** (§5.5, since 0.69.0) is never an export's: an exported message tells no
+  media, so tools/lore-history leaves a profile's `media` out (not told, rather than none), and a
+  profile both read is given the log's.
 - **Nothing is announced** of the rebuild but one `loregame-state.changed`, the catch-up's: history,
   not news (MegaBotTron1999's D83).
 - **The same exports give the same state:** a rebuild is a function of the history, the log and the
@@ -1742,7 +1772,6 @@ characters with their pictures and their authors.
   confirmation, 24 a fight); the other 5, and the guardians the creations name made before the log
   and never fought since, get theirs at their next fight. Whether a guardian's outcome is a photo is
   not known [?] (§5.13), so it is not fetched.
-- **A player's profile picture on demand** (#31's last part: send `/info <username>` and read the
-  answer's photo) is not built: nothing here sends a command (RegnoTron's rule), and the shell's
-  `player` sends only the commands of its checklist, with no argument and no request of another
-  node's. It waits on the owner's decision of where that send belongs.
+- **A player's profile picture** (#31's last part, as the owner redefined it) is not sent for: the
+  state keeps each player's as their profiles show it, and a module that wants it fresh sends
+  `/info <username>` itself, through its own chat-out edge (§6.1).

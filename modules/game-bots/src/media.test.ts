@@ -6,11 +6,17 @@ import {
   type MediaEntry,
   mediaFileOf,
   mediaIdOf,
+  profileShows,
   sightOf,
   wantsPicture,
   withMedia,
 } from '#src/media.ts';
-import { GENERATED_EVENT, PLAYER_TURN_EVENT, TRAVEL_EVENT } from '#src/plugins/loregame.ts';
+import {
+  GENERATED_EVENT,
+  PLAYER_TURN_EVENT,
+  PROFILE_EVENT,
+  TRAVEL_EVENT,
+} from '#src/plugins/loregame.ts';
 
 const T = Date.parse('2026-11-06T12:00:00Z');
 const at = (min: number): string => new Date(T + min * 60_000).toISOString();
@@ -137,6 +143,30 @@ describe('a sight', () => {
     expect(sightOf(ev(PLAYER_TURN_EVENT, { ...turn, outcome: { kind: 'gain' } }))).toBeUndefined();
     expect(sightOf(ev(PLAYER_TURN_EVENT, { ...turn, answer: null }))).toBeUndefined();
   });
+
+  it('is a player’s profile picture, a profile that carries media (#31)', () => {
+    const profile = { chat: 'g', player: { id: '2000' }, message: '5', media: 'photo' };
+    expect(sightOf(ev(PROFILE_EVENT, profile))).toEqual({
+      entity: 'player',
+      key: '2000',
+      name: '2000',
+      chat: 'g',
+      message: '5',
+      via: 'profile',
+      at: at(0),
+    });
+    expect(sightOf(ev(PROFILE_EVENT, { ...profile, player: { username: 'bob' } }))).toMatchObject({
+      key: 'bob',
+    });
+    // Without media, with none told (before 0.69.0, an export's), or no message id: nothing.
+    expect(sightOf(ev(PROFILE_EVENT, { ...profile, media: null }))).toBeUndefined();
+    expect(sightOf(ev(PROFILE_EVENT, { ...profile, media: undefined }))).toBeUndefined();
+    expect(sightOf(ev(PROFILE_EVENT, { ...profile, message: null }))).toBeUndefined();
+    expect(sightOf(ev(PROFILE_EVENT, { ...profile, player: 'bob' }))).toBeUndefined();
+    expect(profileShows(ev(PROFILE_EVENT, profile))).toBe(true);
+    expect(profileShows(ev(PROFILE_EVENT, { ...profile, media: null }))).toBe(false);
+    expect(profileShows(ev(PROFILE_EVENT, { chat: 'g' }))).toBeUndefined();
+  });
 });
 
 describe('the reducer of a picture', () => {
@@ -166,6 +196,49 @@ describe('the reducer of a picture', () => {
     expect(next.bestiary['Gino 🐸']).toMatchObject({ level: null, media: [media] });
     expect(next.places).toBe(s.places);
     expect(reduce(next, { ...event, media })).toBe(next);
+  });
+
+  it('adds a player’s profile picture to the player kept, by their key, the owner’s too (#31)', () => {
+    const profile = (player: Record<string, string>, owner: boolean, media: string | null) => ({
+      type: PROFILE_EVENT,
+      t: T,
+      chat: 'g',
+      player,
+      owner,
+      company: null,
+      level: 3,
+      xp: 233,
+      progress: null,
+      alignment: 'Bene',
+      episode: 10,
+      recipes: null,
+      coins: 50,
+      obsession: null,
+      equipment: { armour: null, amulet: null, weapon: null },
+      skills: {},
+      effects: [],
+      titles: [],
+      location: null,
+      unread: [],
+      message: '5',
+      media,
+    });
+    let s = reduce(initialState(), profile({ username: 'Bob' }, false, 'photo'));
+    s = reduce(s, profile({ id: '1000' }, true, null));
+    const media = {
+      ...image('sha256:cc', 0, '5'),
+      source: { ...image('x', 0, '5').source, via: 'profile' },
+    };
+    const event = { type: MEDIA_EVENT, t: T, entity: 'player', media };
+    // By their username in any case.
+    const next = reduce(s, { ...event, key: 'bob', name: 'bob' });
+    expect(next.players['Bob']?.picture).toMatchObject({ current: media, media: [media] });
+    expect(reduce(next, { ...event, key: 'bob', name: 'bob' })).toBe(next);
+    // The owner's, by their id; a player not kept, nothing.
+    expect(
+      reduce(s, { ...event, key: '1000', name: '1000' }).players['1000']?.picture
+    ).toMatchObject({ shown: false, media: [media] });
+    expect(reduce(s, { ...event, key: 'carol', name: 'carol' })).toBe(s);
   });
 });
 

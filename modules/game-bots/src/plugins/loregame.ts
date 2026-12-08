@@ -31,7 +31,8 @@
  *
  * **Profiles** (docs/game-bots.md §5.5): the answer to `/info`, `/me` or `/info <player>` names its
  * player on its first line, so any profile of the bot's, in any chat, is published as
- * `loregame.profile` for that player, the owner's when it names the account.
+ * `loregame.profile` for that player, the owner's when it names the account, with its message's id
+ * and what it carries besides its text (`media`: a photo, the player's profile picture, #31).
  *
  * **Skills and equipment** (docs/game-bots.md §5.6, §5.7): the `/abilita` menu and the answers to
  * `/equipaggia` that change or list the equipment, each the player's whose command it replies to,
@@ -435,6 +436,13 @@ const profileEvent = z
     titles: z.array(z.string()),
     location: z.object({ name: z.string(), code: z.string() }).nullable(),
     unread: z.array(z.string()).describe('Its lines the grammar could not read'),
+    message: z.string().nullable().describe("The profile's message id (its picture's, #31)"),
+    media: z
+      .string()
+      .nullable()
+      .describe(
+        "What its message carries besides its text, as the connector says (`photo`: the player's profile picture, #31); none: nothing"
+      ),
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe(
@@ -1540,7 +1548,7 @@ export const loregamePlugin: Plugin = {
       const gift = gifts.answer(m, self, input);
       if (gift !== undefined) giftOf(m, gift);
       for (const late of gifts.takeLate()) giftOf(late.message, late.answer);
-      // A profile, its player's: it names them (§5.5).
+      // A profile, its player's: it names them (§5.5). A photo, their profile picture (#31).
       const profile = bots ? parseProfile(m.text) : undefined;
       if (profile !== undefined)
         publish(
@@ -1549,6 +1557,8 @@ export const loregamePlugin: Plugin = {
             chat: m.chat,
             ...profile,
             owner: self !== undefined && profile.player.toLowerCase() === self.toLowerCase(),
+            message: m.id ?? null,
+            media: m.media?.kind ?? null,
             ...old,
           },
           m.time

@@ -76,6 +76,35 @@ describe('a history merged with the log', () => {
     ]);
   });
 
+  it('takes a profile’s media from the log, which an export does not tell (#31)', () => {
+    const profile = (o: Record<string, unknown>) => ({
+      type: 'loregame.profile',
+      t: 12 * DAY,
+      chat: GROUP,
+      player: { id: '2000' },
+      message: '9',
+      ...o,
+    });
+    const h = history([
+      profile({}),
+      profile({ message: '10' }),
+      // One the export somehow tells: its own.
+      profile({ message: '11', media: null }),
+    ]);
+    const at = (end: number) => ({ day: 'd', end });
+    const log = [
+      { entry: profile({ media: 'photo' }), at: at(1) },
+      // Logged before 0.69.0: no media told either.
+      { entry: profile({ message: '10' }), at: at(2) },
+      { entry: profile({ message: '11', media: 'photo' }), at: at(3) },
+    ];
+    expect(mergeHistory(h, log).map((e) => e.entry)).toEqual([
+      profile({ media: 'photo' }),
+      profile({ message: '10' }),
+      profile({ message: '11', media: null }),
+    ]);
+  });
+
   it('keeps each edit of a message the log saw, as the log has it', () => {
     const page = (t: number, page: number, o: Record<string, unknown> = {}) => ({
       type: 'loregame.inventory',
@@ -250,6 +279,31 @@ describe('what a rebuild keeps of the state before it', () => {
         player: { id: '2000' },
         reason: 'added by an amendment; kept across a rebuild',
         made: '2026-10-01T00:00:00.000Z',
+      },
+    ]);
+  });
+
+  it('gives the players’ profile pictures (#31), by their key', () => {
+    const profile = { ...source, via: 'profile' };
+    const entry = { id: 'sha256:' + 'a'.repeat(64), kind: 'image', source: profile };
+    const was = {
+      players: {
+        '2000': { picture: { seen: profile.at, shown: true, media: [entry] } },
+        // None seen, or kept before 0.69.0: nothing.
+        bob: { picture: null },
+        carol: {},
+      },
+    };
+    const kept = keptAcross(was, TYPES);
+    expect(kept.pictures).toBe(1);
+    expect(kept.events).toEqual([
+      {
+        type: 'loregame.media',
+        t: Date.parse(profile.at),
+        entity: 'player',
+        key: '2000',
+        name: '2000',
+        media: entry,
       },
     ]);
   });

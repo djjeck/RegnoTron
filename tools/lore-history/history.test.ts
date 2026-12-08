@@ -76,6 +76,24 @@ describe('a history from exports', () => {
     expect(none.chats['Il Lobby']).toEqual({ from: T - 2 * MIN, until: T + 5 * MIN });
   });
 
+  it('leaves out a profile’s media, which an export’s message does not tell (#31)', () => {
+    const profile = (o: Record<string, unknown> = {}) =>
+      ({
+        type: 'loregame.profile',
+        t: T,
+        chat: '@LoreGameBot',
+        player: { username: 'alice' },
+        message: '4',
+        ...o,
+      }) as BusEvent;
+    const h = historyOf(
+      [profile({ instance: 'loregame', media: null }), profile({ message: '5' })],
+      [msg('4', '@LoreGameBot', T), msg('5', '@LoreGameBot', T)],
+      { version: '0.69.0', made: 'now' }
+    );
+    expect(h.events).toEqual([profile(), profile({ message: '5' })]);
+  });
+
   it('starts the season at a reset the replayed parser reads, not at the question before it', async () => {
     const lore = { senderUsername: 'LoreGameBot', chat: '-1001' };
     const inbounds = [

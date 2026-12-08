@@ -66,13 +66,19 @@ const idOf = (v: unknown): string | undefined => {
   return typeof id === 'string' ? id : undefined;
 };
 
-/** A history's event naming each person as the logged one of the same fact does, where it gives their id. */
+/**
+ * A history's event naming each person as the logged one of the same fact does, where it gives
+ * their id; and with the media its message carried (a profile's picture, #31), which an export
+ * does not tell, as the log's.
+ */
 function withPeopleOf(told: BusEvent, logged: { [k: string]: unknown }): BusEvent {
   let out: Record<string, unknown> | undefined;
   for (const field of PEOPLE) {
     const id = idOf(logged[field]);
     if (id !== undefined && id !== idOf(told[field])) (out ??= { ...told })[field] = { id };
   }
+  if (!Object.hasOwn(told, 'media') && Object.hasOwn(logged, 'media'))
+    (out ??= { ...told })['media'] = logged['media'];
   return (out ?? told) as BusEvent;
 }
 
@@ -156,6 +162,17 @@ const before = z.looseObject({
   bestiary: z
     .record(z.string(), z.looseObject({ name: z.string().optional(), media: z.array(z.unknown()) }))
     .optional(),
+  players: z
+    .record(
+      z.string(),
+      z.looseObject({
+        picture: z
+          .looseObject({ media: z.array(z.unknown()) })
+          .nullable()
+          .optional(),
+      })
+    )
+    .optional(),
   creations: z
     .record(
       z.string(),
@@ -176,7 +193,7 @@ const before = z.looseObject({
 
 /**
  * The events that give a rebuilt state what the state `was` held that no message tells: its
- * places' and its guardians' pictures (`media`, `type`), and each amendment of a creation's author, in order
+ * places', its guardians' and its players' profile pictures (`media`, `type`), and each amendment of a creation's author, in order
  * (`amend`, `type`), each at its own time. None of a state it cannot read.
  */
 export function keptAcross(
@@ -191,6 +208,12 @@ export function keptAcross(
     ...Object.entries(r.data.places ?? {}).map(([key, p]) => ['place', key, p] as const),
     // The guardians' (#31, game-bots 0.68.0), by their name.
     ...Object.entries(r.data.bestiary ?? {}).map(([key, g]) => ['guardian', key, g] as const),
+    // The players' profile pictures (#31, game-bots 0.69.0), by their key.
+    ...Object.entries(r.data.players ?? {}).flatMap(([key, p]) =>
+      p.picture === null || p.picture === undefined
+        ? []
+        : [['player', key, { name: key, media: p.picture.media }] as const]
+    ),
   ];
   for (const [entity, key, of] of kept)
     for (const m of of.media) {
