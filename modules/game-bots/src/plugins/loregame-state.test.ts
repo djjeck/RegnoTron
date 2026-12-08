@@ -119,6 +119,7 @@ describe('the loregame-state node', () => {
       'discovery',
       'creations',
       'creation',
+      'bestiary',
       'ban',
       'accumulo',
       'mark',
@@ -587,7 +588,7 @@ describe("the bot's health, kept by 0.50.0", () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.50.1's migration (and those after it), which run again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 11 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 12 }));
     const migrated = await bootState(dir2);
     expect(migrated.read('health')).toMatchObject({
       state: 'up',
@@ -2214,7 +2215,7 @@ describe("a sighting before the season's start (#25)", () => {
     };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B3: { first: iso(T0 + 2 * H), last: iso(T0 + 2 * H) },
@@ -2241,7 +2242,7 @@ describe('the steps seen, kept by 0.57 by when last (#19)', () => {
     kept.state.players.bob.steps_seen = { B1: when };
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 8 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 9 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B1: { first: when, last: when },
@@ -2272,7 +2273,7 @@ describe('people, kept by 0.66 by both an id and a username (#17)', () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.67.0's migration, which runs again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
     const migrated = await bootState(dir2, { group: true, ids: true });
     expect(migrated.read('get', { path: 'owner.player' })).toEqual({ id: OWNER_ID });
     expect(migrated.read('get', { path: 'players.bob' })).toMatchObject({ turns: 1 });
@@ -3701,6 +3702,131 @@ describe('the pictures of the places', () => {
   });
 });
 
+describe('the guardians and their pictures (#31)', () => {
+  const GINO = 'Gino il Rospo 🐸';
+  const RINO = 'Rino 🦏';
+  /** A turn's answer that fought `enemy`, lost. */
+  const fight = (enemy: string, level: number) =>
+    `${HEADER}\nDurante il tuo cammino compare ${enemy} [L${level}]!\nIl combattimento inizia...\n${enemy} [L${level}] sconfigge Carol [L2]!\n\nTorni a casa dolorante e a mani vuote...`;
+  type Run = Awaited<ReturnType<typeof bootState>>;
+  /** Bob makes Gino in the group: the confirmation's message id, and the outcome's. */
+  const makeGino = async (run: Run, photo?: Uint8Array): Promise<[string, string]> => {
+    const asked = await run.group('bob', '/generaguardiano');
+    const confirmation = await run.group(
+      'LoreGameBot',
+      `Stai per generare il guardiano ${GINO}. Sei sicuro?`,
+      {
+        replyTo: asked,
+        ...(photo === undefined ? {} : { photo: { data: photo, mime: 'image/jpeg' } }),
+      }
+    );
+    const outcome = await run.group(
+      'LoreGameBot',
+      `La tua idea si materializza... hai generato il guardiano ${GINO} [L3]!\n\nHai ottenuto 50₭!`
+    );
+    run.clock.advance(MIN);
+    return [confirmation, outcome];
+  };
+  /** Carol's turn in the group that fought `enemy`: the answer's message id. */
+  const fought = async (run: Run, enemy: string, level: number, photo?: Uint8Array) => {
+    const turn = await run.group('carol', '/lore');
+    const answer = await run.group('LoreGameBot', fight(enemy, level), {
+      replyTo: turn,
+      ...(photo === undefined ? {} : { photo: { data: photo, mime: 'image/jpeg' } }),
+    });
+    run.clock.advance(31 * MIN);
+    return answer;
+  };
+  const guardianMedia = (run: Run, name: string): Media =>
+    (run.read('get', { path: 'bestiary' }) as Record<string, { media: Media }>)[name]?.media ?? [];
+
+  it('fetches a guardian’s picture from its confirmation, or a turn that fought it, once', async () => {
+    const d = path.join(dir, 'guardians');
+    const run = await bootState(d, { photos: true });
+    const [confirmation] = await makeGino(run, jpeg(7));
+    await run.fetched();
+    expect(run.of('loregame.generated')).toMatchObject([{ kind: 'guardian', confirmation }]);
+    expect(guardianMedia(run, GINO)).toEqual([
+      {
+        id: mediaIdOf(jpeg(7)),
+        kind: 'image',
+        mime: 'image/jpeg',
+        width: 32,
+        height: 16,
+        source: {
+          chat: GROUP,
+          message: confirmation,
+          via: 'confirmation',
+          at: new Date(T0).toISOString(),
+        },
+      },
+    ]);
+    // Fought: not fetched again, its picture kept; another, fetched from the turn's answer.
+    await fought(run, GINO, 4, jpeg(8));
+    const answer = await fought(run, RINO, 6, jpeg(9));
+    await run.fetched();
+    expect(guardianMedia(run, GINO)).toHaveLength(1);
+    expect(guardianMedia(run, RINO)).toMatchObject([
+      { id: mediaIdOf(jpeg(9)), source: { message: answer, via: 'turn' } },
+    ]);
+    expect(run.read('media', { id: mediaIdOf(jpeg(9)) })).toMatchObject({
+      ok: true,
+      media: { data: jpeg(9), mime: 'image/jpeg' },
+    });
+    // The read: each by name or author, its author its creation's, its picture the latest kept.
+    expect(run.read('bestiary')).toMatchObject([
+      { name: GINO, level: 4, author: { username: 'bob' }, picture: { id: mediaIdOf(jpeg(7)) } },
+      { name: RINO, level: 6, author: null, picture: { id: mediaIdOf(jpeg(9)) } },
+    ]);
+    expect(run.read('bestiary', { author: 'BOB' })).toMatchObject([{ name: GINO }]);
+    expect(run.read('bestiary', { name: RINO })).toMatchObject([{ name: RINO }]);
+    await run.core.stop();
+  });
+
+  it('is filled at the start after its migration from the log, the pictures fetched', async () => {
+    const d = path.join(dir, 'guardians-backfill');
+    // Heard without the photo edge: where each was seen, no bytes.
+    const run = await bootState(d, { group: true });
+    const [confirmation] = await makeGino(run);
+    await fought(run, GINO, 4);
+    const answer = await fought(run, RINO, 6);
+    expect(guardianMedia(run, RINO)).toMatchObject([{ id: null, kind: 'unknown' }]);
+    await run.core.stop();
+    // As 0.67 kept it: no guardians.
+    const docs = path.join(d, 'data', 'instances', 'loregame-state');
+    const file = fs.readdirSync(docs).find((f) => f.startsWith('state')) as string;
+    const kept = JSON.parse(fs.readFileSync(path.join(docs, file), 'utf8'));
+    delete kept.state.bestiary;
+    fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
+    const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    const photo = (message: string, n: number) => ({
+      chat: GROUP,
+      message,
+      photo: { data: jpeg(n), mime: 'image/jpeg' },
+    });
+    const back = await bootState(d, {
+      at: T0 + 3 * 60 * MIN,
+      photos: true,
+      given: [photo(confirmation, 7), photo(answer, 9)],
+    });
+    await back.fetched();
+    expect(back.read('bestiary')).toMatchObject([
+      {
+        name: GINO,
+        level: 4,
+        author: { username: 'bob' },
+        confirmation: { message: confirmation },
+        picture: { id: mediaIdOf(jpeg(7)), source: { via: 'confirmation' } },
+      },
+      { name: RINO, level: 6, fought: { message: answer }, picture: { id: mediaIdOf(jpeg(9)) } },
+    ]);
+    // Once: the marker is gone, and a start after it reads nothing again.
+    expect(fs.readdirSync(docs).some((f) => f.startsWith('bestiary-backfill'))).toBe(false);
+    await back.core.stop();
+  });
+});
+
 describe('who created what (#20)', () => {
   it('keeps each creation with its author, reads it, takes a seed, and amends an author', async () => {
     const d = path.join(dir, 'creations');
@@ -3847,7 +3973,7 @@ describe('who created what (#20)', () => {
     delete kept.state.creations;
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 7 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 8 }));
     const migrated = await bootState(d);
     expect(migrated.read('creations')).toEqual([]);
     // Not running: an amendment says so.
@@ -4104,7 +4230,7 @@ describe('a reset of the game (#28)', () => {
     kept.state.season = { since: '2026-11-06T00:00:00.000Z' };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
     const migrated = await bootState(d);
     expect(migrated.read('get', { path: 'season' })).toEqual({
       since: '2026-11-06T00:00:00.000Z',
@@ -4129,7 +4255,7 @@ describe('who discovered what (#22), kept by 0.60', () => {
     delete kept.state.discoveries;
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 7 }));
     const migrated = await bootState(d);
     // Added empty, then (0.63.0) each item an inventory holds found by its holder: the owner's.
     expect(migrated.read('discoveries')).toMatchObject([
@@ -4169,7 +4295,7 @@ describe('an item owned before, kept by 0.62 as found by a later drop', () => {
     };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
     const migrated = await bootState(d);
     expect(migrated.read('discovery', { kind: 'item', name: generatore })).toEqual({
       kind: 'item',
@@ -4420,7 +4546,7 @@ describe('a generator’s flow (#27)', () => {
       delete p['flow'];
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'owner.flow' })).toBeNull();
     expect(migrated.read('get', { path: 'players.bob.flow' })).toBeNull();
@@ -4537,7 +4663,7 @@ describe('the migration to 0.67.0: every player by reference', () => {
       })
     );
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
     const again = await bootState(d);
     await again.settle();
     expect(again.read('get', { path: 'owner.player' })).toEqual({ username: 'alice' });

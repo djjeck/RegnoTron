@@ -2,9 +2,11 @@ import { type BusEvent } from '@megabottron1999/core';
 import { describe, expect, it } from 'vitest';
 import { announce, reduce } from '#test/refs.ts';
 import { accumuloReading } from './accumulo.ts';
+import { BESTIARY_EVENT } from './bestiary.ts';
 import {
   AMEND_EVENT,
   banOf,
+  bestiaryOf,
   CONSUMES,
   creationOf,
   CREATIONS_EVENT,
@@ -97,6 +99,7 @@ describe('the loregame state', () => {
       'loregame.recipe',
       'loregame.recipeMade',
       'loregame.media',
+      'loregame.bestiary',
       'loregame.health',
       'loregame.flow',
     ]);
@@ -2437,6 +2440,90 @@ describe('a recipe created, and where each discovery happened (#24)', () => {
       'La zuppa fredda 🥣',
       'una ciotola sbeccata',
     ]);
+  });
+});
+
+describe('the guardians (#31)', () => {
+  const MIN = 60_000;
+  const GINO = 'Gino il Rospo 🐸';
+  const iso = (t: number): string => new Date(t).toISOString();
+  /** A guardian made, as the parser publishes it. */
+  const made = (name: string, o: Record<string, unknown> = {}): BusEvent =>
+    ({
+      type: 'loregame.generated',
+      t: T,
+      chat: '-1001',
+      playerName: 'bob',
+      playerId: '1001',
+      owner: false,
+      kind: 'guardian',
+      name,
+      code: 'L3',
+      gained: null,
+      reward: 50,
+      cost: 0,
+      removed: null,
+      text: null,
+      answer: '60',
+      ...o,
+    }) as unknown as BusEvent;
+  /** A turn of carol's that fought `enemy`. */
+  const fought = (enemy: string, level: number, t: number, answer = '70'): BusEvent =>
+    ({
+      type: 'loregame.playerTurn',
+      t,
+      chat: '-1001',
+      player: 'carol',
+      owner: false,
+      command: '/lore',
+      outcome: {
+        kind: 'nothing',
+        bot: 'LoreGameBot',
+        fight: { enemy: { name: enemy, level }, result: 'lost', player: { name: 'C', level: 2 } },
+      },
+      message: '69',
+      answer,
+    }) as unknown as BusEvent;
+
+  it('keeps each one made or fought, its author its creation’s, by name or by author', () => {
+    let s = reduce(initialState(), made(GINO, { confirmation: '58' }));
+    s = reduce(s, fought(GINO, 4, T + 10 * MIN));
+    s = reduce(s, fought('Rino 🦏', 6, T + 20 * MIN, '80'));
+    expect(stateSchema.safeParse(s).success).toBe(true);
+    expect(s.bestiary[GINO]).toEqual({
+      level: 4,
+      as_of: iso(T + 10 * MIN),
+      first: iso(T),
+      confirmation: { chat: '-1001', message: '58', at: iso(T) },
+      fought: { chat: '-1001', message: '70', at: iso(T + 10 * MIN) },
+      media: [],
+    });
+    // Heard again: the same section.
+    expect(reduce(s, fought(GINO, 4, T + 10 * MIN)).bestiary).toBe(s.bestiary);
+    expect(bestiaryOf(s).map((g) => [g.name, g.level, g.author])).toEqual([
+      [GINO, 4, { id: '1001' }],
+      ['Rino 🦏', 6, null],
+    ]);
+    expect(bestiaryOf(s, { name: 'Rino 🦏' })).toMatchObject([{ creation: null, picture: null }]);
+    expect(bestiaryOf(s, { author: '1001' }).map((g) => g.name)).toEqual([GINO]);
+    expect(bestiaryOf(s, { author: 'carol' })).toEqual([]);
+  });
+
+  it('takes a backfill’s sightings, and none before the season’s start', () => {
+    const since = { type: SEASON_EVENT, t: T, since: iso(T) } as BusEvent;
+    const s0 = reduce(initialState(), since);
+    const sightings = [
+      { name: GINO, level: 3, via: 'made', chat: '-1001', message: '58', at: iso(T + MIN) },
+      { name: 'Vecchio 🦕', level: 9, via: 'fight', chat: '-1001', message: '1', at: iso(T - MIN) },
+    ];
+    const s = reduce(s0, { type: BESTIARY_EVENT, t: T + 60 * MIN, sightings } as BusEvent);
+    expect(Object.keys(s.bestiary)).toEqual([GINO]);
+    expect(reduce(s, { type: BESTIARY_EVENT, t: T, sightings: 'x' } as BusEvent)).toBe(s);
+    expect(reduce(s0, fought(GINO, 4, T - MIN)).bestiary).toBe(s0.bestiary);
+    // A new start (a rebuild's) drops those seen only before it.
+    const later = { type: SEASON_EVENT, t: T, since: iso(T + 2 * MIN) } as BusEvent;
+    expect(reduce(s, later).bestiary).toEqual({});
+    expect(reduce(s, { ...later, since: null }).bestiary).toBe(s.bestiary);
   });
 });
 

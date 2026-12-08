@@ -208,9 +208,11 @@ export function parseGenerated(raw: string): Generated | undefined {
   return undefined;
 }
 
-/** A confirmation waiting for its outcome: whose, where, when. */
+/** A confirmation waiting for its outcome: whose, where, when, and its message. */
 interface Waiting extends GenerationAsked {
   chat: string;
+  /** The confirmation's message id, if known: a guardian's is a photo of it (#31). */
+  message: string | null;
   player: string;
   owner: boolean;
   t: number;
@@ -227,6 +229,11 @@ export interface PlayerGenerated extends Generated {
   cost: number;
   /** A story's text, as its confirmation recited it (#20); none for another kind. */
   text: string | null;
+  /**
+   * The confirmation's message id, if known (#31): a guardian's is a photo of it, the picture its
+   * player gave (docs/game-bots.md §5.13).
+   */
+  confirmation: string | null;
 }
 
 /**
@@ -247,7 +254,7 @@ export class GenerationWatch {
 
   /** A confirmation of `player`'s (the one whose command it replies to), at `t`. */
   asked(
-    m: { chat: string; text: string },
+    m: { chat: string; text: string; id?: string | undefined },
     who: { player: string; owner: boolean },
     t: number
   ): boolean {
@@ -262,7 +269,7 @@ export class GenerationWatch {
           w.player !== who.player ||
           w.owner !== who.owner
       );
-    this.waiting.push({ ...asked, chat: m.chat, ...who, t });
+    this.waiting.push({ ...asked, chat: m.chat, message: m.id ?? null, ...who, t });
     return true;
   }
 
@@ -293,6 +300,7 @@ export class GenerationWatch {
       owner: w.owner,
       cost: w.cost,
       text: w.text,
+      confirmation: w.message,
     };
   }
 }

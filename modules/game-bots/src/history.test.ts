@@ -149,6 +149,8 @@ describe('what a rebuild keeps of the state before it', () => {
         },
         B5: { name: null, media: [{ id: null, kind: 'unknown', source }] },
       },
+      // A guardian's (#31), by its name; an entry it cannot read, left out.
+      bestiary: { 'Gino 🐸': { media: [{ id: null, kind: 'unknown', source }, { kind: 'x' }] } },
       creations: {
         a: {
           kind: 'item',
@@ -202,7 +204,7 @@ describe('what a rebuild keeps of the state before it', () => {
       },
     };
     const kept = keptAcross(was, TYPES);
-    expect(kept.pictures).toBe(3);
+    expect(kept.pictures).toBe(4);
     expect(kept.amended).toBe(4);
     expect(kept.events).toEqual([
       {
@@ -216,6 +218,7 @@ describe('what a rebuild keeps of the state before it', () => {
       expect.objectContaining({ key: 'B4', t: 0 }),
       // A place of no name: by its code.
       expect.objectContaining({ key: 'B5', name: 'B5' }),
+      expect.objectContaining({ entity: 'guardian', key: 'Gino 🐸', name: 'Gino 🐸' }),
       {
         type: 'loregame.amendCreation',
         t: Date.parse('2026-10-03T00:00:00.000Z'),

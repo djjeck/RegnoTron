@@ -300,14 +300,14 @@ its `state` input to this node's interface. In the graph file:
 **Its pictures** need a third input, `photo`, optional: bind it to the owner's `telegram-user`
 node's interface (members `actions.photo`, MegaBotTron1999's D151; the edge is the leave to download
 from the chats it reads). It fetches each place's picture once, at its first sight heard live (its
-creation card, else an arrival or a `/v`), and keeps the bytes in its node's files (D149),
-`sha256-<hex>`, the same picture once; `state.places()` gives each place's `media` (each entry's
-`id`, `kind`, type, size and where it was seen) and `state.media({ id })` the bytes, as the core's
-`MediaResult` (D153). Unbound, it keeps where each place was first seen, no bytes. **It needs
-MegaBotTron1999 0.1.54 or later** (D149's files, D151's `photo`, D153's `Media`). The pictures the
-exports hold, and each place's requirements as last told in them, can be seeded
-(`tools/media-seed`): the file put in its store is taken at its next start, the requirements of a
-place only where those it holds are older, or none.
+creation card, else an arrival or a `/v`), and each guardian's (since 0.68.0: its confirmation, else
+a turn that fought it), and keeps the bytes in its node's files (D149), `sha256-<hex>`, the same
+picture once; `state.places()` gives each place's `media` (each entry's `id`, `kind`, type, size and
+where it was seen) and `state.media({ id })` the bytes, as the core's `MediaResult` (D153). Unbound,
+it keeps where each place was first seen, no bytes. **It needs MegaBotTron1999 0.1.54 or later**
+(D149's files, D151's `photo`, D153's `Media`). The pictures the exports hold, and each place's
+requirements as last told in them, can be seeded (`tools/media-seed`): the file put in its store is
+taken at its next start, the requirements of a place only where those it holds are older, or none.
 
 **`/requisiti`** (`/req`) is among the bot's commands the parser names (its spec's `commands`), and
 the state declares it `interactive` (it asks a place's name, the person's to choose): a shell
@@ -389,6 +389,21 @@ news. The migration to 0.61.0 starts it empty; a rebuild from the exports fills 
 earlier. `src/rarity.ts` classifies rarities (`isSpecialRarity`: neither a ladder's step, `B<n>`,
 `M<n>`, `N<n>`, nor a craft's, `L<n>`), for other repositories; the discoveries do not use it.
 
+It keeps **the guardians** (the section `bestiary`, docs/game-bots.md §6.7, since 0.68.0, #31): each
+guardian seen made (a generator's outcome, `loregame.generated`, which since 0.68.0 carries its
+confirmation's message id, `confirmation`) or fought (any player's turn whose fight names it, by its
+exact name, emoji and all), its level as last told, and its pictures: a turn that fights an enemy
+shows the enemy's picture, not its story's, and a guardian's confirmation is a photo of the picture
+its player gave. Each is fetched once, through `photo`, from its confirmation, else the first fight
+heard live while it has none, as a place's is. `state.bestiary({ name?, author? })` reads them, the
+earliest first, each with its author (its creation's, §6.4: an id, else a username; none if not
+known), its creation's id and its latest picture (`picture`, for `state.media({ id })`). **The
+migration to 0.68.0** adds it empty and leaves a mark (`bestiary-backfill` in its store): the next
+start reads the event log once for the fights and the guardians made in it (a guardian made before
+0.68.0 is given its confirmation by its player's flow closed at it, `loregame.flow`, since 0.66.0),
+then fetches the picture of each that has none, from its confirmation, else its latest fight, if the
+message is still there. A player's profile picture is not read (docs/game-bots.md §5.5).
+
 It can be **rebuilt from the exports** (docs/game-bots.md §6.5, since 0.60.0): a history in its
 store (`history.json`, tools/lore-history: every event the parser reads in the exports, with each
 chat's span) is taken at the next start. The state before is kept as `state-before-history`, the
@@ -396,11 +411,11 @@ state starts empty, and its catch-up reads the history with its whole log, per f
 one the log saw edited is the log's (an inventory's pages turned), one both read once the history's
 (the parser of the day) with the live account's people, the history adding what the log lacks (a
 gap, a message not read live, what came before the log); every amendment of an author and the
-places' pictures' entries of the state before are given back to it, and nothing is announced. Since
-0.64.0 the season starts at the later of the history's `since` (the latest reset in the exports) and
-the start the state held, and every event before it, of the history and of the log, is dropped, the
-count logged. Run it again on fresh exports whenever there is more to backfill, or a parser that
-reads more.
+places' and the guardians' pictures' entries of the state before are given back to it, and nothing
+is announced. Since 0.64.0 the season starts at the later of the history's `since` (the latest reset
+in the exports) and the start the state held, and every event before it, of the history and of the
+log, is dropped, the count logged. Run it again on fresh exports whenever there is more to backfill,
+or a parser that reads more.
 
 It survives restarts, resumes from its cursor in the event log, so each turn is applied once (those
 the parser published while it was down included), and announces each change as
@@ -418,47 +433,48 @@ have gained what the reply lost: it changes no count, and marks the inventory `u
 **Its queries are cheap to ask again** (since 0.62.1; MegaBotTron1999's D227, its plugin guide's
 rules 2.5 to 2.7): the shell runs a query on the live state and copies its answer, and each query
 that works its answer out (`reach`, `recipe`, `player`, `stat`, `profile`, `inventory`, `holders`,
-`creations`, `creation`, `discoveries`, `discovery`, `mark`, `ban`, `market`, `marketHistory`,
-`investments`, `held`, `count`) keeps it by the state's identity and its input (`src/kept.ts`),
-until the state changes: its reducer returns a new state for a change and never changes the one it
-is handed, and no query changes it. A query that names a player by username (`player`, `mark`,
-`ban`, `stat`, `profile`, `inventory`, `investments`, `shop`, `recipe`, `trip`, `reach`,
-`creations`, `discoveries`) is asked by the id the account's people directory gives it, at query
-time (since 0.67.0), unless the state still keeps that player by the username. Those that hand a
-section back as it is (`places`, `recipes`, `catalogue`, `shopSeen`, …) cost nothing to answer;
-`shop` and `trip`, which depend on the time asked, are worked out at each call.
+`creations`, `creation`, `bestiary`, `discoveries`, `discovery`, `mark`, `ban`, `market`,
+`marketHistory`, `investments`, `held`, `count`) keeps it by the state's identity and its input
+(`src/kept.ts`), until the state changes: its reducer returns a new state for a change and never
+changes the one it is handed, and no query changes it. A query that names a player by username
+(`player`, `mark`, `ban`, `stat`, `profile`, `inventory`, `investments`, `shop`, `recipe`, `trip`,
+`reach`, `creations`, `bestiary`, `discoveries`) is asked by the id the account's people directory
+gives it, at query time (since 0.67.0), unless the state still keeps that player by the username.
+Those that hand a section back as it is (`places`, `recipes`, `catalogue`, `shopSeen`, …) cost
+nothing to answer; `shop` and `trip`, which depend on the time asked, are worked out at each call.
 
-| Interface                                                                        | Answers                                                                                                                                  |
-| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `state.get({ path? })`                                                           | The state, or the value at a dotted path (`inventory.items`)                                                                             |
-| `state.freshness`                                                                | How fresh each section is: its last snapshot, the deltas since                                                                           |
-| `state.count({ name })`                                                          | How many of an item the owner holds, as the state estimates it                                                                           |
-| `state.held()`                                                                   | Every item held, with its count                                                                                                          |
-| `state.inventory({ player? })`                                                   | A player's inventory (the owner's unless named), and when it was listed whole                                                            |
-| `state.places()`                                                                 | The game's places: what entering each takes, where one can go from it, their pictures (`media`)                                          |
-| `state.media({ id })`                                                            | A picture's bytes, by its id (`sha256:<hex>`): `{ ok, media: { data, mime, width?, height? } \| null }` or `{ ok: false, error }`        |
-| `state.guardians()`                                                              | The places a guardian has been made at (by anyone), or not, as last told                                                                 |
-| `state.market()`                                                                 | The market now: the companies there are, by id, each its name and latest value; the updates' interval, the next due, those missed        |
-| `state.marketHistory({ company?, since?, until?, gone? })`                       | Each company's values through time, by id: those there are (those gone too with `gone`; one by its id or any name it had), oldest first  |
-| `state.investments({ player? })`                                                 | A player's open investments (the owner's unless named), by company id, each worth now                                                    |
-| `state.shop({ player?, at? })`                                                   | The shop's items for its day, each bought or not by the player (the owner unless named), and whether its day is today's                  |
-| `state.shopSeen()`                                                               | Every item seen on sale: its rarity, tags, first and latest day, and on how many days                                                    |
-| `state.catalogue()`                                                              | Every item seen in the game: its rarity and tags, when and how it was first seen                                                         |
-| `state.creations({ player?, kind?, name?, text?, since? })`                      | Who created what this season, the earliest first: by a player (username or id), a kind, an exact name or story text, made since a time   |
-| `state.creation({ id?, kind?, name?, text? })`                                   | One creation: by its id, or the season's earliest of a kind by its exact name or a story's text; none if not known                       |
-| `actions.amendCreation({ id? \| kind + name? \| text?, player, reason, made? })` | Sets a creation's author (a creation never seen is added): `{ ok: true, id }` or `{ ok: false, error }`                                  |
-| `state.trip({ to, player?, at? })`                                               | A trip planned: its way, each step's level, items and guardians (made or not), and whether it is open                                    |
-| `state.reach({ player? })`                                                       | How far a player can climb now: K (`reached`), the step they stop at (`next`, what they would lack), `top`, or why not known (`unknown`) |
-| `state.holders({ item })`                                                        | Who holds an item, by its exact name, with how many                                                                                      |
-| `state.ban({ player? })`                                                         | A player's ban (the owner's unless named): `{ until, since }`                                                                            |
-| `state.bans()`                                                                   | Every banned player, with their ban                                                                                                      |
-| `state.accumulo()`                                                               | The owner's accumulo: the count, the bot's word, the drift                                                                               |
-| `state.player({ name })`                                                         | A player by username or id: level, turns, rest, accumulo, training, XP                                                                   |
-| `state.profile({ player?, stat? })`                                              | A player's last profile (the owner's unless named), or one stat by dotted path                                                           |
-| `state.stat({ player?, stat })`                                                  | A player's stat now (`xp`, `coins`, `location.code`, …): `{ value, exact, as_of }`                                                       |
-| `state.ready()`                                                                  | Each of the bot's commands' readiness, for a shell player (D141)                                                                         |
-| `state.commands()`                                                               | The bot's commands with their aliases and mechanics                                                                                      |
-| `state.bot()`                                                                    | The bot's username, `LoreGameBot`                                                                                                        |
+| Interface                                                                        | Answers                                                                                                                                                                                            |
+| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `state.get({ path? })`                                                           | The state, or the value at a dotted path (`inventory.items`)                                                                                                                                       |
+| `state.freshness`                                                                | How fresh each section is: its last snapshot, the deltas since                                                                                                                                     |
+| `state.count({ name })`                                                          | How many of an item the owner holds, as the state estimates it                                                                                                                                     |
+| `state.held()`                                                                   | Every item held, with its count                                                                                                                                                                    |
+| `state.inventory({ player? })`                                                   | A player's inventory (the owner's unless named), and when it was listed whole                                                                                                                      |
+| `state.places()`                                                                 | The game's places: what entering each takes, where one can go from it, their pictures (`media`)                                                                                                    |
+| `state.media({ id })`                                                            | A picture's (a place's, a guardian's) bytes, by its id (`sha256:<hex>`): `{ ok, media: { data, mime, width?, height? } \| null }` or `{ ok: false, error }`                                        |
+| `state.guardians()`                                                              | The places a guardian has been made at (by anyone), or not, as last told                                                                                                                           |
+| `state.market()`                                                                 | The market now: the companies there are, by id, each its name and latest value; the updates' interval, the next due, those missed                                                                  |
+| `state.marketHistory({ company?, since?, until?, gone? })`                       | Each company's values through time, by id: those there are (those gone too with `gone`; one by its id or any name it had), oldest first                                                            |
+| `state.investments({ player? })`                                                 | A player's open investments (the owner's unless named), by company id, each worth now                                                                                                              |
+| `state.shop({ player?, at? })`                                                   | The shop's items for its day, each bought or not by the player (the owner unless named), and whether its day is today's                                                                            |
+| `state.shopSeen()`                                                               | Every item seen on sale: its rarity, tags, first and latest day, and on how many days                                                                                                              |
+| `state.catalogue()`                                                              | Every item seen in the game: its rarity and tags, when and how it was first seen                                                                                                                   |
+| `state.creations({ player?, kind?, name?, text?, since? })`                      | Who created what this season, the earliest first: by a player (username or id), a kind, an exact name or story text, made since a time                                                             |
+| `state.creation({ id?, kind?, name?, text? })`                                   | One creation: by its id, or the season's earliest of a kind by its exact name or a story's text; none if not known                                                                                 |
+| `state.bestiary({ name?, author? })`                                             | The guardians this season, the earliest first: each one's name, level, author (its creation's), creation id and latest picture (`picture`); one by its exact name, or an author's (username or id) |
+| `actions.amendCreation({ id? \| kind + name? \| text?, player, reason, made? })` | Sets a creation's author (a creation never seen is added): `{ ok: true, id }` or `{ ok: false, error }`                                                                                            |
+| `state.trip({ to, player?, at? })`                                               | A trip planned: its way, each step's level, items and guardians (made or not), and whether it is open                                                                                              |
+| `state.reach({ player? })`                                                       | How far a player can climb now: K (`reached`), the step they stop at (`next`, what they would lack), `top`, or why not known (`unknown`)                                                           |
+| `state.holders({ item })`                                                        | Who holds an item, by its exact name, with how many                                                                                                                                                |
+| `state.ban({ player? })`                                                         | A player's ban (the owner's unless named): `{ until, since }`                                                                                                                                      |
+| `state.bans()`                                                                   | Every banned player, with their ban                                                                                                                                                                |
+| `state.accumulo()`                                                               | The owner's accumulo: the count, the bot's word, the drift                                                                                                                                         |
+| `state.player({ name })`                                                         | A player by username or id: level, turns, rest, accumulo, training, XP                                                                                                                             |
+| `state.profile({ player?, stat? })`                                              | A player's last profile (the owner's unless named), or one stat by dotted path                                                                                                                     |
+| `state.stat({ player?, stat })`                                                  | A player's stat now (`xp`, `coins`, `location.code`, …): `{ value, exact, as_of }`                                                                                                                 |
+| `state.ready()`                                                                  | Each of the bot's commands' readiness, for a shell player (D141)                                                                                                                                   |
+| `state.commands()`                                                               | The bot's commands with their aliases and mechanics                                                                                                                                                |
+| `state.bot()`                                                                    | The bot's username, `LoreGameBot`                                                                                                                                                                  |
 
 A ban is kept with when it ends, as the bot states it (Rome's clock; a date alone: the end of the
 day), and is over when the bot serves the player again, which it does early at times, or when its

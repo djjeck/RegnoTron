@@ -84,6 +84,12 @@
  *   `loregame-state.discovery` announces each, from live news alone. Added, empty, by the migration
  *   to 0.61.0: a rebuild from the exports fills it. The migration to 0.63.0 finds each item an
  *   inventory holds by its holder, when the state last set it, unless found earlier (`ownedFound`).
+ * - **The guardians** (#31, docs/game-bots.md §6.7, src/bestiary.ts): `bestiary`, each guardian
+ *   seen made or fought this season, by its exact name: its level, where it was seen, its pictures
+ *   (fetched once, from its confirmation, else a turn that fought it). `state.bestiary({ name?,
+ *   author? })` reads them, each with its author (its creation's) and latest picture. Added, empty,
+ *   by the migration to 0.68.0, which leaves `bestiary-backfill`: the next start reads the log
+ *   once for them, and fetches the pictures they lack.
  * - **A rebuild from exports** (#21, docs/game-bots.md §6.5, src/history.ts): a history in its store
  *   (`history`, tools/lore-history: every parser event a replay of the exports gave) is taken at
  *   the next start: the state starts empty and reduces the history and its own log together, each
@@ -147,6 +153,13 @@ import {
 } from '@megabottron1999/turns/state-plugin.ts';
 import { z } from 'zod';
 import { ACCUMULO } from '#src/accumulo.ts';
+import {
+  type Bestiary,
+  BESTIARY_EVENT,
+  BESTIARY_TYPES,
+  pictureSourceOf,
+  sightingsInLog,
+} from '#src/bestiary.ts';
 import { companiesFromNames, type CompanyPage, type Gone, idOf, purged } from '#src/companies.ts';
 import { CREATION_KINDS, creationSchema } from '#src/creations.ts';
 import { itemDiscoverySchema, recipeDiscoverySchema } from '#src/discoveries.ts';
@@ -165,6 +178,7 @@ import {
   AMEND_EVENT,
   announce,
   banOf,
+  bestiaryOf,
   catalogueOf,
   CONSUMES,
   creationOf,
@@ -289,6 +303,17 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     output: z.looseObject({ id: z.string(), kind: z.string() }).nullable(),
     run: keptByState((s: LoreState, input: Parameters<typeof creationOf>[1]) =>
       creationOf(s, input)
+    ),
+  },
+  bestiary: {
+    help: 'The guardians this season (#31), the earliest first: each one made or fought, by its exact name (emoji and all), its level, its author (its creation’s: an id, else a username; none if not known), its creation’s id, and its latest picture (`picture`: its id, for `media({ id })`; none if none kept) with every one kept (`media`); one by its exact name, or those an author made (username or id)',
+    input: z.object({
+      name: z.string().optional().describe('Its exact name, emoji and all'),
+      author: z.string().optional().describe('Who made it: their id, or username in any case'),
+    }),
+    output: z.array(z.looseObject({ name: z.string(), level: z.number().nullable() })),
+    run: keptByState((s: LoreState, input: Parameters<typeof bestiaryOf>[1]) =>
+      bestiaryOf(s, input)
     ),
   },
   ban: {
@@ -502,6 +527,7 @@ type Kept = LoreState & Record<string, unknown>;
 /** The queries that name a player, by the field of their input that does. */
 const BY_PLAYER: Readonly<Record<string, string>> = {
   ban: 'player',
+  bestiary: 'author',
   creations: 'player',
   discoveries: 'player',
   inventory: 'player',
@@ -1501,6 +1527,19 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
             })),
           });
       },
+      // 0.68.0 keeps the guardians (#31): each seen made or fought, by name, with its pictures.
+      // Added empty, and the next start reads the event log once for the fights and the guardians
+      // made in it (`BESTIARY_BACKFILL`), which a migration cannot: a rebuild (a new
+      // `reducerVersion`) would lose what the exports' history gave the rest of the state.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>(STATE_DOC);
+        if (kept?.state === undefined) return;
+        store.write(STATE_DOC, {
+          ...kept,
+          state: { ...kept.state, bestiary: kept.state['bestiary'] ?? {} },
+        });
+        store.write(BESTIARY_BACKFILL, { from: 'the migration to game-bots 0.68.0' });
+      },
     ],
     queries: resolving(QUERIES, people),
   };
@@ -1535,6 +1574,11 @@ export function idsIn(e: { [k: string]: unknown }): string[] {
 }
 /** Its input to the account's `photo` (MegaBotTron1999's D151): optional, its edge the leave. */
 export const PHOTO_INPUT = 'photo';
+/**
+ * The document the migration to 0.68.0 leaves (#31): the next start reads the event log once for
+ * the guardians fought and made in it, fetches the picture of each that has none, then removes it.
+ */
+export const BESTIARY_BACKFILL = 'bestiary-backfill';
 /**
  * The document a seed of the exports is put in (tools/media-seed): the places' pictures and their
  * requirements, taken at the next start.
@@ -1681,7 +1725,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
   /** The state's own handler of the parser's events, which applies one. */
   let deliver: EventHandler | undefined;
   let live = false;
-  /** The places whose picture is being fetched. */
+  /** The entities whose picture is being fetched, each `<entity>:<key>`. */
   const fetching = new Set<string>();
   let queue: Promise<void> = Promise.resolve();
   /** The ids identified this run (`identify`): each once its username is known. */
@@ -1781,6 +1825,13 @@ async function create(ctx: PluginContext): Promise<Instance> {
   const reads = inner.interface?.state as Record<string, (input?: unknown) => unknown>;
   const places = (): LoreState['places'] =>
     (reads['get']?.({ path: 'places' }) ?? {}) as LoreState['places'];
+  const bestiary = (): Bestiary => (reads['get']?.({ path: 'bestiary' }) ?? {}) as Bestiary;
+  /** The pictures kept of the entity `s` shows. */
+  const mediaKept = (s: Sight): MediaEntry[] => {
+    const all: Record<string, { media: MediaEntry[] }> =
+      s.entity === 'place' ? places() : bestiary();
+    return Object.hasOwn(all, s.key) ? (all[s.key]?.media ?? []) : [];
+  };
   /**
    * The state stale, holding the season before a reset (#28): the owner told, the node stopped (the
    * shell's safety stop, kept until the owner clears it), so it never runs mixing two seasons.
@@ -1857,9 +1908,13 @@ async function create(ctx: PluginContext): Promise<Instance> {
   /** An event the state has applied: the entity it shows, if it still wants its picture. */
   const sight = (e: BusEvent): void => {
     const s = sightOf(e);
-    if (s === undefined || fetching.has(s.key)) return;
-    const all = places();
-    const media = Object.hasOwn(all, s.key) ? (all[s.key]?.media ?? []) : [];
+    if (s !== undefined) want(s);
+  };
+  /** The picture `s` shows, fetched if its entity still wants one. */
+  const want = (s: Sight): void => {
+    const tag = `${s.entity}:${s.key}`;
+    if (fetching.has(tag)) return;
+    const media = mediaKept(s);
     if (!wantsPicture(media)) return;
     const none = media.length === 0;
     const photo = ctx.useOptional<Photos>(PHOTO_INPUT);
@@ -1868,8 +1923,33 @@ async function create(ctx: PluginContext): Promise<Instance> {
       if (none) give(s, { id: null, kind: 'unknown', source: sourceOf(s) });
       return;
     }
-    fetching.add(s.key);
-    queue = queue.then(() => fetch(s, photo, none)).finally(() => fetching.delete(s.key));
+    fetching.add(tag);
+    queue = queue.then(() => fetch(s, photo, none)).finally(() => fetching.delete(tag));
+  };
+
+  /**
+   * The backfill of the guardians (#31), once, after the migration to 0.68.0: the fights and the
+   * guardians made the event log holds, handed to the reducer as history (announced to no one),
+   * then the picture of each guardian that has none fetched from its confirmation, else its latest
+   * fight (a message still there, or refused and tried again at its next sight). A start's read of
+   * the whole log, which MegaBotTron1999's D225 allows at a start alone.
+   */
+  const backfill = (): void => {
+    if (ctx.store.read(BESTIARY_BACKFILL) === undefined) return;
+    const entries = BESTIARY_TYPES.flatMap((type) => ctx.events.read({ type })) as BusEvent[];
+    const sightings = sightingsInLog(entries);
+    deliver?.({ type: BESTIARY_EVENT, t: ctx.clock.now(), sightings, playback: true }, undefined);
+    queueMicrotask(() => ctx.store.remove(BESTIARY_BACKFILL));
+    let asked = 0;
+    for (const [name, g] of Object.entries(bestiary())) {
+      const from = pictureSourceOf(g);
+      if (from === null || !wantsPicture(g.media)) continue;
+      asked += 1;
+      want({ entity: 'guardian', key: name, name, ...from });
+    }
+    ctx.log.info(
+      `${BESTIARY_BACKFILL} taken: ${entries.length} event(s) read, ${sightings.length} guardian sighting(s), ${Object.keys(bestiary()).length} guardian(s) kept, ${asked} picture(s) asked for`
+    );
   };
 
   /**
@@ -2016,7 +2096,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
       const kept = ctx.store.files.read(file);
       if (kept === undefined) return { ok: true, media: null };
       const data = new Uint8Array(kept.buffer, kept.byteOffset, kept.byteLength);
-      const entry = mediaEntryOf({ places: places() } as LoreState, input.id);
+      const entry = mediaEntryOf({ places: places(), bestiary: bestiary() } as LoreState, input.id);
       const size = imageSize(data);
       const width = entry?.width ?? size?.width;
       const height = entry?.height ?? size?.height;
@@ -2043,6 +2123,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
       seed();
       sightings();
       creationsSeed();
+      backfill();
       // No history to take, and the state holds the season before a reset: stopped again.
       if (history === undefined) staleStop();
     },
@@ -2069,7 +2150,7 @@ export const loregameStatePlugin: Plugin = {
         type: 'interface',
         members: ['actions.photo'],
         optional: true,
-        help: "The account's photos (telegram-user, D151): each picture fetched once, at its first sight; without it, where it was seen, no bytes",
+        help: "The account's photos (telegram-user, D151): each picture of a place or a guardian fetched once, at its first sight; without it, where it was seen, no bytes",
       },
     },
     interface: {
@@ -2077,7 +2158,7 @@ export const loregameStatePlugin: Plugin = {
       state: {
         ...base.manifest.interface?.state,
         media: {
-          help: "A picture's bytes, by its id (sha256:<hex>, as the places' `media` give it): its data, type and size; none if not kept",
+          help: "A picture's bytes, by its id (sha256:<hex>, as the places' and the guardians' `media` give it): its data, type and size; none if not kept",
           input: z.object({ id: z.string() }),
           output: mediaResultSchema,
         },

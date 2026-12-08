@@ -37,11 +37,19 @@ export const GROUP = '-1001';
  * An instance in `dir`, from `at`; `config`, the state node's; `group`: the parser also reads the
  * game's group (`GROUP`), from every sender, as a graph that names the bans' players needs;
  * `photos`: the account fetches the photos a test gives (MegaBotTron1999's D151), and the state's
- * `photo` input is bound to it (with the group).
+ * `photo` input is bound to it (with the group); `given`, the photos it holds from its start, of
+ * messages an earlier start heard.
  */
 export async function bootState(
   dir: string,
-  o: { at?: number; config?: object; group?: boolean; photos?: boolean; ids?: boolean } = {}
+  o: {
+    at?: number;
+    config?: object;
+    group?: boolean;
+    photos?: boolean;
+    given?: { chat: string; message: string; photo: Media | string }[];
+    ids?: boolean;
+  } = {}
 ) {
   const graphed = o.group === true || o.photos === true;
   if (graphed) {
@@ -79,7 +87,7 @@ export async function bootState(
   const log = new CoreEventLog(path.join(dir, 'events'));
   const account = new FakeConnector({
     account: `telegram:${OWNER}`,
-    ...(o.photos === true ? { photos: [] } : {}),
+    ...(o.photos === true ? { photos: o.given ?? [] } : {}),
     // `ids`: the account has an id and a people directory (D167), as a Telegram one does.
     ...(o.ids === true ? { people: true, selfId: OWNER_ID } : {}),
   });

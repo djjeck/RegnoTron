@@ -65,6 +65,18 @@ import {
 import { type Announcement, type Mark } from '@megabottron1999/turns/state-plugin.ts';
 import { z } from 'zod';
 import { ACCUMULO, ACCUMULO_MAX, ACCUMULO_MECHANICS } from '#src/accumulo.ts';
+import {
+  type Bestiary,
+  BESTIARY_EVENT,
+  bestiaryEventSchema,
+  bestiarySchema,
+  bestiarySince,
+  guardianSightingOf,
+  guardiansOf,
+  type GuardianView,
+  withGuardianMedia,
+  withSighting,
+} from '#src/bestiary.ts';
 import { type Companies, type Company, companyOf, idOf, paged, quoted } from '#src/companies.ts';
 import {
   amended,
@@ -247,6 +259,8 @@ export const CONSUMES: readonly string[] = [
   RECIPE_MADE_EVENT,
   // A picture fetched: the state's own, handed to its reducer, never published (src/media.ts).
   MEDIA_EVENT,
+  // The guardians a backfill found in the log (#31): the state's own, never published.
+  BESTIARY_EVENT,
   HEALTH_EVENT,
   FLOW_EVENT,
 ];
@@ -910,6 +924,9 @@ export const stateSchema = z.object({
   discoveries: discoveriesSchema.describe(
     "Who discovered what this season (#22): each item's first owner (its first drop, inventory sighting, craft, purchase or gift), each recipe's first craft"
   ),
+  bestiary: bestiarySchema.describe(
+    'The guardians seen made or fought this season (#31), by exact name: each one’s level, where it was seen, and its pictures'
+  ),
   health: healthSchema.describe("The bot's health: whether it is answering now"),
 });
 
@@ -953,6 +970,7 @@ export function initialState(): LoreState {
     recipes: {},
     creations: {},
     discoveries: initialDiscoveries(),
+    bestiary: {},
     health: initialHealth(),
   };
 }
@@ -2032,6 +2050,29 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
 }
 
 /**
+ * The guardians (#31, src/bestiary.ts): each made (a generator's outcome) or fought (any player's
+ * turn), live or replayed; those a backfill found in the log. Before the season's start, none; a
+ * new start drops those seen only before it.
+ */
+function reduceBestiary(state: LoreState, e: BusEvent): LoreState {
+  const since = state.season.since;
+  const inSeason = (at: string): boolean => since === null || Date.parse(at) >= Date.parse(since);
+  const keep = (bestiary: Bestiary): LoreState =>
+    bestiary === state.bestiary ? state : { ...state, bestiary };
+  if (e.type === SEASON_EVENT)
+    return keep(bestiarySince(state.bestiary, typeof e['since'] === 'string' ? e['since'] : null));
+  if (e.type === BESTIARY_EVENT) {
+    const r = bestiaryEventSchema.safeParse(e);
+    if (!r.success) return state;
+    let b = state.bestiary;
+    for (const s of r.data.sightings) if (inSeason(s.at)) b = withSighting(b, s);
+    return keep(b);
+  }
+  const s = guardianSightingOf(e);
+  return s === undefined || !inSeason(s.at) ? state : keep(withSighting(state.bestiary, s));
+}
+
+/**
  * Who discovered what this season (#22, src/discoveries.ts): an item's first drop for anyone (a
  * turn's gain, what a used item found, a level-up's reward), its first sighting in an inventory
  * listing, its first craft, its first purchase (the buyer's) or gift (the giver's): its first owner;
@@ -2191,6 +2232,7 @@ const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
   reducePurchase,
   reduceGenerators,
   reduceCreations,
+  reduceBestiary,
   // Before the recipes': this craft may teach them its recipe, which `recipeMadeOf` reads.
   reduceDiscoveries,
   reduceRecipes,
@@ -3278,6 +3320,10 @@ function reduceMedia(state: LoreState, e: BusEvent): LoreState {
   const m = mediaEventSchema.safeParse(e);
   if (!m.success) return state;
   const { key, name, media } = m.data;
+  if (m.data.entity === 'guardian') {
+    const bestiary = withGuardianMedia(state.bestiary, key, media);
+    return bestiary === state.bestiary ? state : { ...state, bestiary };
+  }
   const was = placeIn(state, { name, code: key });
   const next = withMedia(was.media, media);
   if (next.length === was.media.length) return state;
@@ -3286,7 +3332,7 @@ function reduceMedia(state: LoreState, e: BusEvent): LoreState {
 
 /** The entry of a picture kept, by its id, of whichever entity: none if no entity has it. */
 export function mediaEntryOf(s: LoreState, id: string): MediaEntry | undefined {
-  for (const p of Object.values(s.places)) {
+  for (const p of [...Object.values(s.places), ...Object.values(s.bestiary)]) {
     const found = p.media.find((m) => m.id === id);
     if (found !== undefined) return found;
   }
@@ -4161,6 +4207,26 @@ export function creationsOf(s: LoreState, filter: CreationsFilter = {}): Creatio
         (filter.text === undefined || c.text === filter.text) &&
         (from === undefined || Date.parse(c.at) >= from)
     );
+}
+
+/** What `bestiaryOf` filters by: each optional. */
+export interface BestiaryFilter {
+  name?: string | undefined;
+  author?: string | undefined;
+}
+
+/**
+ * Every guardian known this season (#31, src/bestiary.ts), the earliest first: its name, level,
+ * author (its creation's) and pictures; one by its exact name, or those an author made (their
+ * username in any case, or id).
+ */
+export function bestiaryOf(s: LoreState, filter: BestiaryFilter = {}): GuardianView[] {
+  const made = creationsOf(s, { kind: 'guardian' });
+  const authored =
+    filter.author === undefined
+      ? undefined
+      : creationsOf(s, { kind: 'guardian', player: filter.author });
+  return guardiansOf(s.bestiary, made, { name: filter.name, authored });
 }
 
 /** One creation: by its id, or the season's earliest of a kind by its exact name or text. */

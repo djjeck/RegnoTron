@@ -5,7 +5,8 @@
  *
  * A picture is fetched once, at its entity's first sight heard live, through the account's `photo`
  * action (D151): a place's from its creation card (a season's generator outcome), else an arrival
- * or a `/v`. Pure logic here: the schema of an entry, its id from its bytes, the file it is kept in,
+ * or a `/v`; a guardian's (#31) from its creation's confirmation (a photo of it), else a turn that
+ * fought it (a turn's answer shows the enemy met, not its story, §5). Pure logic here: the schema of an entry, its id from its bytes, the file it is kept in,
  * whether an entity still wants a picture, and which parser event is a sight of which entity. The
  * fetching is the plugin's (src/plugins/loregame-state.ts).
  *
@@ -15,7 +16,12 @@
 import { type BusEvent } from '@megabottron1999/core';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { GENERATED_EVENT, LOREGAME_PARSER, TRAVEL_EVENT } from '#src/plugins/loregame.ts';
+import {
+  GENERATED_EVENT,
+  LOREGAME_PARSER,
+  PLAYER_TURN_EVENT,
+  TRAVEL_EVENT,
+} from '#src/plugins/loregame.ts';
 
 /**
  * A picture fetched, as the state's reducer takes it: never published, the state hands it to its
@@ -25,9 +31,10 @@ export const MEDIA_EVENT = `${LOREGAME_PARSER}.media`;
 
 /**
  * Where a picture was seen: a creation card (a season's or a story's generator outcome), an
- * arrival, a turn's answer, a `/v`; or the exports (tools/media-seed).
+ * arrival, a turn's answer (a guardian's, fought), a `/v`; a guardian's creation's confirmation
+ * (#31); or the exports (tools/media-seed).
  */
-export const MEDIA_VIA = ['creation', 'arrival', 'turn', 'v', 'export'] as const;
+export const MEDIA_VIA = ['creation', 'arrival', 'turn', 'v', 'export', 'confirmation'] as const;
 export type MediaVia = (typeof MEDIA_VIA)[number];
 
 export const mediaSourceSchema = z.object({
@@ -106,9 +113,13 @@ export function withMedia(media: readonly MediaEntry[], entry: MediaEntry): Medi
   return [...media.slice(0, i), entry, ...media.slice(i)];
 }
 
-/** An entity whose picture an event shows: a place, by its code. */
+/** The entities the state keeps pictures of: the places, and the guardians (#31). */
+export const MEDIA_ENTITIES = ['place', 'guardian'] as const;
+export type MediaEntity = (typeof MEDIA_ENTITIES)[number];
+
+/** An entity whose picture an event shows: a place, by its code; a guardian, by its exact name. */
 export interface Sight {
-  entity: 'place';
+  entity: MediaEntity;
   key: string;
   name: string;
   chat: string;
@@ -129,15 +140,41 @@ const generatedSight = z.looseObject({
   name: z.string().nullable(),
   code: z.string().nullable(),
   answer: z.string().nullable().optional(),
+  confirmation: z.string().nullable().optional(),
+});
+
+const fightSight = z.looseObject({
+  chat: z.string(),
+  outcome: z.looseObject({
+    fight: z.looseObject({ enemy: z.object({ name: z.string(), level: z.number() }) }).optional(),
+  }),
+  answer: z.string().nullable().optional(),
 });
 
 /**
  * The entity whose picture a parser event's message shows, and where: an arrival's and a `/v`'s
- * place (their answers are a photo of it), and a season made (its creation card). A turn's answer is
- * a photo of its story, or of the guardian met, not of its place [M]: the state keeps neither yet.
+ * place (their answers are a photo of it), and a season made (its creation card); a guardian made
+ * (its confirmation, a photo of it with the picture its player gave), and the guardian a turn
+ * fought (#31: a turn's answer is a photo of the enemy met, not of its story nor its place [M]).
+ * A turn that met no enemy shows its story, which the state does not keep.
  */
 export function sightOf(e: BusEvent): Sight | undefined {
   const at = new Date(e.t).toISOString();
+  if (e.type === PLAYER_TURN_EVENT) {
+    const f = fightSight.safeParse(e);
+    const enemy = f.success ? f.data.outcome.fight?.enemy : undefined;
+    if (!f.success || enemy === undefined || typeof f.data.answer !== 'string') return;
+    const { chat, answer } = f.data;
+    return {
+      entity: 'guardian',
+      key: enemy.name,
+      name: enemy.name,
+      chat,
+      message: answer,
+      via: 'turn',
+      at,
+    };
+  }
   if (e.type === TRAVEL_EVENT) {
     const t = travelSight.safeParse(e);
     if (!t.success || t.data.kind === 'refused' || typeof t.data.answer !== 'string') return;
@@ -147,7 +184,21 @@ export function sightOf(e: BusEvent): Sight | undefined {
   }
   if (e.type === GENERATED_EVENT) {
     const g = generatedSight.safeParse(e);
-    if (!g.success || g.data.kind !== 'season' || typeof g.data.answer !== 'string') return;
+    if (!g.success) return;
+    if (g.data.kind === 'guardian') {
+      const { chat, name, confirmation } = g.data;
+      if (name === null || typeof confirmation !== 'string') return;
+      return {
+        entity: 'guardian',
+        key: name,
+        name,
+        chat,
+        message: confirmation,
+        via: 'confirmation',
+        at,
+      };
+    }
+    if (g.data.kind !== 'season' || typeof g.data.answer !== 'string') return;
     const { chat, name, code, answer } = g.data;
     if (name === null || code === null) return;
     return { entity: 'place', key: code, name, chat, message: answer, via: 'creation', at };
@@ -157,7 +208,7 @@ export function sightOf(e: BusEvent): Sight | undefined {
 
 /** The reducer's event of a picture fetched (or not) for an entity (`MEDIA_EVENT`). */
 export const mediaEventSchema = z.looseObject({
-  entity: z.literal('place'),
+  entity: z.enum(MEDIA_ENTITIES),
   key: z.string(),
   name: z.string(),
   media: mediaEntrySchema,

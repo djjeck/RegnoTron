@@ -1,6 +1,6 @@
 # The game bots RegnoTron reads
 
-Documented as of 4 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
+Documented as of 7 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
 has other game bots, each with its own game played one turn at a time. RegnoTron reads the turns of
 two of them, @LoreGameBot and @EpicLorelecBot, in `modules/game-bots/`: their reply grammars
 (`src/replies.ts`) and their parser plugins in `src/plugins/`. @InventoryBot's parser, the plugin
@@ -111,7 +111,13 @@ the place's: 143 stories told over those days, each with its picture (140 always
 whatever place it was told; a turn that meets an enemy shows **the enemy's** instead (13 enemies,
 one picture each, the same at every place). Of 211 turns at a place whose own picture is known, 16
 showed it (stories that have none of their own, it seems [?]). So the state takes no place's picture
-from a turn (§6.2).
+from a turn (§6.2), nor a story's from a turn that fought (it keeps no story's picture at all).
+
+**The enemies are the players' guardians** (§5.13) [M: the live log, 18 Nov to 7 Dec 2026: 399
+fights of 26 enemies, each named with its emoji and at one level; the 15 whose creation the state
+knows, 291 fights, are named exactly as their outcome named them, at the level it gave]. So a turn
+that fought shows the guardian's picture, which the state keeps as the guardian's (§6.7, since
+game-bots 0.68.0).
 
 Besides these, a turn's reply may be:
 
@@ -319,6 +325,11 @@ lines are read by what they say, not where they stand (the season before had the
 
 `👤 Configurazioni giocatore` (the settings) also starts with 👤, and is not a profile. What each
 skill does, the `/abilita` menu says (§5.6).
+
+**The profile is a photo** [M: both profiles in the account's raw log of 7–8 Dec 2026, 8 hours], its
+caption the lines above: the player's profile picture, which a player may change at any time
+[owner]. The parser reads the caption alone; the picture is not read, nor kept (#31 asks for it on
+demand, open: §6.7).
 
 **`loregame.profile`** carries every profile the parser reads (`player`, `owner`, and each line's
 value: `company`, `level`, `xp`, `progress`, `alignment`, `episode`, `recipes`, `coins`,
@@ -788,9 +799,11 @@ its author is the amendment's (§6.4). **`loregame.generated`** carries each out
 `blueprint`), `name`, `code` (an item's rarity, a guardian's level, a season's or a story's code),
 `gained` (the item it gave: equipment assembled, a blueprint's copy; `item`, `rarity`, `tags`,
 `level`), `reward` and `cost` in coins, and `removed` (the faction whose season generators went),
-and `answer`, the outcome's message id (its photo, §6.2). Since game-bots 0.59.0 (#20) it carries
-`text` too, a story's, as its confirmation recites it: in quotes and a full stop before its question
-[M: every one since the reset, 60 stories], `… che recita: "<text>". Sei sicuro?`, for a new story
+and `answer`, the outcome's message id (its photo, §6.2); since game-bots 0.68.0 (#31),
+`confirmation`, the message id of the confirmation it answers (a guardian's is a photo of it, the
+picture its player gave, §6.7). Since game-bots 0.59.0 (#20) it carries `text` too, a story's, as
+its confirmation recites it: in quotes and a full stop before its question [M: every one since the
+reset, 60 stories], `… che recita: "<text>". Sei sicuro?`, for a new story
 (`Stai per generare una nuova storia …`) and one added to a place's
 (`Stai per aggiungere una storia per <place> …`, since 0.59.1); the text as its player wrote it,
 lines and inner quotes kept. An item made usable is named by its confirmation (`name`), its outcome
@@ -1269,7 +1282,9 @@ It is a floor, not the truth, while the turns are all it reads:
   dropped afterwards), 113 in a drop, 16 in an inventory, 8 in a gift, 4 at a place, 4 in the shop,
   3 in a recipe, 1 in a level-up; 8 of them generators. A state that started after the reset holds
   no item of before it.
-- **The pictures** (§6.2): each place's, kept once, at its first sight.
+- **The pictures** (§6.2): each place's and each guardian's, kept once, at its first sight.
+- **The guardians** (§6.7): each one seen made or fought this season, with its level, its pictures,
+  and its author (its creation's).
 - **Who created what** (§6.4): each thing a generator made this season, by its outcome's message,
   with its author, amendable.
 - **Rebuilt from the exports** (§6.5): a history of every parser event the exports hold, taken at
@@ -1417,9 +1432,11 @@ faction's player at `N1` with a ticket is at step 1.
 ### 6.2 The pictures
 
 The game shows a picture with much of what the state keeps: a place's creation card, an arrival and
-a `/v` are a photo of the place (§5.9); a turn's answer is its story's, or the enemy met's (§5); a
-story's creation card its story's (§5.13). The state keeps **each place's pictures** (`media` in
-`places`, newest last), so that a plugin wanting one asks the state, not Telegram:
+a `/v` are a photo of the place (§5.9); a turn's answer is its story's, or the enemy met's, a
+guardian (§5); a story's creation card its story's, a guardian's confirmation its guardian's
+(§5.13). The state keeps **each place's pictures** (`media` in `places`, newest last) and, since
+game-bots 0.68.0, **each guardian's** (`media` in `bestiary`, §6.7), so that a plugin wanting one
+asks the state, not Telegram:
 
 - **Fetched once, at first sight, live:** when the state applies an event that shows a place still
   wanting a picture (none kept, nor a message found to hold another kind of media) — its creation
@@ -1428,19 +1445,23 @@ story's creation card its story's (§5.13). The state keeps **each place's pictu
   (MegaBotTron1999's D151) on its optional input `photo`, one at a time. Live alone: a message may
   be deleted or edited later, so its first sight may be the only one; the catch-up from the event
   log at a start fetches nothing. A place pictured is not fetched again, so a picture changed later
-  is seen only in a seed.
+  is seen only in a seed. A guardian's the same way (§6.7): its confirmation (`loregame.generated`'s
+  `confirmation`), else a turn that fought it (`loregame.playerTurn`'s `answer`); its backfill
+  (§6.7) is the one fetch a start makes.
 - **An entry** is `{ id, kind, mime?, width?, height?, source: { chat, message, via, at } }`: `id`
   `sha256:<hex>` of the bytes; `kind` `image` (kept), `other` (the message holds no photo: another
   kind of media, its source alone), or `unknown` (not fetched: no `photo` edge, or the fetch failed;
-  tried again at the next sight); `via` `creation`, `arrival`, `v`, `export` (a seed), or `turn`
-  (for the stories and enemies to come). Without the edge, the first sight's source is kept, no
-  bytes. A picture that changes is a new entry, the old kept; the same picture seen again is one.
+  tried again at the next sight); `via` `creation`, `arrival`, `v`, `export` (a seed), `turn` (a
+  guardian's, fought) or `confirmation` (a guardian's, made). Without the edge, the first sight's
+  source is kept, no bytes. A picture that changes is a new entry, the old kept; the same picture
+  seen again is one.
 - **The bytes** are the state node's files (D149), `sha256-<hex>`, one per picture whatever the
   places showing it; never in `state.json`. `state.media({ id })` answers them as the core's
   `MediaResult` (D153), `{ ok: true, media: { data, mime, width?, height? } | null }` or
   `{ ok: false, error }`, as `photo` does; `state.places()` carries the entries.
-- **The stories and the enemies are not kept yet**, so their pictures are not: the entry and its
-  `turn` source are ready for them.
+- **The stories are not kept**, so their pictures are not. None was ever kept from a turn, so no
+  guardian's picture was taken for a story's [M: the live state on 7 Dec 2026 kept 19 entries, all
+  of places: 16 seeded from the exports, 2 arrivals, 1 `/v`, none of a turn]: nothing to move.
 - **Seeded from the exports** (tools/media-seed): an export made with its photos holds them, by
   message. Over the owner's exports (one holds photos, 22–26 Oct 2026: 881), `npm run lore-check`
   counts, since the reset, 8 creation cards of seasons read (1 with its photo), 60 of stories (1),
@@ -1675,3 +1696,53 @@ its creation spoils the wait for it to drop; at its discovery, it is in the game
   new `reducerVersion`): the state's log alone would lose what a history of the exports (§6.5) and
   the seeds gave it. For the exact first owners, a history taken again (§6.5, tools/lore-history)
   rebuilds the state, its discoveries by this rule.
+
+### 6.7 The guardians
+
+Since game-bots 0.68.0 (#31), the state keeps **each guardian seen this season** (`bestiary`,
+`src/bestiary.ts`), by its exact name, emoji and all, so that a consumer can show the game's
+characters with their pictures and their authors.
+
+- **Seen** when a generator makes it (`loregame.generated` of kind `guardian`: its level, `L<n>`,
+  and its confirmation's message, a photo of it with the picture its player gave, §5.13) and when
+  any player's turn fights it (`loregame.playerTurn` with a fight: the enemy its fight line names,
+  its level, and the bot's answer, a photo of the enemy, §5). The enemies are the guardians, named
+  as their outcome named them [M: §5].
+- **Each entry:** `level`, as last told, and when (`as_of`); `first`, when first seen;
+  `confirmation`, its creation's confirmation, and `fought`, its latest fight's answer, each
+  `{ chat, message, at }`, the ways to its picture; and `media`, its pictures (§6.2), newest last.
+- **Its picture** is fetched once, at its first sight heard live while it has none, as a place's is:
+  from its confirmation when it is made, else from the first fight heard; a guardian pictured is not
+  fetched again. Without the `photo` edge, where it was first seen is kept, no bytes.
+- **Its author** is its creation's (§6.4), joined when read: the season's earliest guardian of its
+  name, amendable there. One no creation names (made in a private chat the account does not read, or
+  before the record) has none.
+- **The season** bounds it, as the creations: a sighting before `season.since` is not kept, and a
+  new start (a rebuild's) drops those seen only before it.
+- **Read:** `state.bestiary({ name?, author? })`, the earliest first, each guardian known (seen, or
+  only created): `name`, `level`, `as_of`, `first`, `author` (a reference, §6.3; none if not known),
+  `creation` (its creation's id), `picture` (its latest image, whose bytes `state.media({ id })`
+  gives; none if none kept), `media`, `confirmation` and `fought`; `name` one by its exact name,
+  `author` those a player made (their username in any case, or id).
+- **The migration to 0.68.0** adds it empty and leaves a mark in the node's store
+  (`bestiary-backfill`): the next start reads the event log once (the start's read the shell allows)
+  for the fights and the guardians made in it, and hands them to the reducer as history. A guardian
+  made before 0.68.0, whose outcome carries no `confirmation`, is given the message of its player's
+  guardian flow closed at its confirmation in its chat, the latest within 15 minutes before its
+  outcome (`loregame.flow`, since 0.66.0), each to one guardian. Then the picture of each guardian
+  that has none is fetched from its confirmation, else its latest fight: a message still there gives
+  it, one deleted or refused is kept as `unknown` and tried again at its next fight. A migration,
+  not a rebuild: a new `reducerVersion` would rebuild the whole state from the log alone, losing
+  what the exports' history gave it (§6.5). A rebuild from a history fills it from the exports too,
+  and keeps the pictures across it.
+- **What the record allows** [M: a dry run on the live log of 7 Dec 2026]: the log holds players'
+  turns from 17 Nov 2026, their fights from 18 Nov: 399 fights of 26 guardians, 353 with the bot's
+  answer known; 9 guardians made, 4 of them since the flows are logged (4 Dec), each paired with its
+  confirmation. The backfill finds 33 guardians, 28 with a message to fetch their picture from (4 a
+  confirmation, 24 a fight); the other 5, and the guardians the creations name made before the log
+  and never fought since, get theirs at their next fight. Whether a guardian's outcome is a photo is
+  not known [?] (§5.13), so it is not fetched.
+- **A player's profile picture on demand** (#31's last part: send `/info <username>` and read the
+  answer's photo) is not built: nothing here sends a command (RegnoTron's rule), and the shell's
+  `player` sends only the commands of its checklist, with no argument and no request of another
+  node's. It waits on the owner's decision of where that send belongs.

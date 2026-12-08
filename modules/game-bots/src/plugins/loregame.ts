@@ -809,6 +809,13 @@ const generatedEvent = z
       .describe(
         "The outcome's message id, if known: a season's and a story's carry their picture (§5.13)"
       ),
+    confirmation: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "Its confirmation's message id, if known: a guardian's is a photo of it, the picture its player gave (game-bots 0.68.0, #31)"
+      ),
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe("A player's generator used, as @LoreGameBot told its outcome");
@@ -1608,6 +1615,7 @@ export const loregamePlugin: Plugin = {
                 removed: made.removed,
                 text: made.text,
                 answer: m.id ?? null,
+                confirmation: made.confirmation,
                 ...old,
               },
               m.time

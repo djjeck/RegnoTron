@@ -15,8 +15,8 @@
  * - **Kept across a rebuild** (`keptAcross`): what no message tells, from the state before it: each
  *   amended author, every amendment again in order (a creation an amendment added, added again by
  *   its first author; by the creation's kind and name, or story text,
- *   so that it finds the same creation under the id the rebuild gives it), and the places'
- *   pictures' entries (the files stay in the store).
+ *   so that it finds the same creation under the id the rebuild gives it), and the places' and the
+ *   guardians' pictures' entries (the files stay in the store).
  */
 import { type BusEvent } from '@megabottron1999/core';
 import { z } from 'zod';
@@ -153,6 +153,9 @@ const before = z.looseObject({
       z.looseObject({ name: z.string().nullable().optional(), media: z.array(z.unknown()) })
     )
     .optional(),
+  bestiary: z
+    .record(z.string(), z.looseObject({ name: z.string().optional(), media: z.array(z.unknown()) }))
+    .optional(),
   creations: z
     .record(
       z.string(),
@@ -173,7 +176,7 @@ const before = z.looseObject({
 
 /**
  * The events that give a rebuilt state what the state `was` held that no message tells: its
- * places' pictures (`media`, `type`), and each amendment of a creation's author, in order
+ * places' and its guardians' pictures (`media`, `type`), and each amendment of a creation's author, in order
  * (`amend`, `type`), each at its own time. None of a state it cannot read.
  */
 export function keptAcross(
@@ -184,8 +187,13 @@ export function keptAcross(
   if (!r.success) return { events: [], pictures: 0, amended: 0 };
   const events: BusEvent[] = [];
   let pictures = 0;
-  for (const [key, place] of Object.entries(r.data.places ?? {}))
-    for (const m of place.media) {
+  const kept = [
+    ...Object.entries(r.data.places ?? {}).map(([key, p]) => ['place', key, p] as const),
+    // The guardians' (#31, game-bots 0.68.0), by their name.
+    ...Object.entries(r.data.bestiary ?? {}).map(([key, g]) => ['guardian', key, g] as const),
+  ];
+  for (const [entity, key, of] of kept)
+    for (const m of of.media) {
       const entry = mediaEntrySchema.safeParse(m);
       if (!entry.success) continue;
       pictures += 1;
@@ -193,9 +201,9 @@ export function keptAcross(
       events.push({
         type: types.media,
         t: Number.isNaN(at) ? 0 : at,
-        entity: 'place',
+        entity,
         key,
-        name: place.name ?? key,
+        name: of.name ?? key,
         media: entry.data,
       });
     }

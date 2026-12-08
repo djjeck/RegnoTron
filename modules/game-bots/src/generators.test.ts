@@ -194,6 +194,21 @@ describe('pairing an outcome with its confirmation', () => {
     ).toMatchObject({ kind: 'utility', name: 'una pigna', player: 'bob', text: null });
   });
 
+  it('carries its confirmation’s message id, a guardian’s photo (#31)', () => {
+    const w = new GenerationWatch();
+    const asked = 'Stai per generare il guardiano Gino 🐸. Sei sicuro?';
+    w.asked({ chat: 'g', text: asked, id: '41' }, bob, T);
+    w.asked({ chat: 'g', text: "Stai per generare l'oggetto una pigna. Sei sicuro?" }, carol, T);
+    expect(
+      w.answer({ chat: 'g', text: `${MADE}il guardiano Gino 🐸 [L3]!\n\nHai ottenuto 50₭!` }, T + 1)
+    ).toMatchObject({ kind: 'guardian', name: 'Gino 🐸', code: 'L3', confirmation: '41' });
+    // A confirmation whose message is not known: none.
+    expect(w.answer({ chat: 'g', text: `${MADE}una pigna [B1]!` }, T + 2)).toMatchObject({
+      player: 'carol',
+      confirmation: null,
+    });
+  });
+
   it('a story by its place first, else the oldest waiting', () => {
     const w = new GenerationWatch();
     const story = (code: string, text: string) =>

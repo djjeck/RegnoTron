@@ -10,7 +10,7 @@ import {
   wantsPicture,
   withMedia,
 } from '#src/media.ts';
-import { GENERATED_EVENT, TRAVEL_EVENT } from '#src/plugins/loregame.ts';
+import { GENERATED_EVENT, PLAYER_TURN_EVENT, TRAVEL_EVENT } from '#src/plugins/loregame.ts';
 
 const T = Date.parse('2026-11-06T12:00:00Z');
 const at = (min: number): string => new Date(T + min * 60_000).toISOString();
@@ -105,6 +105,38 @@ describe('a sight', () => {
     expect(sightOf(ev(GENERATED_EVENT, { chat: 'g' }))).toBeUndefined();
     expect(sightOf(ev('loregame.turn', {}))).toBeUndefined();
   });
+
+  it('is a guardian made, by its confirmation, and one a turn fought (#31)', () => {
+    const made = { chat: 'g', kind: 'guardian', name: 'Gino 🐸', code: 'L3', answer: '9' };
+    expect(sightOf(ev(GENERATED_EVENT, { ...made, confirmation: '8' }))).toEqual({
+      entity: 'guardian',
+      key: 'Gino 🐸',
+      name: 'Gino 🐸',
+      chat: 'g',
+      message: '8',
+      via: 'confirmation',
+      at: at(0),
+    });
+    // Its outcome is no picture of it known; nor one made with no confirmation known.
+    expect(sightOf(ev(GENERATED_EVENT, made))).toBeUndefined();
+    expect(
+      sightOf(ev(GENERATED_EVENT, { ...made, name: null, confirmation: '8' }))
+    ).toBeUndefined();
+    const fight = { enemy: { name: 'Gino 🐸', level: 4 }, result: 'lost' };
+    const turn = { chat: 'g', outcome: { kind: 'nothing', fight }, message: '6', answer: '7' };
+    expect(sightOf(ev(PLAYER_TURN_EVENT, turn))).toEqual({
+      entity: 'guardian',
+      key: 'Gino 🐸',
+      name: 'Gino 🐸',
+      chat: 'g',
+      message: '7',
+      via: 'turn',
+      at: at(0),
+    });
+    // A turn with no fight shows its story, which is not kept; an answer not known, nothing.
+    expect(sightOf(ev(PLAYER_TURN_EVENT, { ...turn, outcome: { kind: 'gain' } }))).toBeUndefined();
+    expect(sightOf(ev(PLAYER_TURN_EVENT, { ...turn, answer: null }))).toBeUndefined();
+  });
 });
 
 describe('the reducer of a picture', () => {
@@ -124,6 +156,16 @@ describe('the reducer of a picture', () => {
       reduce(next, { type: MEDIA_EVENT, t: T, entity: 'place', key: 'B1', ...PLACE, media })
     ).toBe(next);
     expect(reduce(s, { type: MEDIA_EVENT, t: T, entity: 'story' })).toBe(s);
+  });
+
+  it('adds a guardian’s to its guardian, by its name (#31)', () => {
+    const s = initialState();
+    const media = { ...image('sha256:bb', 0), source: { ...image('x', 0).source, via: 'turn' } };
+    const event = { type: MEDIA_EVENT, t: T, entity: 'guardian', key: 'Gino 🐸', name: 'Gino 🐸' };
+    const next = reduce(s, { ...event, media });
+    expect(next.bestiary['Gino 🐸']).toMatchObject({ level: null, media: [media] });
+    expect(next.places).toBe(s.places);
+    expect(reduce(next, { ...event, media })).toBe(next);
   });
 });
 
