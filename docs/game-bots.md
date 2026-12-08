@@ -1342,7 +1342,9 @@ training answer as it does the owner's (§5.2, §5.3, §5.4). Per player:
   picture (`shown`) and its message (`message`); the picture as last seen (`current`, an entry of
   §6.2, or none) and when (`as_of`: the latest profile it was fetched from, or seen without one);
   and every picture kept (`media`, newest last, the same picture seen again one entry). A fetch that
-  fails, or none without the `photo` edge, leaves `current` as it was, older than `seen`. **Read:**
+  fails, or none without the `photo` edge, leaves `current` as it was, older than `seen`; a failed
+  one is tried again, bounded, while that profile is their latest (§6.2, since 0.69.1, #32), and is
+  not asked for again at a start: their next profile fetches it. **Read:**
   `state.profilePicture({ player? })`, the owner's unless named (a username in any case, or an id):
   `{ player, picture, as_of, seen, shown, media }`, `picture` the entry whose bytes
   `state.media({ id })` gives (none: their latest profile showed none, or none was fetched yet);
@@ -1469,18 +1471,31 @@ guardian (§5); a story's creation card its story's, a guardian's confirmation i
   be deleted or edited later, so its first sight may be the only one; the catch-up from the event
   log at a start fetches nothing. A place pictured is not fetched again, so a picture changed later
   is seen only in a seed. A guardian's the same way (§6.7): its confirmation (`loregame.generated`'s
-  `confirmation`), else a turn that fought it (`loregame.playerTurn`'s `answer`); its backfill
-  (§6.7) is the one fetch a start makes. A player's profile picture is the exception: fetched at
-  each profile of theirs heard live that carries media (`loregame.profile`'s `message`), since it
-  may change at any time (§6.1).
+  `confirmation`), else a turn that fought it (`loregame.playerTurn`'s `answer`); a guardian still
+  without a picture is the one fetch a start makes (§6.7). A player's profile picture is the
+  exception: fetched at each profile of theirs heard live that carries media (`loregame.profile`'s
+  `message`), since it may change at any time (§6.1).
+- **A failed fetch is tried again,** bounded (since game-bots 0.69.1, #32): one that threw or
+  answered why not (not connected, not downloaded, refused) is retried after 1 minute, 10 minutes, 1
+  hour, 6 hours, then 24 hours (`PICTURE_RETRIES`), five retries, then waits for its next sight, a
+  warning logged at each failure and one at the last (`given up until its next sight`). A message
+  without a photo is final, never retried. Each wait is a timer outside the queue, which queues the
+  fetch like any other when due, so a retry never holds the others up; a retry no longer wanted is
+  dropped: the place or guardian pictured since, or the player's newer profile seen. A new sight
+  fetches at once, the retry due of an earlier one dropped and the count started anew. The retries
+  due are in memory alone, so **each start asks once** for the picture of every guardian with none
+  whose message is known (its confirmation, else its latest fight, as the state holds them; no read
+  of the log), and logs how many
+  (`the guardians' pictures still wanted: <n> asked for at the start`): a start is the backfill
+  after an outage. A player's is not asked for at a start (§6.1), nor is a place's.
 - **An entry** is `{ id, kind, mime?, width?, height?, source: { chat, message, via, at } }`: `id`
   `sha256:<hex>` of the bytes; `kind` `image` (kept), `other` (the message holds no photo: another
   kind of media, its source alone), or `unknown` (not fetched: no `photo` edge, or the fetch failed;
-  tried again at the next sight); `via` `creation`, `arrival`, `v`, `export` (a seed), `turn` (a
-  guardian's, fought), `confirmation` (a guardian's, made) or `profile` (a player's). Without the
-  edge, a place's or a guardian's first sight's source is kept, no bytes (a player's profile seen is
-  in their record, §6.1). A picture that changes is a new entry, the old kept; the same picture seen
-  again is one.
+  tried again as above, one entry however many tries); `via` `creation`, `arrival`, `v`, `export` (a
+  seed), `turn` (a guardian's, fought), `confirmation` (a guardian's, made) or `profile` (a
+  player's). Without the edge, a place's or a guardian's first sight's source is kept, no bytes (a
+  player's profile seen is in their record, §6.1). A picture that changes is a new entry, the old
+  kept; the same picture seen again is one.
 - **The bytes** are the state node's files (D149), `sha256-<hex>`, one per picture whatever the
   places showing it; never in `state.json`. `state.media({ id })` answers them as the core's
   `MediaResult` (D153), `{ ok: true, media: { data, mime, width?, height? } | null }` or
@@ -1743,7 +1758,9 @@ characters with their pictures and their authors.
   `{ chat, message, at }`, the ways to its picture; and `media`, its pictures (§6.2), newest last.
 - **Its picture** is fetched once, at its first sight heard live while it has none, as a place's is:
   from its confirmation when it is made, else from the first fight heard; a guardian pictured is not
-  fetched again. Without the `photo` edge, where it was first seen is kept, no bytes.
+  fetched again. Without the `photo` edge, where it was first seen is kept, no bytes. Since 0.69.1
+  (#32), a failed fetch is tried again, bounded, and each start asks once for the picture of every
+  guardian still without one, from its confirmation, else its latest fight (§6.2).
 - **Its author** is its creation's (§6.4), joined when read: the season's earliest guardian of its
   name, amendable there. One no creation names (made in a private chat the account does not read, or
   before the record) has none.
@@ -1760,11 +1777,13 @@ characters with their pictures and their authors.
   made before 0.68.0, whose outcome carries no `confirmation`, is given the message of its player's
   guardian flow closed at its confirmation in its chat, the latest within 15 minutes before its
   outcome (`loregame.flow`, since 0.66.0), each to one guardian. Then the picture of each guardian
-  that has none is fetched from its confirmation, else its latest fight: a message still there gives
-  it, one deleted or refused is kept as `unknown` and tried again at its next fight. A migration,
-  not a rebuild: a new `reducerVersion` would rebuild the whole state from the log alone, losing
-  what the exports' history gave it (§6.5). A rebuild from a history fills it from the exports too,
-  and keeps the pictures across it.
+  that has none is fetched from its confirmation, else its latest fight, as at every start since
+  0.69.1: a message still there gives it, one that fails is kept as `unknown` and tried again
+  (§6.2). That start ran while the account's photo download was broken in the shell (fixed in
+  MegaBotTron1999 0.1.120), so every fetch failed; the first start of 0.69.1 asks for them again. A
+  migration, not a rebuild: a new `reducerVersion` would rebuild the whole state from the log alone,
+  losing what the exports' history gave it (§6.5). A rebuild from a history fills it from the
+  exports too, and keeps the pictures across it.
 - **What the record allows** [M: a dry run on the live log of 7 Dec 2026]: the log holds players'
   turns from 17 Nov 2026, their fights from 18 Nov: 399 fights of 26 guardians, 353 with the bot's
   answer known; 9 guardians made, 4 of them since the flows are logged (4 Dec), each paired with its

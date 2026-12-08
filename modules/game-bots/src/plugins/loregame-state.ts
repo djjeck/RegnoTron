@@ -89,12 +89,15 @@
  *   (fetched once, from its confirmation, else a turn that fought it). `state.bestiary({ name?,
  *   author? })` reads them, each with its author (its creation's) and latest picture. Added, empty,
  *   by the migration to 0.68.0, which leaves `bestiary-backfill`: the next start reads the log
- *   once for them, and fetches the pictures they lack.
+ *   once for them. Each start asks again for the pictures they lack (#32).
  * - **Profile pictures** (#31, docs/game-bots.md §6.1, src/profile-picture.ts): each player's
  *   `picture`, as the profiles the account reads show it (a profile is a photo, its picture the
  *   player's): fetched through `photo` at each profile heard live that carries one, or none as of a
  *   profile without one. `state.profilePicture({ player? })` reads it. Added, none known, by the
  *   migration to 0.69.0.
+ * - **A failed fetch** (#32), of any picture, is tried again after 1 min, 10 min, 1 h, 6 h and
+ *   24 h (`PICTURE_RETRIES`), each a timer outside the queue, dropped once the picture is wanted no
+ *   more; after the fifth it waits for its next sight.
  * - **A rebuild from exports** (#21, docs/game-bots.md §6.5, src/history.ts): a history in its store
  *   (`history`, tools/lore-history: every parser event a replay of the exports gave) is taken at
  *   the next start: the state starts empty and reduces the history and its own log together, each
@@ -148,6 +151,7 @@ import {
   type Plugin,
   type PluginContext,
   sniffMime,
+  type TimerHandle,
 } from '@megabottron1999/core';
 import { type ReadinessState } from '@megabottron1999/turns/readiness.ts';
 import {
@@ -249,6 +253,7 @@ import {
 } from '#src/media.ts';
 import { isId, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 import { LOREGAME_PARSER, REQUIREMENTS_EVENT, RESET_EVENT } from '#src/plugins/loregame.ts';
+import { type ProfilePictureView } from '#src/profile-picture.ts';
 import { reachOf } from '#src/reach.ts';
 import { statsOf } from '#src/stats.ts';
 import { tripOf } from '#src/trips.ts';
@@ -1715,6 +1720,19 @@ export type MediaSeed = z.infer<typeof seedSchema>;
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/**
+ * How long a failed fetch of a picture waits before each retry (#32): five retries, bounded so that
+ * a fault that lasts cannot keep the queue busy; after the last, the picture waits for its next
+ * sight.
+ */
+export const PICTURE_RETRIES: readonly number[] = [
+  60_000,
+  10 * 60_000,
+  60 * 60_000,
+  6 * 60 * 60_000,
+  24 * 60 * 60_000,
+];
+
 /** The account's `photo`, as its input gives it. */
 interface Photos {
   actions: { photo: FetchPhoto };
@@ -1769,6 +1787,8 @@ async function create(ctx: PluginContext): Promise<Instance> {
   /** The entities whose picture is being fetched, each `<entity>:<key>`. */
   const fetching = new Set<string>();
   let queue: Promise<void> = Promise.resolve();
+  /** The retries due of the fetches that failed (#32), by the same tags: in memory alone. */
+  const retries = new Map<string, TimerHandle>();
   /** The ids identified this run (`identify`): each once its username is known. */
   const identified = new Set<string>();
   /**
@@ -1903,8 +1923,11 @@ async function create(ctx: PluginContext): Promise<Instance> {
     at: s.at,
   });
 
-  /** Fetches the picture `s` shows, keeps its bytes, and gives its entry. */
-  const fetch = async (s: Sight, photo: Photos, none: boolean): Promise<void> => {
+  /**
+   * Fetches the picture `s` shows, keeps its bytes, and gives its entry: whether to try again, the
+   * fetch having thrown or answered why not (#32). A message without a photo is final.
+   */
+  const fetch = async (s: Sight, photo: Photos, none: boolean): Promise<boolean> => {
     const source = sourceOf(s);
     const unknown = (why: string): void => {
       ctx.log.warn(`the picture of ${s.entity} ${s.key} (message ${s.message}): ${why}`);
@@ -1915,15 +1938,15 @@ async function create(ctx: PluginContext): Promise<Instance> {
       r = await photo.actions.photo({ chat: s.chat, message: s.message });
     } catch (e) {
       unknown(message(e));
-      return;
+      return true;
     }
     if (!r.ok) {
       unknown(r.error);
-      return;
+      return true;
     }
     if (r.media === null) {
       give(s, { id: null, kind: 'other', source });
-      return;
+      return false;
     }
     const { data, mime } = r.media;
     const id = mediaIdOf(data);
@@ -1933,7 +1956,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
         ctx.store.files.write(file, data, { type: mime });
     } catch (e) {
       unknown(`not kept: ${message(e)}`);
-      return;
+      return false;
     }
     const size = imageSize(data);
     const width = r.media.width ?? size?.width;
@@ -1946,6 +1969,56 @@ async function create(ctx: PluginContext): Promise<Instance> {
       ...(height === undefined ? {} : { height }),
       source,
     });
+    return false;
+  };
+
+  /**
+   * Whether the picture `s` shows is still wanted: a place's or a guardian's while it has none; a
+   * player's while `s` is still their latest profile, its picture not fetched (#32).
+   */
+  const stillWanted = (s: Sight): boolean => {
+    if (s.entity !== 'player') return wantsPicture(mediaKept(s));
+    const p = reads['profilePicture']?.({ player: s.key }) as ProfilePictureView | null | undefined;
+    return p?.shown === true && p.seen === s.at && p.as_of !== s.at;
+  };
+
+  /**
+   * The fetch of the picture `s` shows (its tag's), queued after the others: its `attempt`th, 0 the
+   * first; one that fails is tried again later (`again`).
+   */
+  const ask = (tag: string, s: Sight, photo: Photos, none: boolean, attempt: number): void => {
+    ctx.clock.clearTimeout(retries.get(tag));
+    retries.delete(tag);
+    fetching.add(tag);
+    queue = queue
+      .then(async () => {
+        if (await fetch(s, photo, none)) again(tag, s, attempt);
+      })
+      .finally(() => fetching.delete(tag));
+  };
+  /**
+   * A failed fetch's retry (#32), after the delay its `attempt` names (`PICTURE_RETRIES`): a timer
+   * outside the queue, which queues it like any other when due, if still wanted; after the last,
+   * none, the picture waiting for its next sight.
+   */
+  const again = (tag: string, s: Sight, attempt: number): void => {
+    if (!live) return;
+    const delay = PICTURE_RETRIES[attempt];
+    if (delay === undefined) {
+      ctx.log.warn(
+        `the picture of ${s.entity} ${s.key} (message ${s.message}): given up until its next sight, after ${PICTURE_RETRIES.length} retries`
+      );
+      return;
+    }
+    const timer = ctx.clock.setTimeout(() => {
+      retries.delete(tag);
+      const photo = ctx.useOptional<Photos>(PHOTO_INPUT);
+      if (!live || photo === undefined || fetching.has(tag) || !stillWanted(s)) return;
+      // A guardian's or a place's first failure recorded its `unknown` entry: none again.
+      const none = s.entity !== 'player' && mediaKept(s).length === 0;
+      ask(tag, s, photo, none, attempt + 1);
+    }, delay);
+    retries.set(tag, timer);
   };
 
   /** An event the state has applied: the entity it shows, if it still wants its picture. */
@@ -1963,8 +2036,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
       const tag = `player:${s.key}:${s.chat}/${s.message}`;
       const photo = ctx.useOptional<Photos>(PHOTO_INPUT);
       if (fetching.has(tag) || photo === undefined) return;
-      fetching.add(tag);
-      queue = queue.then(() => fetch(s, photo, false)).finally(() => fetching.delete(tag));
+      ask(tag, s, photo, false, 0);
       return;
     }
     const tag = `${s.entity}:${s.key}`;
@@ -1978,16 +2050,15 @@ async function create(ctx: PluginContext): Promise<Instance> {
       if (none) give(s, { id: null, kind: 'unknown', source: sourceOf(s) });
       return;
     }
-    fetching.add(tag);
-    queue = queue.then(() => fetch(s, photo, none)).finally(() => fetching.delete(tag));
+    // A new sight: fetched now, a retry due of an earlier one dropped (`ask`), its count anew.
+    ask(tag, s, photo, none, 0);
   };
 
   /**
    * The backfill of the guardians (#31), once, after the migration to 0.68.0: the fights and the
-   * guardians made the event log holds, handed to the reducer as history (announced to no one),
-   * then the picture of each guardian that has none fetched from its confirmation, else its latest
-   * fight (a message still there, or refused and tried again at its next sight). A start's read of
-   * the whole log, which MegaBotTron1999's D225 allows at a start alone.
+   * guardians made the event log holds, handed to the reducer as history (announced to no one); the
+   * start then asks for the pictures they lack (`askAgain`). A start's read of the whole log, which
+   * MegaBotTron1999's D225 allows at a start alone.
    */
   const backfill = (): void => {
     if (ctx.store.read(BESTIARY_BACKFILL) === undefined) return;
@@ -1995,6 +2066,18 @@ async function create(ctx: PluginContext): Promise<Instance> {
     const sightings = sightingsInLog(entries);
     deliver?.({ type: BESTIARY_EVENT, t: ctx.clock.now(), sightings, playback: true }, undefined);
     queueMicrotask(() => ctx.store.remove(BESTIARY_BACKFILL));
+    ctx.log.info(
+      `${BESTIARY_BACKFILL} taken: ${entries.length} event(s) read, ${sightings.length} guardian sighting(s), ${Object.keys(bestiary()).length} guardian(s) kept`
+    );
+  };
+
+  /**
+   * At each start (#32), the retries due being in memory alone: the picture of each guardian that
+   * has none asked for once, from its confirmation, else its latest fight, as the state holds them
+   * (no read of the log). A player's is not: their next profile fetches it.
+   */
+  const askAgain = (): void => {
+    if (ctx.useOptional<Photos>(PHOTO_INPUT) === undefined) return;
     let asked = 0;
     for (const [name, g] of Object.entries(bestiary())) {
       const from = pictureSourceOf(g);
@@ -2002,9 +2085,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
       asked += 1;
       want({ entity: 'guardian', key: name, name, ...from });
     }
-    ctx.log.info(
-      `${BESTIARY_BACKFILL} taken: ${entries.length} event(s) read, ${sightings.length} guardian sighting(s), ${Object.keys(bestiary()).length} guardian(s) kept, ${asked} picture(s) asked for`
-    );
+    ctx.log.info(`the guardians' pictures still wanted: ${asked} asked for at the start`);
   };
 
   /**
@@ -2182,11 +2263,14 @@ async function create(ctx: PluginContext): Promise<Instance> {
       sightings();
       creationsSeed();
       backfill();
+      askAgain();
       // No history to take, and the state holds the season before a reset: stopped again.
       if (history === undefined) staleStop();
     },
     async stop() {
       live = false;
+      for (const timer of retries.values()) ctx.clock.clearTimeout(timer);
+      retries.clear();
       await queue;
       await inner.stop?.();
     },
@@ -2208,7 +2292,7 @@ export const loregameStatePlugin: Plugin = {
         type: 'interface',
         members: ['actions.photo'],
         optional: true,
-        help: "The account's photos (telegram-user, D151): each picture of a place or a guardian fetched once, at its first sight, and a player's profile picture at each profile of theirs heard; without it, where a place or guardian was seen, no bytes",
+        help: "The account's photos (telegram-user, D151): each picture of a place or a guardian fetched once, at its first sight, and a player's profile picture at each profile of theirs heard; a failed fetch tried again after 1 min, 10 min, 1 h, 6 h and 24 h, then at its next sight; each guardian without a picture asked for again at a start; without it, where a place or guardian was seen, no bytes",
       },
     },
     interface: {

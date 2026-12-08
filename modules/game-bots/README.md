@@ -406,6 +406,16 @@ start reads the event log once for the fights and the guardians made in it (a gu
 then fetches the picture of each that has none, from its confirmation, else its latest fight, if the
 message is still there.
 
+Since 0.69.1 (#32), **a failed fetch** of any picture (a place's, a guardian's or a player's: one
+that threw or answered why not; a message without a photo is final) **is tried again** after 1
+minute, 10 minutes, 1 hour, 6 hours and 24 hours, then waits for its next sight, with a warning at
+each failure and one at the last (`given up until its next sight`). Each wait is a timer outside the
+one-at-a-time queue, dropped once the picture is wanted no more (pictured since, or the player's
+newer profile seen). The retries are in memory alone, so **each start asks once** for the picture of
+every guardian still without one, from its confirmation, else its latest fight (no read of the log),
+and logs `the guardians' pictures still wanted: <n> asked for at the start`; a player's waits for
+their next profile.
+
 It keeps **each player's profile picture** (`players.<key>.picture`, docs/game-bots.md §6.1, since
 0.69.0, #31; `src/profile-picture.ts`), as last seen in any profile of theirs the account reads (a
 profile is a photo of it): fetched through `photo` at each profile heard live that carries media,

@@ -93,12 +93,16 @@ export async function bootState(
     ...(o.ids === true ? { people: true, selfId: OWNER_ID } : {}),
   });
   const records: BusEvent[] = [];
+  /** The lines the process log printed (its plugins' warnings among them). */
+  const printed: string[] = [];
   const core = new Core({
     clock,
     dataDir: path.join(dir, 'data'),
     ...(graphed ? { graphFile: new GraphFile(path.join(dir, 'graph')) } : {}),
     events: log,
-    print: () => undefined,
+    print: (line) => printed.push(line),
+    // Every line as it comes, none counted.
+    collapseMs: 0,
     record: (r) => {
       records.push(r as BusEvent);
       return log.write(r);
@@ -256,5 +260,6 @@ export async function bootState(
     edit,
     rest,
     ready,
+    printed,
   };
 }

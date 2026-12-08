@@ -3703,6 +3703,20 @@ describe('the pictures of the places', () => {
   });
 });
 
+/** A player's profile, as the bot answers `/info` (§5.5): the caption of their picture. */
+const PROFILE_OF = (player: string) =>
+  [
+    `👤 ${player}`,
+    '',
+    '👥 Nessuna azienda',
+    '',
+    'Livello 3 (233 ⚔️)',
+    '',
+    'Il Bene 😇',
+    'Episodio 10',
+    '50 ₭',
+  ].join('\n');
+
 describe('the guardians and their pictures (#31)', () => {
   const GINO = 'Gino il Rospo 🐸';
   const RINO = 'Rino 🦏';
@@ -3826,21 +3840,143 @@ describe('the guardians and their pictures (#31)', () => {
     expect(fs.readdirSync(docs).some((f) => f.startsWith('bestiary-backfill'))).toBe(false);
     await back.core.stop();
   });
+
+  /** Bob makes Gino in the group, the confirmation's photo `photo`: its message id. */
+  const confirmGino = async (run: Run, photo: Uint8Array | string): Promise<string> => {
+    const asked = await run.group('bob', '/generaguardiano');
+    const confirmation = await run.group(
+      'LoreGameBot',
+      `Stai per generare il guardiano ${GINO}. Sei sicuro?`,
+      {
+        replyTo: asked,
+        photo: typeof photo === 'string' ? photo : { data: photo, mime: 'image/jpeg' },
+      }
+    );
+    await run.group(
+      'LoreGameBot',
+      `La tua idea si materializza... hai generato il guardiano ${GINO} [L3]!\n\nHai ottenuto 50₭!`
+    );
+    await run.fetched();
+    return confirmation;
+  };
+  /** How many times the fetch of `message`'s picture was told failed. */
+  const failures = (run: Run, message: string): number =>
+    run.printed.filter((l) => l.includes(`(message ${message}): `) && !l.includes('given up'))
+      .length;
+
+  it('tries a failed fetch again after 1 min, 10 min, 1 h, 6 h and 24 h, then waits for its next sight (#32)', async () => {
+    const run = await bootState(path.join(dir, 'guardian-retries'), { photos: true });
+    const confirmation = await confirmGino(run, 'not connected');
+    expect(guardianMedia(run, GINO)).toMatchObject([
+      { id: null, kind: 'unknown', source: { message: confirmation } },
+    ]);
+    expect(failures(run, confirmation)).toBe(1);
+    for (const [i, delay] of [MIN, 10 * MIN, 60 * MIN, 6 * 60 * MIN, 24 * 60 * MIN].entries()) {
+      run.clock.advance(delay - 1);
+      await run.fetched();
+      expect(failures(run, confirmation)).toBe(i + 1);
+      run.clock.advance(1);
+      await run.fetched();
+      expect(failures(run, confirmation)).toBe(i + 2);
+    }
+    // The first failure's entry alone, none added by the retries; given up, told once.
+    expect(guardianMedia(run, GINO)).toMatchObject([{ kind: 'unknown' }]);
+    expect(guardianMedia(run, GINO)).toHaveLength(1);
+    expect(run.printed.filter((l) => l.includes('given up until its next sight'))).toHaveLength(1);
+    // Fetchable now, but not asked again before its next sight, a fight.
+    run.account.givePhoto(GROUP, confirmation, { data: jpeg(7), mime: 'image/jpeg' });
+    run.clock.advance(7 * 24 * 60 * MIN);
+    await run.fetched();
+    expect(failures(run, confirmation)).toBe(6);
+    const answer = await fought(run, GINO, 4, jpeg(8));
+    await run.fetched();
+    expect(guardianMedia(run, GINO)).toMatchObject([
+      { kind: 'unknown' },
+      { id: mediaIdOf(jpeg(8)), source: { message: answer, via: 'turn' } },
+    ]);
+    await run.core.stop();
+  }, 15_000);
+
+  it('fetches it at a retry once it can, and drops a retry a later sight made needless (#32)', async () => {
+    const run = await bootState(path.join(dir, 'guardian-retried'), { photos: true });
+    const confirmation = await confirmGino(run, 'not connected');
+    run.clock.advance(MIN);
+    await run.fetched();
+    expect(failures(run, confirmation)).toBe(2);
+    run.account.givePhoto(GROUP, confirmation, { data: jpeg(7), mime: 'image/jpeg' });
+    run.clock.advance(10 * MIN);
+    await run.fetched();
+    expect(guardianMedia(run, GINO)).toMatchObject([
+      { kind: 'unknown' },
+      { id: mediaIdOf(jpeg(7)), source: { message: confirmation, via: 'confirmation' } },
+    ]);
+    // A fight's picture refused, then another fight's fetched: the first's retry dropped.
+    const turn = await run.group('carol', '/lore');
+    const refused = await run.group('LoreGameBot', fight(RINO, 6), {
+      replyTo: turn,
+      photo: 'not connected',
+    });
+    await run.fetched();
+    const answer = await fought(run, RINO, 6, jpeg(9));
+    await run.fetched();
+    run.clock.advance(2 * 24 * 60 * MIN);
+    await run.fetched();
+    expect(failures(run, confirmation)).toBe(2);
+    expect(failures(run, refused)).toBe(1);
+    expect(guardianMedia(run, RINO)).toMatchObject([
+      { kind: 'unknown', source: { message: refused } },
+      { id: mediaIdOf(jpeg(9)), source: { message: answer } },
+    ]);
+    await run.core.stop();
+  });
+
+  it('asks again at a start for every guardian without a picture, never a player’s (#32)', async () => {
+    const d = path.join(dir, 'guardians-asked-again');
+    const run = await bootState(d, { photos: true });
+    const confirmation = await confirmGino(run, 'not connected');
+    const turn = await run.group('carol', '/lore');
+    const answer = await run.group('LoreGameBot', fight(RINO, 6), {
+      replyTo: turn,
+      photo: 'not connected',
+    });
+    const profile = await run.group('LoreGameBot', PROFILE_OF('bob'), { photo: 'not connected' });
+    await run.fetched();
+    expect(failures(run, profile)).toBe(1);
+    await run.core.stop();
+    const photo = (message: string, n: number) => ({
+      chat: GROUP,
+      message,
+      photo: { data: jpeg(n), mime: 'image/jpeg' },
+    });
+    const back = await bootState(d, {
+      at: T0 + 3 * 60 * MIN,
+      photos: true,
+      given: [photo(confirmation, 7), photo(answer, 9), photo(profile, 21)],
+    });
+    await back.fetched();
+    expect(back.printed.some((l) => l.includes('2 asked for at the start'))).toBe(true);
+    expect(guardianMedia(back, GINO)).toMatchObject([
+      { kind: 'unknown' },
+      { id: mediaIdOf(jpeg(7)), source: { message: confirmation, via: 'confirmation' } },
+    ]);
+    expect(guardianMedia(back, RINO)).toMatchObject([
+      { kind: 'unknown' },
+      { id: mediaIdOf(jpeg(9)), source: { message: answer, via: 'turn' } },
+    ]);
+    // Bob's profile picture waits for his next profile; nothing is retried after a start.
+    expect(back.read('profilePicture', { player: 'bob' })).toMatchObject({ picture: null });
+    back.clock.advance(2 * 24 * 60 * MIN);
+    await back.fetched();
+    expect(back.read('profilePicture', { player: 'bob' })).toMatchObject({ picture: null });
+    // Pictured, none is asked for at the next start.
+    await back.core.stop();
+    const third = await bootState(d, { at: T0 + 6 * 60 * MIN, photos: true });
+    expect(third.printed.some((l) => l.includes('0 asked for at the start'))).toBe(true);
+    await third.core.stop();
+  });
 });
 
 describe('the players’ profile pictures (#31)', () => {
-  const PROFILE = (player: string) =>
-    [
-      `👤 ${player}`,
-      '',
-      '👥 Nessuna azienda',
-      '',
-      'Livello 3 (233 ⚔️)',
-      '',
-      'Il Bene 😇',
-      'Episodio 10',
-      '50 ₭',
-    ].join('\n');
   const iso = (t: number): string => new Date(t).toISOString();
   const photo = (n: number) => ({ data: jpeg(n), mime: 'image/jpeg' });
 
@@ -3849,7 +3985,7 @@ describe('the players’ profile pictures (#31)', () => {
     const run = await bootState(d, { photos: true, ids: true });
     // Bob's profile, asked in the group: a photo, his picture.
     const asked = await run.group('alice', '/info bob', { own: true, senderId: OWNER_ID });
-    const first = await run.group('LoreGameBot', PROFILE('bob'), {
+    const first = await run.group('LoreGameBot', PROFILE_OF('bob'), {
       replyTo: asked,
       photo: photo(21),
     });
@@ -3881,7 +4017,7 @@ describe('the players’ profile pictures (#31)', () => {
     });
     // The same picture, later: one picture, seen later.
     run.clock.advance(10 * MIN);
-    const again = await run.group('LoreGameBot', PROFILE('bob'), { photo: photo(21) });
+    const again = await run.group('LoreGameBot', PROFILE_OF('bob'), { photo: photo(21) });
     await run.fetched();
     expect(run.read('profilePicture', { player: 'BOB' })).toMatchObject({
       picture: { id: mediaIdOf(jpeg(21)), source: { message: again } },
@@ -3890,7 +4026,7 @@ describe('the players’ profile pictures (#31)', () => {
     });
     // Removed: a profile without a picture, none as of it.
     run.clock.advance(10 * MIN);
-    await run.group('LoreGameBot', PROFILE('bob'));
+    await run.group('LoreGameBot', PROFILE_OF('bob'));
     expect(run.read('profilePicture', { player: 'bob' })).toMatchObject({
       picture: null,
       as_of: iso(T0 + 20 * MIN),
@@ -3900,7 +4036,7 @@ describe('the players’ profile pictures (#31)', () => {
     });
     // A new one, kept beside the old; one the account cannot fetch, its profile seen alone.
     run.clock.advance(10 * MIN);
-    await run.group('LoreGameBot', PROFILE('bob'), { photo: photo(22) });
+    await run.group('LoreGameBot', PROFILE_OF('bob'), { photo: photo(22) });
     await run.fetched();
     expect(run.read('profilePicture', { player: 'bob' })).toMatchObject({
       picture: { id: mediaIdOf(jpeg(22)) },
@@ -3908,7 +4044,7 @@ describe('the players’ profile pictures (#31)', () => {
       media: [{ id: mediaIdOf(jpeg(21)) }, { id: mediaIdOf(jpeg(22)) }],
     });
     run.clock.advance(10 * MIN);
-    await run.group('LoreGameBot', PROFILE('bob'), { photo: 'MESSAGE_ID_INVALID' });
+    await run.group('LoreGameBot', PROFILE_OF('bob'), { photo: 'MESSAGE_ID_INVALID' });
     await run.fetched();
     expect(run.read('profilePicture', { player: 'bob' })).toMatchObject({
       picture: { id: mediaIdOf(jpeg(22)) },
@@ -3928,7 +4064,7 @@ describe('the players’ profile pictures (#31)', () => {
     expect(run.read('profilePicture')).toBeNull();
     expect(run.read('profilePicture', { player: 'nobody' })).toBeNull();
     await run.owner('/me');
-    await run.bot(PROFILE('alice'));
+    await run.bot(PROFILE_OF('alice'));
     expect(run.read('profilePicture')).toMatchObject({
       player: { id: OWNER_ID },
       picture: null,
@@ -3939,7 +4075,7 @@ describe('the players’ profile pictures (#31)', () => {
 
   it('keeps the profile seen, no picture, without the photo edge', async () => {
     const run = await bootState(path.join(dir, 'profile-no-edge'), { group: true });
-    await run.group('LoreGameBot', PROFILE('bob'), { media: { kind: 'photo' } });
+    await run.group('LoreGameBot', PROFILE_OF('bob'), { media: { kind: 'photo' } });
     await run.fetched();
     expect(run.read('profilePicture', { player: 'bob' })).toMatchObject({
       picture: null,
@@ -3947,6 +4083,41 @@ describe('the players’ profile pictures (#31)', () => {
       seen: iso(T0),
       shown: true,
       media: [],
+    });
+    await run.core.stop();
+  });
+
+  it('tries a failed fetch again while that profile is their latest (#32)', async () => {
+    const run = await bootState(path.join(dir, 'profile-retries'), { photos: true });
+    const tries = (message: string): number =>
+      run.printed.filter((l) => l.includes(`(message ${message}): `) && !l.includes('given up'))
+        .length;
+    const first = await run.group('LoreGameBot', PROFILE_OF('bob'), { photo: 'not connected' });
+    await run.fetched();
+    run.clock.advance(MIN);
+    await run.fetched();
+    expect(tries(first)).toBe(2);
+    // Fetchable at the next retry: their picture as of that profile.
+    run.account.givePhoto(GROUP, first, photo(21));
+    run.clock.advance(10 * MIN);
+    await run.fetched();
+    expect(run.read('profilePicture', { player: 'bob' })).toMatchObject({
+      picture: { id: mediaIdOf(jpeg(21)), source: { message: first } },
+      as_of: iso(T0),
+      seen: iso(T0),
+    });
+    // A failed one, then a newer profile without a picture: its retry dropped.
+    const second = await run.group('LoreGameBot', PROFILE_OF('bob'), { photo: 'not connected' });
+    await run.fetched();
+    run.clock.advance(30_000);
+    await run.group('LoreGameBot', PROFILE_OF('bob'));
+    run.clock.advance(2 * 24 * 60 * MIN);
+    await run.fetched();
+    expect(tries(second)).toBe(1);
+    expect(run.read('profilePicture', { player: 'bob' })).toMatchObject({
+      picture: null,
+      shown: false,
+      media: [{ id: mediaIdOf(jpeg(21)) }],
     });
     await run.core.stop();
   });
