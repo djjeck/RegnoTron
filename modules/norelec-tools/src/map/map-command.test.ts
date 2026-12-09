@@ -29,12 +29,12 @@ function answer(refuse: (photo: CommandPhoto) => boolean = () => false) {
   const a: Answer = {
     text: (text) => {
       sent.push(text);
-      return Promise.resolve();
+      return Promise.resolve(undefined);
     },
     photo: (photo) => {
       sent.push(typeof photo === 'string' ? photo : `upload ${photo.mime}`);
       if (refuse(photo)) return Promise.reject(new Error('400: wrong file identifier'));
-      return Promise.resolve(`photo-${++n}`);
+      return Promise.resolve({ photo: `photo-${++n}` });
     },
   };
   return { a, sent };
@@ -69,8 +69,8 @@ describe('/map', () => {
     const m = fakeMap();
     const handle = mapCommand({ map: m.map });
     // MegaBotTron1999 0.1.114 resolves with the message's and the picture's ids, not the id alone.
-    const sent = { message: 'm-1', photo: 'photo-1' } as unknown as string;
-    await handle({ text: () => Promise.resolve(), photo: () => Promise.resolve(sent) });
+    const sent = { message: 'm-1', photo: 'photo-1' };
+    await handle({ text: () => Promise.resolve(undefined), photo: () => Promise.resolve(sent) });
     const second = answer();
     await handle(second.a);
     expect(m.uploads).toEqual([['k1', 'photo-1']]);
@@ -82,8 +82,8 @@ describe('/map', () => {
     async (sent) => {
       const m = fakeMap();
       await mapCommand({ map: m.map })({
-        text: () => Promise.resolve(),
-        photo: () => Promise.resolve(sent as unknown as string),
+        text: () => Promise.resolve(undefined),
+        photo: () => Promise.resolve(sent as never),
       });
       expect(m.uploads).toEqual([]);
     }
@@ -92,8 +92,8 @@ describe('/map', () => {
   it('keeps no file id when Telegram gives none', async () => {
     const m = fakeMap();
     await mapCommand({ map: m.map })({
-      text: () => Promise.resolve(),
-      photo: () => Promise.resolve(undefined),
+      text: () => Promise.resolve(undefined),
+      photo: () => Promise.resolve({}),
     });
     expect(m.uploads).toEqual([]);
   });

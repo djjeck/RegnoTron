@@ -21,7 +21,10 @@ export function mapCommand(deps: MapCommandDeps): (answer: Answer) => Promise<vo
   const warn = deps.warn ?? ((line: string) => console.log(line));
   return async (answer) => {
     const photo = await deps.map.photo();
-    if (photo === undefined) return answer.text(NOT_YET);
+    if (photo === undefined) {
+      await answer.text(NOT_YET);
+      return;
+    }
     const upload = async (): Promise<void> => {
       const fileId = pictureId(await answer.photo({ data: photo.png, mime: 'image/png' }));
       if (fileId !== undefined) deps.map.uploaded(photo.key, fileId);

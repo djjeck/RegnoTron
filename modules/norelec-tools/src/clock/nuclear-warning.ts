@@ -82,8 +82,9 @@ export function formatWarning(count: BallCount, footer?: string): string {
 export function nuclearWarningCommand(
   state: Pick<GameState, 'players'>
 ): (answer: Answer) => Promise<void> {
-  return (answer) =>
-    answer.text(formatWarning(countBalls(state)), 'markdown', {
+  return async (answer) => {
+    await answer.text(formatWarning(countBalls(state)), 'markdown', {
       deleteInGroupAfterMs: DELETE_AFTER_MS,
     });
+  };
 }

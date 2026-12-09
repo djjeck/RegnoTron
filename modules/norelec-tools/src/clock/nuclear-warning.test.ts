@@ -151,9 +151,9 @@ describe('nuclearWarningCommand', () => {
     await nuclearWarningCommand(stateWith({ Juno: 422_865, Gianpier: 249_845, Mirco: 22_290 }))({
       text: (t, format, options) => (
         said.push(`${format}, deleted from the group in ${options?.deleteInGroupAfterMs} ms: ${t}`),
-        Promise.resolve()
+        Promise.resolve(undefined)
       ),
-      photo: () => Promise.resolve(undefined),
+      photo: () => Promise.resolve({}),
     });
     expect(DELETE_AFTER_MS).toBe(30_000);
     expect(said).toEqual([

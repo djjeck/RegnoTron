@@ -110,11 +110,11 @@ export function answer() {
   const a: Answer = {
     text: (text, format, options) => {
       texts.push({ text, ...(format && { format }), ...(options && { options }) });
-      return Promise.resolve();
+      return Promise.resolve(undefined);
     },
     photo: (photo) => {
       photos.push(photo);
-      return Promise.resolve('file-1');
+      return Promise.resolve({ photo: 'file-1' });
     },
   };
   return { a, texts, photos };
