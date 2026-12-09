@@ -1,4 +1,5 @@
 import { runParser as run, T0 } from '@megabottron1999/turns/test/parser-run.ts';
+import { HOLD_MS } from '@megabottron1999/turns/turn-parser.ts';
 import { describe, expect, it } from 'vitest';
 import { epiclorelecPlugin, epiclorelecReadyPlugin } from './epiclorelec.ts';
 
@@ -15,6 +16,9 @@ describe('the epiclorelec parser', () => {
       chat: '@EpicLorelecBot',
       text: 'Complimenti 7, alice, mi hai rotto il cazzo 53 volte!',
     });
+    // A message that answers no send is held a moment for one told late (MegaBotTron1999's D248),
+    // and those after it in its chat behind it.
+    p.kit.clock.advance(HOLD_MS);
     // In the group the count names a display name: not alice's for sure.
     p.hear({ ...epic, chat: GROUP, text: 'Complimenti 7, Juno, mi hai rotto il cazzo 3 volte!' });
     const hand = p.hear({
@@ -32,6 +36,7 @@ describe('the epiclorelec parser', () => {
       chat: '@EpicLorelecBot',
       text: "Non è passato abbastanza tempo dall'ultima rottura! Riprova fra poco.",
     });
+    p.kit.clock.advance(HOLD_MS);
     expect(p.outcomes()).toEqual(['count', 'nothing', 'nothing']);
     expect(p.iface.rest()).toMatchObject({ until: T0 + 15 * MIN });
     // A turn's first answer in private that it cannot read is drift.

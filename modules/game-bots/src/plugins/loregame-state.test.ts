@@ -1,4 +1,5 @@
 import { parseManifest, readAnswer } from '@megabottron1999/core';
+import { HOLD_MS } from '@megabottron1999/turns/turn-parser.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -332,7 +333,11 @@ describe('the loregame parser’s bans', () => {
       [{ username: 'carol' }, false],
       [{ username: 'alice' }, true],
     ]);
-    // Another's ban in the group is not the owner's: the actor keeps playing.
+    // Another's ban in the group is not the owner's: the actor keeps playing. The owner's turn is
+    // read once the bans before it, which answer no send, are held a moment (MegaBotTron1999's
+    // D248).
+    run.clock.advance(HOLD_MS);
+    await run.settle();
     expect(run.rest()).toEqual({ until: BAN_END, why: 'the owner is banned' });
     expect(run.of('loregame.turn')).toHaveLength(1);
     await run.core.stop();
@@ -882,7 +887,10 @@ describe('every player, as the group shows them', () => {
     });
     expect(run.read('player', { name: 'alice' })).toMatchObject({ turns: 1 });
     expect(run.read('player', { name: 'nobody' })).toBeNull();
-    // Bob's drop is not the owner's.
+    // Bob's drop is not the owner's. The owner's is read once Bob's turn before it, which answers
+    // no send, is held a moment (MegaBotTron1999's D248).
+    run.clock.advance(HOLD_MS);
+    await run.settle();
     expect(run.read('held')).toEqual({ 'una perla': 1 });
     await run.core.stop();
   });

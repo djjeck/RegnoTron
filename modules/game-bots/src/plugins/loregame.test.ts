@@ -1,4 +1,5 @@
 import { runParser, T0 } from '@megabottron1999/turns/test/parser-run.ts';
+import { HOLD_MS } from '@megabottron1999/turns/turn-parser.ts';
 import { describe, expect, it } from 'vitest';
 import { loregamePlugin } from './loregame.ts';
 import { loregameStatePlugin } from './loregame-state.ts';
@@ -64,6 +65,9 @@ describe('the loregame parser', () => {
       text: "Nessuno vince\n\nL'oggetto si perde nello scontro...",
     });
     p.hear({ ...lore, chat: '@LoreGameBot', text: 'Un messaggio qualunque' });
+    // A reply to a send it does not know is held a moment, for one told late (MegaBotTron1999's
+    // D248), and those after it behind it.
+    p.kit.clock.advance(HOLD_MS);
     expect(p.outcomes()).toEqual([
       'gain',
       'nothing',

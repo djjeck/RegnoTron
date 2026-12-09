@@ -9,7 +9,7 @@ nothing: there is no automation here. Its models of the games include the rules 
 without announcing them, since a rule that is public levels the field.
 
 **Status: v1-alpha.** The code is the parsers, state and tools that ran in production on an earlier,
-monolithic version, now split into modules for MegaBotTron1999 (`v0.1.124`), whose loader installs
+monolithic version, now split into modules for MegaBotTron1999 (`v0.1.125`), whose loader installs
 them into a running shell. Everything here changes freely until the shell's launch.
 
 ## The modules
@@ -82,15 +82,16 @@ Each module's README lists its plugins' config fields.
 ## Developing
 
 MegaBotTron1999 is vendored as a git submodule, `vendor/MegaBotTron1999`, pinned to a tag (now
-`v0.1.124`, with D144's message edits and D145's buttons, as labels, which a plugin asks for, D149's
+`v0.1.125`, with D144's message edits and D145's buttons, as labels, which a plugin asks for, D149's
 files in a plugin's store, D151's photos fetched on demand, D153's `Media`, D165's `resetsAt`,
 D166's module version alone, D167's sender ids, D168's people directory kept, D189's IRC login kept
 in its node, D224's state a fold kept in the store, D227's queries run on the live state, D237's ids
-of what an answer sent and D246's and D247's export media without a caption kept and described, JSON
-and HTML), or to a commit past it when the modules need a change not tagged yet. The shell's
-packages are workspaces here, beside the modules, which are workspaces too (each `@regnotron/<id>`,
-with `exports` `./*` → `./src/*`), so that imports and tests resolve as the loader will resolve
-them.
+of what an answer sent, D246's and D247's export media without a caption kept and described, JSON
+and HTML, and D248's pairing a turn parser declares, with a bot message that pairs with no send held
+a moment for one told late), or to a commit past it when the modules need a change not tagged yet.
+The shell's packages are workspaces here, beside the modules, which are workspaces too (each
+`@regnotron/<id>`, with `exports` `./*` → `./src/*`), so that imports and tests resolve as the
+loader will resolve them.
 
 ```sh
 git clone --recurse-submodules https://github.com/djjeck/RegnoTron.git
