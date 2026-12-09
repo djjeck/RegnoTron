@@ -70,9 +70,11 @@ describe('the game bots’ parsers', () => {
       fs.writeFileSync(path.join(dir, 'graph.json'), JSON.stringify(graph));
       const account = new FakeConnector({ account: 'telegram:alice' });
       const turns: string[] = [];
+      const printed: string[] = [];
       const core = new Core({
         clock: new VirtualClock(T0),
         graphFile: new GraphFile(dir),
+        print: (line) => printed.push(line),
         record: (r) => {
           if (r.type.endsWith('.turn')) turns.push(`${r.type} ${String(r['chat'])}`);
         },
@@ -81,6 +83,8 @@ describe('the game bots’ parsers', () => {
       await core.start();
       expect(core.graphProblems()).toEqual([]);
       expect(core.status().every((s) => s.state === 'running')).toBe(true);
+      // Each declares how it pairs its bot's answers (MegaBotTron1999's D248): no warning at load.
+      expect(printed.filter((l) => l.includes('declares no pairing'))).toEqual([]);
       // In private, an unreadable first answer to a turn is claimed: only to a turn it counts.
       for (const [, bot] of bots) {
         const chat = `@${bot}`;

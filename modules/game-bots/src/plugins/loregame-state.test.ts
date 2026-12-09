@@ -535,10 +535,30 @@ describe('the loregame parser’s accumulo', () => {
       { chat: '-1001', result: 'short', count: 4, max: 20 },
     ]);
     expect(acc(run)).toMatchObject({ count: 4, exact: true });
+    // The shell's parser pairs the owner's answer as the watch did (D248), Bob's being none of the
+    // owner's (held a moment for a send told late, the owner's behind it): the answer to the
+    // owner's command, with its length, which the readiness records.
+    run.clock.advance(HOLD_MS);
+    await run.settle();
+    expect(run.of('loregame.answer')).toMatchObject([
+      {
+        chat: '-1001',
+        command: '/accumulo',
+        outcome: { kind: 'nothing', reason: 'cooldown', result: 'short', count: 4 },
+        answer: { length: SHORT(4, 20).length },
+      },
+    ]);
+    expect(run.of('loregame.answer')[0]?.t).toBe(T0);
+    expect(run.ready()['/accumulo']).toMatchObject({
+      answer: { t: T0, length: SHORT(4, 20).length },
+    });
     // Another player's alone is no one's of ours.
     await run.group('carol', '/acc');
     await run.group('LoreGameBot', USED);
+    run.clock.advance(HOLD_MS);
+    await run.settle();
     expect(run.of('loregame.accumulo')).toHaveLength(1);
+    expect(run.of('loregame.answer')).toHaveLength(1);
     expect(acc(run)).toMatchObject({ count: 4, used_at: null });
     await run.core.stop();
   });
@@ -972,11 +992,56 @@ describe('a player that plays in the group', () => {
     expect(run.rest()).toBeUndefined();
     expect(run.ready()['/lore']).toMatchObject({ ready: true, since: run.clock.now() });
     expect(run.ready()['/accumulo']).toMatchObject({ ready: false });
+    // The shell's parser pairs it too (D248): the answer to the player's send, which the
+    // readiness records, as in private.
+    expect(run.of('loregame.answer')).toMatchObject([
+      {
+        chat: '-1001',
+        command: '/accumulo',
+        outcome: { kind: 'accumulo', result: 'used' },
+        answer: { length: USED.length },
+      },
+    ]);
+    expect(run.ready()['/accumulo']).toMatchObject({
+      answer: { t: run.clock.now(), length: USED.length },
+    });
     // The next turn starts its rest as usual.
     run.clock.advance(60_000);
     const next = await sent(run, '/avventura');
     await run.group('LoreGameBot', gain('una perla [B1]'), { replyTo: next });
     expect(run.ready()['/lore']).toMatchObject({ ready: false });
+    await run.core.stop();
+  });
+
+  it('pairs the answer to its /accumulo heard before its send was told, as the watch does (#16, D248)', async () => {
+    const run = await bootState(path.join(dir, 'r2'), { group: true });
+    const turn = await sent(run, '/avventura');
+    await run.group('LoreGameBot', lit('un sasso [B1]'), { replyTo: turn });
+    run.clock.advance(10_000);
+    // The bot answers before the player tells its parser of the send, sent the same instant.
+    const at = run.clock.now();
+    await run.group('LoreGameBot', USED);
+    expect(run.of('loregame.answer')).toEqual([]);
+    await sent(run, '/accumulo');
+    expect(run.of('loregame.accumulo')).toMatchObject([{ chat: '-1001', result: 'used' }]);
+    expect(run.of('loregame.answer')).toMatchObject([
+      { chat: '-1001', command: '/accumulo', outcome: { kind: 'accumulo', result: 'used' } },
+    ]);
+    expect(run.ready()['/accumulo']).toMatchObject({
+      ready: false,
+      answer: { t: at, length: USED.length },
+    });
+    expect(run.ready()['/lore']).toMatchObject({ ready: true });
+    // Another player's use, alone, after it: none of the owner's sends, answered already.
+    await run.group('bob', '/acc');
+    await run.group('LoreGameBot', USED);
+    run.clock.advance(HOLD_MS);
+    await run.settle();
+    expect(run.of('loregame.answer')).toHaveLength(1);
+    expect(run.of('loregame.playerAccumulo')).toMatchObject([
+      { player: { username: 'alice' }, owner: true },
+      { player: { username: 'bob' }, owner: false },
+    ]);
     await run.core.stop();
   });
 
@@ -1063,7 +1128,21 @@ describe('the training, for a shell player', () => {
       },
       { player: { username: 'alice' }, owner: true, result: 'trained', gym: null, extra: 2 },
     ]);
-    expect(ready(run)).toMatchObject({ ready: false, until: at + DAY });
+    // The shell's parser pairs the owner's alone, as the watch did (D248): the answer to the
+    // player's send, which the readiness records, as in private.
+    expect(run.of('loregame.answer')).toMatchObject([
+      {
+        chat: '-1001',
+        command: '/allenati',
+        outcome: { kind: 'training', learned: 10, extra: 2, gym: null },
+        answer: { length: `${TRAINED}\n\n💪🏻 +2 extra`.length },
+      },
+    ]);
+    expect(ready(run)).toMatchObject({
+      ready: false,
+      until: at + DAY,
+      answer: { t: at, length: `${TRAINED}\n\n💪🏻 +2 extra`.length },
+    });
     expect(run.read('player', { name: 'bob' })).toMatchObject({
       training: { seen: 1, unseen: 0 },
     });
@@ -1075,6 +1154,36 @@ describe('the training, for a shell player', () => {
       training: { seen: 1, unseen: 1 },
     });
     expect(ready(run)).toMatchObject({ ready: true });
+    await run.core.stop();
+  });
+
+  it('pairs the owner’s training, not another player’s identical one before it (D248)', async () => {
+    const run = await bootState(path.join(dir, 't5'), { group: true });
+    // Bob asks, then the owner's player; the bot answers in order, the same words to each.
+    await run.group('bob', '/allenati');
+    run.clock.advance(1000);
+    await sent(run, '-1001');
+    run.clock.advance(1000);
+    await run.group('LoreGameBot', TRAINED);
+    run.clock.advance(1000);
+    const at = run.clock.now();
+    await run.group('LoreGameBot', TRAINED);
+    // Bob's, none of the owner's, is held a moment for a send told late; the owner's behind it.
+    run.clock.advance(HOLD_MS);
+    await run.settle();
+    expect(run.of('loregame.answer')).toMatchObject([
+      { chat: '-1001', command: '/allenati', outcome: { kind: 'training' } },
+    ]);
+    expect(run.of('loregame.answer')[0]?.t).toBe(at);
+    expect(run.of('loregame.training')).toMatchObject([
+      { player: { username: 'bob' }, owner: false },
+      { player: { username: 'alice' }, owner: true },
+    ]);
+    expect(ready(run)).toMatchObject({
+      ready: false,
+      until: at + DAY,
+      answer: { t: at, length: TRAINED.length },
+    });
     await run.core.stop();
   });
 

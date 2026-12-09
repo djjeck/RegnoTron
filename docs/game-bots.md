@@ -219,11 +219,16 @@ charges by one at each `/lore`, and that once full, `/accumulo` zeroes the rest 
   nothing): the bot's word that it is not full, whatever the state believed, so a use whose answer
   the account missed, or a start that knew nothing, never leaves it offered. The line is missing
   from 3% of the turns while full (above): such a turn holds it until the next line, a turn later.
-  The owner's own answer, by hand or in the group (where the shell cannot pair it), counts the same:
-  the state folds `loregame.accumulo` into the readiness, a use ending the turns' rest. A player in
-  the group (D139): the bot answers its `/accumulo` with a message of its own, so the parser pairs
-  it with the send the player tells it of (through the state), declares it the answer
-  (`loregame.accumulo`), and the state frees the turn.
+  The owner's own answer, by hand or in the group, counts the same: the state folds
+  `loregame.accumulo` into the readiness, a use ending the turns' rest. A player in the group
+  (D139): the bot answers its `/accumulo` with a message of its own, so the parser's watch pairs it
+  with the send the player tells it of (through the state), declares it the answer
+  (`loregame.accumulo`), and the state frees the turn. **The shell's parser pairs it too** (since
+  game-bots 0.71.2, MegaBotTron1999's D248): the parser's pairing gives it the send the watch
+  paired, so the owner's answer in the group is `loregame.answer` (`command: "/accumulo"`, with its
+  `answer`) as in private, the readiness records it, and a player sees it within seconds rather than
+  after its two-minute wait. Another player's answer before the owner's, the same words, is none of
+  the owner's: the watch counts every player's command waiting.
 
 **Not read yet**: Stoccaggio itself (the maximum is the one the bot's counter states, else the usual
 20). The level is read off any level-up the parser can place (§5.4).
@@ -249,17 +254,19 @@ charges by one at each `/lore`, and that once full, `/accumulo` zeroes the rest 
 - **Whose answer it is.** The success is a message of its own, **not a reply**, in private and in
   the group alike (all 118), within two seconds of the command; "too soon" replies to it. So it is
   paired as the accumulo's answers are (§5.2): in private it is the owner's, in the group the oldest
-  command waiting in that chat, which needs the group's chat edge to deliver every sender. Nothing
-  in it says who trained.
+  command waiting in that chat, which needs the group's chat edge to deliver every sender; the
+  owner's is `loregame.answer` (`command: "/allenati"`) too, in the group as in private, the shell's
+  parser pairing it with the same send (since game-bots 0.71.2, D248). Nothing in it says who
+  trained.
 - **`loregame.training`** carries every player's answer the parser pairs, the owner's included
   (`player`, `owner`, `result`: `trained` with `gym`, `learned`, `extra` and its `levelUp`, or
   `soon` with `retryMs`).
 - **Played by the shell's `player`**, as the accumulo (§5.2): the parser names `/allenati` in its
   vocabulary, and `loregame-state` declares its mechanics, a cooldown of a day (`cooldownMin: 1440`)
   after each success. A training is the success; "too soon" holds it for the wait it states. The
-  owner's training, by hand or in the group, where the shell cannot pair it, counts the same: the
-  state folds the owner's `loregame.training` into the readiness, and declares it the command's
-  answer to the outbox.
+  owner's training, by hand or in the group, counts the same: the state folds the owner's
+  `loregame.training` into the readiness, and declares it the command's answer to the outbox; its
+  `loregame.answer`, where it comes too, starts the same wait.
 
 **What it gives** [M]: the `+<n>` is XP, kept for good (the profile's ⚔️, §5.4, §5.5): 10 without a
 faction, 15 in a faction's gym. **The extra is part of it**: the skill 💪🏻 Calistenico raises what a

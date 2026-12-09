@@ -29,8 +29,9 @@
  *   announces it: the bot's counter is not our count, a full accumulo is announced before (or
  *   not when) we count it so, or it stops being full without a use seen. The bot's word wins.
  *
- * - **The training** (src/training.ts): the owner's success in any chat (`loregame.training`, which
- *   the shell cannot pair in the group) starts its cooldown in the readiness. Every player's
+ * - **The training** (src/training.ts): the owner's success in any chat (`loregame.training`, and
+ *   `loregame.answer` where the shell's parser pairs it, which since game-bots 0.71.2 is in the
+ *   group too: the two start the same cooldown) starts its cooldown in the readiness. Every player's
  *   trainings are kept with the players (§6.1 of docs/game-bots.md).
  *
  * - **Levels and XP** (§5.4, §6.1): a level-up is an event of its own (`loregame.levelUp`), whatever
@@ -44,8 +45,9 @@
  *   `ReadinessModel` (`LORE_READINESS`) reduces from the parser's events, with the accumulo's
  *   mechanics (src/accumulo.ts); and the facts this state knows besides, folded in by
  *   `foldReadiness`: the owner's ban holds every command until it ends, and the bot's answer to the
- *   owner's `/accumulo` in any chat (`loregame.accumulo`, which the shell cannot pair in the group)
- *   uses it (a use: the turn's rest ended) or withdraws its unlock (not full, or under the level):
+ *   owner's `/accumulo` in any chat (`loregame.accumulo`, beside the shell's `loregame.answer` for
+ *   the same message, in the group too since game-bots 0.71.2: the two agree, a use the success
+ *   in both, and the fold takes both as one) uses it (a use: the turn's rest ended) or withdraws its unlock (not full, or under the level):
  *   never a time, only the bot's line on a turn unlocks it again; any player's shop listing uses
  *   `/negozio`, ready again at midnight in Italy (`resetsAt`); and the bot `down` holds every
  *   command until its health moves on. And a rule of the game's over the shell's readiness
@@ -356,6 +358,9 @@ const FLOW_HOLD = 'flow';
  * command is held, with no end: a send would only join the backlog it replays. Not while
  * `suspect` (mostly a slow bot, and a send then confirms an outage sooner) nor `catching-up` (only
  * a reply to a command sent since it spoke again ends it, so a hold would wait on other players).
+ * The owner's answer to `/accumulo` or `/allenati` is often the shell's `loregame.answer` too, which
+ * the shell's model reduces (in private, and in the group since game-bots 0.71.2): the two agree,
+ * and a success at one time, or a lock, twice is once.
  */
 export function foldReadiness(r: ReadinessState, e: BusEvent): ReadinessState {
   if (e.type === TURN_EVENT) {

@@ -14,7 +14,11 @@
  */
 import { type Plugin } from '@megabottron1999/core';
 import { readinessPlugin } from '@megabottron1999/turns/state-plugin.ts';
-import { turnParserPlugin, type TurnReading } from '@megabottron1999/turns/turn-parser.ts';
+import {
+  firstInPrivate,
+  turnParserPlugin,
+  type TurnReading,
+} from '@megabottron1999/turns/turn-parser.ts';
 import { EPICLORELECBOT, parseEpicLorelecBot, TURN_COMMANDS, TURN_REST_MS } from '#src/replies.ts';
 
 export const EPICLORELEC_PARSER = 'epiclorelec';
@@ -27,6 +31,9 @@ export const epiclorelecPlugin: Plugin = turnParserPlugin({
   id: EPICLORELEC_PARSER,
   description: "@EpicLorelecBot's answers to the owner's turns: its count, and its rest",
   ...VOCABULARY,
+  // Its "too soon" replies to the command; in private, the first message after a turn answers it
+  // (MegaBotTron1999's D248, the rule before it); in the group, only a reply does.
+  pair: firstInPrivate,
   read: (m): TurnReading => {
     const outcome = parseEpicLorelecBot(m.text);
     if (outcome?.kind === 'count' && m.private) return { outcome, restMs: TURN_REST_MS };

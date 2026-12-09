@@ -24,6 +24,14 @@
  * a "too soon" with the wait left); and every player's answer, the owner's included, published as
  * `loregame.training`, paired as the accumulo's are, since the bot's success replies to nothing.
  *
+ * **Pairing** (MegaBotTron1999's D248, game-bots 0.71.2): a message of the bot's that replies to
+ * none of the owner's sends answers the one the accumulo's or the training's watch paired it with
+ * (`loregamePairing`): the owner's answer in the group, a message of the bot's own, is then
+ * `loregame.answer` too, as in private, and another player's is none of the owner's. Any other
+ * message answers, in private, the chat's last send (`firstInPrivate`); in the group, none. The
+ * watches hear each message, and each send told, before the shell's parser, so that it pairs as they
+ * did.
+ *
  * **Level-ups** (docs/game-bots.md §5.4): any message of the bot's that ends in one, whatever
  * brought it (a turn, a training, anything else), is published as `loregame.levelUp`, for the player
  * it is about: the owner's in private, else the sender of the message it replies to, else the player
@@ -92,7 +100,10 @@
  */
 import { type Inbound, ME, type Plugin } from '@megabottron1999/core';
 import {
+  type BotMessage,
+  firstInPrivate,
   isPrivate,
+  type Pairing,
   type SentCommand,
   type TurnOutcome,
   type TurnParserInterface,
@@ -108,7 +119,7 @@ import {
   AccumuloWatch,
   parseAccumulo,
 } from '#src/accumulo.ts';
-import { type PlayerAnswer } from '#src/answer-watch.ts';
+import { type LateAnswer, type PlayerAnswer } from '#src/answer-watch.ts';
 import { BanWatch, type Heard } from '#src/bans.ts';
 import { parseEquip } from '#src/equipment.ts';
 import { type Flow, FlowWatch } from '#src/flows.ts';
@@ -253,6 +264,8 @@ export const RESET_EVENT = `${LOREGAME_PARSER}.reset`;
 export const RESET_DONE = 'Reset completato!';
 /** The store's document of the bans it knows. */
 const BANS_DOC = 'bans';
+/** How many of the watches' pairings of the owner's answers the parser keeps for its pairing. */
+const KEPT_PAIRED = 200;
 /**
  * The event of a player's generator flow opened or closed (§5.13, #27): while the owner's is open,
  * `loregame-state` holds every command.
@@ -266,47 +279,91 @@ const bannedReading = (until: number): TurnReading => ({
   outcome: { kind: 'nothing', bot: LOREGAMEBOT, reason: 'cooldown', banned: until } as TurnOutcome,
 });
 
-const parser: Plugin = turnParserPlugin({
-  id: LOREGAME_PARSER,
-  description: "@LoreGameBot's answers to the owner's turns: the items, the fights, and its rest",
-  ...LOREGAME_VOCABULARY,
-  read: (m): TurnReading => {
-    // By its name, whichever alias was sent (D140).
-    if (m.command === SHOP) {
-      // The shop's listing (§5.12): a success, which holds `/negozio` until midnight. Its items are
-      // `loregame.shop`'s, published for any listing in any chat, paired or not.
-      if (parseShop(m.text) !== undefined)
-        return { outcome: { kind: 'shop', bot: LOREGAMEBOT } as TurnOutcome };
-      const outcome = parseLoreGameBot(m.text);
-      return outcome.kind === 'banned' ? bannedReading(outcome.until) : { unread: true };
-    }
-    if (m.command === ACCUMULO || m.command === TRAINING) {
-      // The answer to the owner's /accumulo (used, the success, or a "too soon" of some kind), or
-      // to their /allenati (a training, or a "too soon").
-      if (m.command === ACCUMULO) {
-        const said = parseAccumulo(m.text);
-        if (said !== undefined) return accumuloReading(said);
-      } else {
-        const said = parseTraining(m.text);
-        if (said !== undefined) return trainingReading(said);
-      }
-      const outcome = parseLoreGameBot(m.text);
-      // Banned: nothing spent; the ban holds every command (`loregame-state`'s readiness).
-      return outcome.kind === 'banned' ? bannedReading(outcome.until) : { unread: true };
-    }
-    if (!m.answers && !(m.private && m.replies)) return undefined;
+/**
+ * The owner's command a watch of the parser's paired a message of the bot's with
+ * (`src/answer-watch.ts`): its name, as the spec's vocabulary names it, and when it was sent.
+ */
+export interface PairedCommand {
+  command: string;
+  t: number;
+}
+
+/**
+ * How the parser pairs a message of the bot's that replies to none of the owner's sends
+ * (MegaBotTron1999's D248): with the send the parser's own watches paired it with (`paired`, by the
+ * message's chat; an answer to `/accumulo` or to `/allenati`, which the bot gives in the group in a
+ * message of its own, in the order of the commands, every player's it heard counted), if that one
+ * is still unanswered; else, in private, with the chat's last send, unanswered and at most two
+ * minutes older (`firstInPrivate`, the rule before D248); in the group, with none: what the bot
+ * says there of its own is no answer of the owner's that the watches did not pair.
+ */
+export function loregamePairing(
+  paired: (chat: string, m: BotMessage) => PairedCommand | undefined
+): Pairing {
+  return (m, sends) => {
+    const chat = sends[0]?.chat;
+    const to = chat === undefined ? undefined : paired(chat, m);
+    const send =
+      to === undefined
+        ? undefined
+        : sends.find((s) => !s.answered && s.command === to.command && s.t === to.t);
+    return send ?? firstInPrivate(m, sends);
+  };
+}
+
+/**
+ * The parser, its bot's answers paired by `pair` (D248): each node's by its own watches (`create`).
+ * Its manifest is the same whatever the pairing.
+ */
+const parserWith = (pair: Pairing): Plugin =>
+  turnParserPlugin({
+    id: LOREGAME_PARSER,
+    description: "@LoreGameBot's answers to the owner's turns: the items, the fights, and its rest",
+    ...LOREGAME_VOCABULARY,
+    pair,
+    read: readLoreGameBot,
+  });
+
+/** What the parser reads of a message of the bot's, as the shell's parser hands it. */
+function readLoreGameBot(m: BotMessage): TurnReading {
+  // By its name, whichever alias was sent (D140).
+  if (m.command === SHOP) {
+    // The shop's listing (§5.12): a success, which holds `/negozio` until midnight. Its items are
+    // `loregame.shop`'s, published for any listing in any chat, paired or not.
+    if (parseShop(m.text) !== undefined)
+      return { outcome: { kind: 'shop', bot: LOREGAMEBOT } as TurnOutcome };
     const outcome = parseLoreGameBot(m.text);
-    if (outcome.kind === 'unknown') return m.answers ? { unread: true } : undefined;
-    const restMs = loreRestMs(outcome);
-    // The bot's own line (one copy: a story may quote it) says the accumulo is full.
-    const full = (outcome as { accumulo?: LoreAccumulo }).accumulo?.sure === true;
-    return {
-      outcome,
-      ...(restMs === undefined ? {} : { restMs }),
-      ...(full ? { unlocks: ['/accumulo'] } : {}),
-    };
-  },
-});
+    return outcome.kind === 'banned' ? bannedReading(outcome.until) : { unread: true };
+  }
+  if (m.command === ACCUMULO || m.command === TRAINING) {
+    // The answer to the owner's /accumulo (used, the success, or a "too soon" of some kind), or
+    // to their /allenati (a training, or a "too soon").
+    if (m.command === ACCUMULO) {
+      const said = parseAccumulo(m.text);
+      if (said !== undefined) return accumuloReading(said);
+    } else {
+      const said = parseTraining(m.text);
+      if (said !== undefined) return trainingReading(said);
+    }
+    const outcome = parseLoreGameBot(m.text);
+    // Banned: nothing spent; the ban holds every command (`loregame-state`'s readiness).
+    return outcome.kind === 'banned' ? bannedReading(outcome.until) : { unread: true };
+  }
+  if (!m.answers && !(m.private && m.replies)) return undefined;
+  const outcome = parseLoreGameBot(m.text);
+  if (outcome.kind === 'unknown') return m.answers ? { unread: true } : undefined;
+  const restMs = loreRestMs(outcome);
+  // The bot's own line (one copy: a story may quote it) says the accumulo is full.
+  const full = (outcome as { accumulo?: LoreAccumulo }).accumulo?.sure === true;
+  return {
+    outcome,
+    ...(restMs === undefined ? {} : { restMs }),
+    ...(full ? { unlocks: ['/accumulo'] } : {}),
+  };
+}
+
+/** The parser's manifest: the pairing of a node's parser is its own watches' (`create`). */
+const parser: Plugin = parserWith(firstInPrivate);
 
 /**
  * A person, as every event names them (src/player-ref.ts, game-bots 0.67.0): by their stable id
@@ -1009,9 +1066,10 @@ const resetEvent = z
 
 /**
  * What the bot's answer to the owner's `/accumulo` tells a node that sent it (D98), as the parser's
- * own watch pairs it, in private or in the group, where the bot replies to no command and the
- * shell's parser cannot pair it: a use is the `ok`, the rest are refusals. They hold nothing back
- * (D142): the turns' rest it ends is `loregame-state`'s.
+ * own watch pairs it, in private or in the group, where the bot replies to no command (the shell's
+ * parser pairs it with the same send, D248, its `loregame.answer` declared too): a use is the `ok`,
+ * the rest are refusals. They hold nothing back (D142): the turns' rest it ends is
+ * `loregame-state`'s.
  */
 const ACCUMULO_ANSWERS = (
   [
@@ -1121,10 +1179,59 @@ export const loregamePlugin: Plugin = {
      */
     const flowInput = (m: Inbound): boolean =>
       m.own === true && m.text.trim().startsWith('/') && flows.waitsForInput();
-    // The shell's parser never hears such a command: it publishes no `loregame.sent`, so the
-    // readiness never counts it, and no answer of the bot's pairs with it.
     const chat = ctx.connector('chat');
-    const instance = await parser.create({
+    const asked = new AccumuloWatch(LOREGAMEBOT);
+    const trained = new TrainingWatch(LOREGAMEBOT);
+    /**
+     * The owner's commands the accumulo's and the training's watches paired the bot's messages
+     * with, by the message's chat, time and text, the latest kept: the shell's parser pairs each
+     * message with the same send (`loregamePairing`, D248), so that the owner's answer in the group,
+     * a message of the bot's own, is `loregame.answer` too, as in private.
+     */
+    const pairedTo = new Map<string, PairedCommand>();
+    const pairedKey = (chat: string, time: number, text: string): string =>
+      `${chat}\n${String(time)}\n${text}`;
+    const paired = (command: string, h: Heard, a: { owner: boolean; asked?: number }): void => {
+      if (!a.owner || a.asked === undefined) return;
+      const key = pairedKey(h.chat, h.time, h.text);
+      pairedTo.delete(key);
+      pairedTo.set(key, { command, t: a.asked });
+      if (pairedTo.size > KEPT_PAIRED) pairedTo.delete(pairedTo.keys().next().value as string);
+    };
+    /**
+     * What the accumulo's and the training's watches make of a message (any player's command
+     * waits; the bot's answer is paired, as it comes or, its command heard after it, late, #16),
+     * each pairing of the owner's kept; and, for the log, the owner's commands that waited before.
+     */
+    const hearAnswers = (m: Inbound) => {
+      const input = flowInput(m);
+      const self = chat.self();
+      const bots = m.own !== true && m.senderUsername?.toLowerCase() === LOREGAMEBOT.toLowerCase();
+      const waiting = bots ? [...asked.ownerWaiting(m.chat), ...trained.ownerWaiting(m.chat)] : [];
+      const accumulo = asked.answer(m, self, input);
+      if (accumulo !== undefined) paired(ACCUMULO, m, accumulo);
+      const lateAccumulo = asked.takeLate();
+      const training = trained.answer(m, self, input);
+      if (training !== undefined) paired(TRAINING, m, training);
+      const lateTraining = trained.takeLate();
+      tookLate(lateAccumulo, lateTraining);
+      return { waiting, accumulo, lateAccumulo, training, lateTraining };
+    };
+    /** The owner's answers the watches paired late (#16), each pairing kept. */
+    const tookLate = (
+      accumulo: readonly LateAnswer<AccumuloReply>[],
+      training: readonly LateAnswer<TrainingReply>[]
+    ): void => {
+      for (const late of accumulo) paired(ACCUMULO, late.message, late.answer);
+      for (const late of training) paired(TRAINING, late.message, late.answer);
+    };
+    /** What the watches made of each message, until the plugin's own handler takes it. */
+    const heard = new WeakMap<Inbound, ReturnType<typeof hearAnswers>>();
+    // The shell's parser never hears a command taken as a flow's input: it publishes no
+    // `loregame.sent`, so the readiness never counts it, and no answer of the bot's pairs with it.
+    const instance = await parserWith(
+      loregamePairing((chat, m) => pairedTo.get(pairedKey(chat, m.time, m.text)))
+    ).create({
       ...ctx,
       connector: (port) =>
         port === 'chat'
@@ -1132,6 +1239,9 @@ export const loregamePlugin: Plugin = {
               ...chat,
               onMessage: (h) =>
                 chat.onMessage((m) => {
+                  // The watches hear it before the shell's parser, which pairs the bot's answer
+                  // as they did (D248).
+                  heard.set(m, hearAnswers(m));
                   if (!flowInput(m)) h(m);
                 }),
             }
@@ -1232,7 +1342,6 @@ export const loregamePlugin: Plugin = {
     // At its start, what the directory knows already; at the first message, what it knows then.
     linked(ownPairs(), true);
     let first = true;
-    const asked = new AccumuloWatch(LOREGAMEBOT);
     const players = new PlayerWatch(LOREGAMEBOT);
     // The bot's health (§5.16): fed what is heard live and the sends, ticked while a silence may
     // move it, kept across a restart, each change published.
@@ -1412,7 +1521,6 @@ export const loregamePlugin: Plugin = {
         t
       );
     };
-    const trained = new TrainingWatch(LOREGAMEBOT);
     const gifts = new GiftWatch(LOREGAMEBOT);
     const marketAsked = new MarketWatch(LOREGAMEBOT, MARKET_COMMANDS, ['market']);
     const invests = new MarketWatch(LOREGAMEBOT, INVEST_COMMANDS, ['invest']);
@@ -1570,11 +1678,14 @@ export const loregamePlugin: Plugin = {
       // A command of the owner's taken as their flow's input: the answers' watches wait on none.
       const input = flowInput(m);
       if (!m.playback) changed(health.hear(m));
-      // While an owner's /accumulo or /allenati waits for its answer, each message of the bot's in
-      // that chat is logged (its id, a reply or not, never its text), with what the watch made of
-      // it: an answer the parser does not pair shows whether it arrived at all.
+      // What the accumulo's and the training's watches made of it, before the shell's parser read
+      // it (D248). While an owner's /accumulo or /allenati waits for its answer, each message of the
+      // bot's in that chat is logged (its id, a reply or not, never its text), with what the watch
+      // made of it: an answer the parser does not pair shows whether it arrived at all.
+      const answers = heard.get(m) ?? hearAnswers(m);
+      heard.delete(m);
+      const { waiting } = answers;
       const bots = m.own !== true && m.senderUsername?.toLowerCase() === LOREGAMEBOT.toLowerCase();
-      const waiting = bots ? [...asked.ownerWaiting(m.chat), ...trained.ownerWaiting(m.chat)] : [];
       // A sender's username swapped for their id wherever kept alone (game-bots 0.67.1).
       const pairs = ownPairs();
       if (m.own !== true && m.senderId !== undefined) pairs.push([m.senderId, m.senderUsername]);
@@ -1604,16 +1715,16 @@ export const loregamePlugin: Plugin = {
       const self = chat.self();
       const turn = players.hear(m, self);
       if (turn !== undefined) publish(PLAYER_TURN_EVENT, { chat: m.chat, ...turn, ...old }, m.time);
-      const any = asked.answer(m, self, input);
+      const any = answers.accumulo;
       if (any !== undefined) accumuloOf(m, any);
-      for (const late of asked.takeLate()) accumuloOf(late.message, late.answer);
+      for (const late of answers.lateAccumulo) accumuloOf(late.message, late.answer);
       const logHeard = (made: string): void =>
         ctx.log.info(
           `heard the bot's #${m.id ?? '?'} in ${m.chat} (${m.replyTo === undefined ? 'standalone' : `replying to #${m.replyTo}`}) while ${waiting.join(', ')} waited: ${made}`
         );
       // Any player's training, the owner's in any chat: `loregame-state` folds the owner's success
-      // into the readiness (the shell pairs it in private alone).
-      const training = trained.answer(m, self, input);
+      // into the readiness (the shell's parser pairs it too, as the watch did, D248).
+      const { training } = answers;
       if (waiting.length > 0)
         logHeard(
           any !== undefined
@@ -1623,7 +1734,7 @@ export const loregamePlugin: Plugin = {
               : 'no answer of theirs'
         );
       if (training !== undefined) trainingOf(m, training);
-      for (const late of trained.takeLate()) trainingOf(late.message, late.answer);
+      for (const late of answers.lateTraining) trainingOf(late.message, late.answer);
       market(m, self, input);
       // A gift, its giver's (the answer names the receiver alone, and replies to nothing), or the
       // owner's notice of one received; each of the owner's once, answer and notice (§5.10).
@@ -1853,20 +1964,26 @@ export const loregamePlugin: Plugin = {
             // command); one sent all the same while it waits for input is its input, as the
             // owner's by hand: no turn, no answer waited for (#27).
             const input = flows.waitsForInput();
+            // The accumulo's and the training's watches first: an answer of the bot's heard before
+            // its send was told (#16) is paired now, and the shell's parser, told next, pairs the
+            // message it held for it with the same send (D248).
+            asked.sent(sent, input);
+            trained.sent(sent, input);
+            const lateAccumulo = asked.takeLate();
+            const lateTraining = trained.takeLate();
+            tookLate(lateAccumulo, lateTraining);
             if (input)
               ctx.log.warn(
                 `${sent.command ?? 'a turn'} #${sent.id ?? '?'} was sent in ${sent.chat} while the owner's /genera… flow waited for input: its input, not counted as sent`
               );
             else turns.actions.sent(sent);
             changed(health.sent(sent));
-            asked.sent(sent, input);
-            trained.sent(sent, input);
             flows.sent(sent, ownerKey());
             gifts.sent(sent, input);
             for (const w of [marketAsked, invests, cashouts]) w.sent(sent, input);
             // An answer heard before its send was told (#16): paired now.
-            for (const late of asked.takeLate()) accumuloOf(late.message, late.answer);
-            for (const late of trained.takeLate()) trainingOf(late.message, late.answer);
+            for (const late of lateAccumulo) accumuloOf(late.message, late.answer);
+            for (const late of lateTraining) trainingOf(late.message, late.answer);
             for (const late of gifts.takeLate()) giftOf(late.message, late.answer);
             for (const w of [marketAsked, invests, cashouts])
               for (const late of w.takeLate())

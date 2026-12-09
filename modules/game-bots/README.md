@@ -116,17 +116,20 @@ beside the turn, ticked by default, with its mechanics:
   turn; there is no condition in the player, which plays it as soon as it is legal;
 - **its use ends the rest of the next `/lore`:** the state lets the `/lore` go at once (the game's
   rule, kept by the state: no effect is declared, which would make the player derive a condition);
-- **its answers** are `loregame.answer` (`command: "/accumulo"`) where the shell pairs them, and
+- **its answers** are `loregame.answer` (`command: "/accumulo"`, with its `answer`) and
   `loregame.accumulo`, the owner's, wherever they come: a use is the success; "not yet" and the
   level gate withdraw its unlock, for no time, until the next turn's line; "already ready" is a
   refusal, nothing spent; a ban, like every command, until it ends;
 - **a player that plays in the group** (MegaBotTron1999's D139): the bot answers its `/accumulo`
-  with a message of its own, which the shell cannot pair; the parser pairs it itself (the player
-  tells it each send, through the state), declares it the command's answer, and the turns are free
-  in the state at once. The player looks again when its two-minute wait for an answer is over, so
-  the free turn comes a couple of minutes after the use;
-- **a use by hand** counts too, in private or in the group, `/acc` included, even where the shell
-  alone would not pair it: it is not ready again until the next turn's line.
+  with a message of its own, not a reply. The parser's watch pairs it with the oldest command
+  waiting in the group, any player's (the player tells it each send, through the state), and the
+  parser's pairing (below) gives the shell's parser the same send: both events are published, each
+  declared the command's answer, the readiness records the answer, and the turns are free in the
+  state at once. The player sees the answer at its next look, within seconds (before 0.71.2 the
+  shell's parser paired none of the group's, and the player waited its two minutes for an answer,
+  the core telling the owner the command went unanswered);
+- **a use by hand** counts too, in private or in the group, `/acc` included: it is not ready again
+  until the next turn's line.
 
 **The training**, `/allenati` (docs/game-bots.md §5.3), is played the same way: the parser names it
 in its vocabulary, `loregame-state` declares its mechanics (`TRAINING_MECHANICS`: a cooldown of a
@@ -135,13 +138,26 @@ default:
 
 - **its answers** are a training, the success, which starts the day's wait, and "too soon", which
   holds it for the wait the bot states, to the second; a ban, like every command, until it ends;
-- **the success replies to no command**, in private or in the group. In private the shell pairs it
-  (the first message after the send); in the group the parser pairs it as the accumulo's
-  (`TrainingWatch`), with the same edge delivering every sender, and publishes every player's
-  answers as `loregame.training` (`owner` true for the owner's). The owner's is declared the
-  command's answer, and the state starts the wait from it wherever it came, by hand too.
+- **the success replies to no command**, in private or in the group. The parser's watch pairs it as
+  the accumulo's (`TrainingWatch`), with the same edge delivering every sender, and publishes every
+  player's answers as `loregame.training` (`owner` true for the owner's); the owner's is
+  `loregame.answer` too (`command: "/allenati"`), the shell's parser pairing it with the same send
+  (below). Each is declared the command's answer, and the state starts the wait from it wherever it
+  came, by hand too.
 
 Nothing else is to configure: the player's checklist offers both, and its chat-out edge follows.
+
+**Pairing the answers (0.71.2, MegaBotTron1999's D248).** The shell's parser pairs a message of the
+bot's that replies to one of the owner's sends with it; one that replies to none, each parser's spec
+says (`pair`). `loregame` pairs it with the send its own watches paired it with: an answer to
+`/accumulo` or to `/allenati`, given the oldest command waiting in its chat, every player's it heard
+counted (so another player's answer, the same words, is none of the owner's), within the watch's
+wait (`src/answer-watch.ts`); the watches hear each message, and each send a player tells, before
+the shell's parser, so that it pairs as they did, an answer heard before its send was told (#16)
+included. Any other message: in private, the chat's last send, unanswered and at most two minutes
+older (`firstInPrivate`, the rule before D248); in the group, none. `epiclorelec` pairs by
+`firstInPrivate`: its "too soon" replies to the command, and in private the first message after a
+turn answers it. Neither warns at load that it declares no pairing.
 
 **What it logs.** While an owner's `/accumulo` or `/allenati` waits for its answer, the parser logs
 (the instance's output) the send it waits for and each message of the bot's in that chat: its id,

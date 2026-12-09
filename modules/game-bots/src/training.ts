@@ -7,8 +7,9 @@
  *
  * - **The success** is a message of its own, in private and in the group alike, not a reply to the
  *   command: "🏋🏼 Ti sei allenato[ nella palestra di <faction>]! Hai imparato qualcosa di
- *   nuovo... (+N)", then, at times, "💪🏻 +N extra" and a level-up. So in the group the shell's
- *   parser cannot pair it, and `TrainingWatch` (`src/answer-watch.ts`) does.
+ *   nuovo... (+N)", then, at times, "💪🏻 +N extra" and a level-up. So `TrainingWatch`
+ *   (`src/answer-watch.ts`) pairs it, among every player's commands, and the shell's parser pairs
+ *   the owner's with the same send (MegaBotTron1999's D248).
  * - **"Too soon"** replies to the command: "Non è passato abbastanza tempo dal tuo ultimo
  *   allenamento! Riprova fra …" (not the turn's "Non è passato abbastanza tempo!").
  */

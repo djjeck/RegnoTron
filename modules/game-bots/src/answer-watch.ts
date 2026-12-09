@@ -3,8 +3,10 @@
  * command the bot answers in the group with a message of its own rather than a reply (docs/game-bots.md
  * §5.2, §5.3: `/accumulo`, a training's success). Pure, but for what a plugin hands it.
  *
- * The shell's parser pairs an answer with a send when it replies to it, or, in private, when it is
- * the first after it; in the group it cannot pair a message of the bot's own. The bot answers its
+ * The shell's parser pairs an answer with a send when it replies to it, else as its spec's pairing
+ * says (MegaBotTron1999's D248): it knows the owner's sends alone, not the other players' commands
+ * an answer of the bot's own may be for, so the `loregame` parser gives it the pairing its watches
+ * made of the owner's (src/plugins/loregame.ts, `loregamePairing`). The bot answers its
  * commands in order, within seconds [M], so a watch keeps the commands waiting for an answer (any
  * player's in the group, as it hears them, and the owner's, as the player tells the parser) and
  * gives each answer to the command it belongs to: the one it replies to, else the oldest waiting in
