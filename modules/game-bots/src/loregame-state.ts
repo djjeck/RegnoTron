@@ -104,6 +104,14 @@ import {
 } from '#src/discoveries.ts';
 import { GENERATORS } from '#src/generators.ts';
 import { HEALTH_STATES } from '#src/health.ts';
+import {
+  itemMediaOf,
+  itemPicturesOf,
+  itemPicturesSchema,
+  type ItemPicturesView,
+  linkedItemPictures,
+  withItemPicture,
+} from '#src/item-pictures.ts';
 import { initialSchedule, type Point, scheduled, type Via } from '#src/market.ts';
 import {
   MEDIA_EVENT,
@@ -161,6 +169,7 @@ import {
   TRAINING_EVENT,
   TRAVEL_EVENT,
   UNBAN_EVENT,
+  USE_PICTURE_EVENT,
   USED_EVENT,
 } from '#src/plugins/loregame.ts';
 import { levelForXp, xpForLevel } from '#src/profile.ts';
@@ -263,6 +272,8 @@ export const CONSUMES: readonly string[] = [
   PURCHASE_EVENT,
   GENERATED_EVENT,
   USED_EVENT,
+  // A /usa answered with a picture (#33): the state fetches it, its reducer keeps nothing of it.
+  USE_PICTURE_EVENT,
   RECIPES_EVENT,
   RECIPE_EVENT,
   RECIPE_MADE_EVENT,
@@ -938,6 +949,9 @@ export const stateSchema = z.object({
     'The guardians seen made or fought this season (#31), by exact name: each one’s level, where it was seen, and its pictures'
   ),
   health: healthSchema.describe("The bot's health: whether it is answering now"),
+  item_pictures: itemPicturesSchema.describe(
+    "The items made usable whose picture the game showed (#33), by exact name: each picture, a /usa's answer or its creation's content, with who used it or made it usable"
+  ),
 });
 
 export type Holding = z.infer<typeof holding>;
@@ -982,6 +996,7 @@ export function initialState(): LoreState {
     discoveries: initialDiscoveries(),
     bestiary: {},
     health: initialHealth(),
+    item_pictures: {},
   };
 }
 
@@ -1986,6 +2001,7 @@ const creationEventSchema = z.looseObject({
   chat: z.string().optional(),
   answer: z.string().nullable().optional(),
   gained: z.object({ item: z.string() }).nullable().optional(),
+  what: z.string().nullable().optional(),
 });
 const seededSchema = creationSchema.pick({
   kind: true,
@@ -2070,6 +2086,8 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
     author: { player: author, via: 'seen' },
     history: [],
     ...(g.data.kind === 'recipe' ? { gives: g.data.gained?.item ?? null } : {}),
+    // An item made usable: what it holds (#33).
+    ...(g.data.kind === 'utility' ? { what: g.data.what ?? null } : {}),
   };
   return keep(withCreation(state.creations, c));
 }
@@ -2645,6 +2663,8 @@ function relink(s: LoreState, id: string, username: string): LoreState {
   if (creations !== next.creations) next = { ...next, creations };
   const discoveries = linkedDiscoverers(next.discoveries, id, username);
   if (discoveries !== next.discoveries) next = { ...next, discoveries };
+  const item_pictures = linkedItemPictures(next.item_pictures, id, username);
+  if (item_pictures !== next.item_pictures) next = { ...next, item_pictures };
   const b = byName(s.bans);
   if (b !== undefined) {
     const kept = Object.hasOwn(s.bans, id) ? s.bans[id] : s.bans[b];
@@ -3356,6 +3376,13 @@ function reduceMedia(state: LoreState, e: BusEvent): LoreState {
     const bestiary = withGuardianMedia(state.bestiary, key, media);
     return bestiary === state.bestiary ? state : { ...state, bestiary };
   }
+  if (m.data.entity === 'item') {
+    // An item made usable's (#33), with who used it or made it usable (`keyed`: a key).
+    const by = e['player'];
+    const player = typeof by === 'string' && by !== '' ? refOfKey(by) : null;
+    const item_pictures = withItemPicture(state.item_pictures, key, { player, media });
+    return item_pictures === state.item_pictures ? state : { ...state, item_pictures };
+  }
   if (m.data.entity === 'player') {
     // A player's profile picture (#31): theirs as the state keeps them now, the owner's included;
     // none for a player it does not keep.
@@ -3380,7 +3407,7 @@ export function mediaEntryOf(s: LoreState, id: string): MediaEntry | undefined {
     const found = p.media.find((m) => m.id === id);
     if (found !== undefined) return found;
   }
-  return undefined;
+  return itemMediaOf(s.item_pictures).find((m) => m.id === id);
 }
 
 /** Every place the state knows of, by code. */
@@ -4251,6 +4278,17 @@ export function creationsOf(s: LoreState, filter: CreationsFilter = {}): Creatio
         (filter.text === undefined || c.text === filter.text) &&
         (from === undefined || Date.parse(c.at) >= from)
     );
+}
+
+/**
+ * Every item made usable with a picture from the game (#33, src/item-pictures.ts), in name order:
+ * its latest use's, its creation's, and every one kept; one by its exact name.
+ */
+export function itemPicturesView(
+  s: LoreState,
+  filter: { item?: string | undefined } = {}
+): ItemPicturesView[] {
+  return itemPicturesOf(s.item_pictures, filter);
 }
 
 /** What `bestiaryOf` filters by: each optional. */

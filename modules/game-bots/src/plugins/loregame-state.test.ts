@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { unfetchableText, unmatchedText } from '#src/item-pictures.ts';
 import { IDENTIFIED_EVENT, initialPlayer, initialState, reduce } from '#src/loregame-state.ts';
 import { mediaIdOf } from '#src/media.ts';
 import { bootState, GROUP, MIN, OWNER_ID, T0 } from '#test/state-run.ts';
@@ -120,6 +121,7 @@ describe('the loregame-state node', () => {
       'creations',
       'creation',
       'bestiary',
+      'itemPictures',
       'ban',
       'accumulo',
       'mark',
@@ -450,6 +452,7 @@ describe('the loregame parser’s accumulo', () => {
       'loregame.purchase',
       'loregame.generated',
       'loregame.used',
+      'loregame.usePicture',
       'loregame.recipes',
       'loregame.recipe',
       'loregame.recipeMade',
@@ -589,7 +592,7 @@ describe("the bot's health, kept by 0.50.0", () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.50.1's migration (and those after it), which run again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 13 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 14 }));
     const migrated = await bootState(dir2);
     expect(migrated.read('health')).toMatchObject({
       state: 'up',
@@ -2216,7 +2219,7 @@ describe("a sighting before the season's start (#25)", () => {
     };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 7 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 8 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B3: { first: iso(T0 + 2 * H), last: iso(T0 + 2 * H) },
@@ -2243,7 +2246,7 @@ describe('the steps seen, kept by 0.57 by when last (#19)', () => {
     kept.state.players.bob.steps_seen = { B1: when };
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 10 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 11 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B1: { first: when, last: when },
@@ -2274,7 +2277,7 @@ describe('people, kept by 0.66 by both an id and a username (#17)', () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.67.0's migration, which runs again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
     const migrated = await bootState(dir2, { group: true, ids: true });
     expect(migrated.read('get', { path: 'owner.player' })).toEqual({ id: OWNER_ID });
     expect(migrated.read('get', { path: 'players.bob' })).toMatchObject({ turns: 1 });
@@ -3814,7 +3817,7 @@ describe('the guardians and their pictures (#31)', () => {
     delete kept.state.bestiary;
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
     const photo = (message: string, n: number) => ({
       chat: GROUP,
       message,
@@ -4134,7 +4137,7 @@ describe('the players’ profile pictures (#31)', () => {
     delete kept.state.players.bob.picture;
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
     const again = await bootState(d, { group: true });
     expect(again.read('get', { path: 'players.bob' })).toMatchObject({ turns: 1, picture: null });
     await again.core.stop();
@@ -4287,7 +4290,7 @@ describe('who created what (#20)', () => {
     delete kept.state.creations;
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 9 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 10 }));
     const migrated = await bootState(d);
     expect(migrated.read('creations')).toEqual([]);
     // Not running: an amendment says so.
@@ -4544,7 +4547,7 @@ describe('a reset of the game (#28)', () => {
     kept.state.season = { since: '2026-11-06T00:00:00.000Z' };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
     const migrated = await bootState(d);
     expect(migrated.read('get', { path: 'season' })).toEqual({
       since: '2026-11-06T00:00:00.000Z',
@@ -4569,7 +4572,7 @@ describe('who discovered what (#22), kept by 0.60', () => {
     delete kept.state.discoveries;
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 8 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 9 }));
     const migrated = await bootState(d);
     // Added empty, then (0.63.0) each item an inventory holds found by its holder: the owner's.
     expect(migrated.read('discoveries')).toMatchObject([
@@ -4609,7 +4612,7 @@ describe('an item owned before, kept by 0.62 as found by a later drop', () => {
     };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 7 }));
     const migrated = await bootState(d);
     expect(migrated.read('discovery', { kind: 'item', name: generatore })).toEqual({
       kind: 'item',
@@ -4860,7 +4863,7 @@ describe('a generator’s flow (#27)', () => {
       delete p['flow'];
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'owner.flow' })).toBeNull();
     expect(migrated.read('get', { path: 'players.bob.flow' })).toBeNull();
@@ -4977,7 +4980,7 @@ describe('the migration to 0.67.0: every player by reference', () => {
       })
     );
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
     const again = await bootState(d);
     await again.settle();
     expect(again.read('get', { path: 'owner.player' })).toEqual({ username: 'alice' });
@@ -5066,5 +5069,202 @@ describe("the parser's own stores, each player by their key (game-bots 0.67.1)",
     await again.group('LoreGameBot', 'Storia\nHai ottenuto un sasso [B1]!', { replyTo: carols });
     expect(again.of('loregame.unban')).toMatchObject([{ player: { id: '3000' } }]);
     await again.core.stop();
+  });
+});
+
+describe('the pictures of the items made usable (#33)', () => {
+  type Run = Awaited<ReturnType<typeof bootState>>;
+  const BOX =
+    'bob, apri lo scatolone 📦 e trovi:\n> una pigna parlante [B3] [usabile]\n> un pesce rosso [B1] [usabile]\n> un pesce rosso grande [B2] [usabile]';
+  const told = (run: Run) =>
+    run.of('core.notice').filter((n) => n['kind'] === 'told' && n['node'] === 'loregame-state');
+  const pictures = (run: Run, item?: string) =>
+    run.read('itemPictures', item === undefined ? {} : { item }) as {
+      item: string;
+      use: { player: unknown; picture: { id: string | null } } | null;
+      creation: { player: unknown; picture: { id: string | null } } | null;
+      pictures: {
+        picture: { id: string | null; kind: string; source: { message: string; via: string } };
+      }[];
+    }[];
+  /** Bob's `/usa` of `typed` in the group, answered with `photo` (or `media`): the answer's id. */
+  const used = async (
+    run: Run,
+    typed: string,
+    m: { photo?: Uint8Array | string; media?: 'animation' | 'audio' }
+  ) => {
+    const command = await run.group('bob', `/usa@LoreGameBot ${typed}`);
+    const photo =
+      typeof m.photo === 'string'
+        ? m.photo
+        : m.photo === undefined
+          ? undefined
+          : { data: m.photo, mime: 'image/jpeg' };
+    return run.group('LoreGameBot', '', {
+      replyTo: command,
+      ...(photo === undefined ? {} : { photo }),
+      ...(m.media === undefined ? {} : { media: { kind: m.media } }),
+    });
+  };
+
+  it('keeps a /usa’s photo, its latest version, of the one usable item its text names', async () => {
+    const run = await bootState(path.join(dir, 'item-uses'), { photos: true });
+    const box = await run.group('bob', '/usa@LoreGameBot scatolone');
+    await run.group('LoreGameBot', BOX, { replyTo: box });
+    const answer = await used(run, 'pigna', { photo: jpeg(1) });
+    await run.fetched();
+    expect(run.of('loregame.usePicture')).toMatchObject([
+      { player: { username: 'bob' }, owner: false, typed: 'pigna', answer, media: 'photo' },
+    ]);
+    expect(pictures(run)).toMatchObject([
+      {
+        item: 'una pigna parlante',
+        use: { player: { username: 'bob' }, picture: { id: mediaIdOf(jpeg(1)) } },
+        creation: null,
+      },
+    ]);
+    expect(run.read('media', { id: mediaIdOf(jpeg(1)) })).toMatchObject({
+      ok: true,
+      media: { data: jpeg(1) },
+    });
+    // Edited: its latest version, in place of the one before.
+    run.account.givePhoto(GROUP, answer, { data: jpeg(2), mime: 'image/jpeg' });
+    run.clock.advance(5000);
+    run.account.hearEdit({
+      chat: GROUP,
+      senderUsername: 'LoreGameBot',
+      time: run.clock.now() - 5000,
+      id: answer,
+      text: '',
+      replyTo: String(Number(answer) - 1),
+      media: { kind: 'photo' },
+      edited: run.clock.now(),
+    });
+    await run.settle();
+    await run.fetched();
+    expect(run.of('loregame.usePicture')).toMatchObject([{ answer }, { answer, edited: true }]);
+    expect(pictures(run)[0]?.pictures).toMatchObject([
+      { picture: { id: mediaIdOf(jpeg(2)), source: { message: answer, via: 'use' } } },
+    ]);
+    // Text that names several, or none: nothing kept, the owner told.
+    await used(run, 'pesce', { photo: jpeg(3) });
+    await used(run, 'sasso', { photo: jpeg(4) });
+    // A GIF: kept as such, told; an audio, nothing.
+    const gif = await used(run, 'pesce rosso grande', { media: 'animation' });
+    await used(run, 'pigna', { media: 'audio' });
+    await run.fetched();
+    expect(told(run).map((n) => n['text'])).toEqual([
+      unmatchedText('pesce', ['un pesce rosso', 'un pesce rosso grande']),
+      unmatchedText('sasso', []),
+      unfetchableText('un pesce rosso grande', 'use', 'animation'),
+    ]);
+    expect(pictures(run, 'un pesce rosso grande')).toMatchObject([
+      { use: null, pictures: [{ picture: { id: null, kind: 'other', source: { message: gif } } }] },
+    ]);
+    expect(pictures(run).map((p) => p.item)).toEqual([
+      'un pesce rosso grande',
+      'una pigna parlante',
+    ]);
+    await run.core.stop();
+  });
+
+  it('keeps a failed fetch as unknown, then the photo once a retry fetches it; no photo, other', async () => {
+    const run = await bootState(path.join(dir, 'item-retries'), { photos: true });
+    const box = await run.group('bob', '/usa@LoreGameBot scatolone');
+    await run.group('LoreGameBot', BOX, { replyTo: box });
+    const answer = await used(run, 'pigna', { photo: 'not connected' });
+    await run.fetched();
+    expect(pictures(run)[0]?.pictures).toMatchObject([{ picture: { kind: 'unknown' } }]);
+    run.account.givePhoto(GROUP, answer, { data: jpeg(5), mime: 'image/jpeg' });
+    run.clock.advance(MIN);
+    await run.fetched();
+    expect(pictures(run)[0]).toMatchObject({
+      use: { picture: { id: mediaIdOf(jpeg(5)) } },
+      pictures: [{ picture: { id: mediaIdOf(jpeg(5)) } }],
+    });
+    // A photo answer the account finds no photo in: other, told.
+    const command = await run.group('bob', '/usa@LoreGameBot un pesce rosso');
+    await run.group('LoreGameBot', '', { replyTo: command, media: { kind: 'photo' } });
+    await run.fetched();
+    expect(pictures(run, 'un pesce rosso')[0]?.pictures).toMatchObject([
+      { picture: { kind: 'other' } },
+    ]);
+    expect(told(run).map((n) => n['text'])).toEqual([
+      unfetchableText('un pesce rosso', 'use', 'photo'),
+    ]);
+    await run.core.stop();
+  });
+
+  it('keeps the picture its player gave at its creation, with what it holds', async () => {
+    const run = await bootState(path.join(dir, 'item-creation'), { photos: true, ids: true });
+    const DM = '@LoreGameBot';
+    const command = await run.group('alice', '/generautilizzo', { own: true });
+    await run.group('LoreGameBot', "Inserisci il nome dell'oggetto che vuoi rendere usabile.", {
+      replyTo: command,
+    });
+    await run.group('alice', 'una pigna', { own: true });
+    await run.group(
+      'LoreGameBot',
+      'Manda un messaggio, una foto, un file audio o dello script TypeScript. Verrà fatta una prova di esecuzione senza argomenti solo per gli script.',
+      { replyTo: command }
+    );
+    // Its content, a photo sent in private: the flow is the player's, across chats.
+    const content = String(T0 + 99);
+    run.account.givePhoto(DM, content, { data: jpeg(6), mime: 'image/jpeg' });
+    run.account.hear({
+      chat: DM,
+      senderUsername: 'alice',
+      own: true,
+      time: run.clock.now(),
+      id: content,
+      text: '',
+      media: { kind: 'photo' },
+    });
+    await run.settle();
+    await run.group(
+      'LoreGameBot',
+      "Stai per rendere usabile l'oggetto una pigna. Questa operazione non può essere annullata e l'immagine non potrà più essere modificata. Sei sicuro?",
+      { replyTo: command }
+    );
+    await run.group('LoreGameBot', 'Oggetto reso usabile con successo!');
+    await run.fetched();
+    expect(run.of('loregame.generated')).toMatchObject([
+      {
+        kind: 'utility',
+        name: 'una pigna',
+        what: "l'immagine",
+        content: { chat: DM, message: content, media: 'photo' },
+      },
+    ]);
+    expect(run.read('creations', { kind: 'utility' })).toMatchObject([
+      { name: 'una pigna', what: "l'immagine" },
+    ]);
+    expect(pictures(run)).toMatchObject([
+      {
+        item: 'una pigna',
+        use: null,
+        creation: {
+          player: { id: OWNER_ID },
+          picture: { id: mediaIdOf(jpeg(6)), source: { via: 'utility', message: content } },
+        },
+      },
+    ]);
+    await run.core.stop();
+  });
+
+  it('adds the section, empty, to a state kept before 0.70.0', async () => {
+    const d = path.join(dir, 'item-migration');
+    const run = await bootState(d);
+    await run.turn(lit('un sasso [B1]'));
+    await run.core.stop();
+    const docs = path.join(d, 'data', 'instances', 'loregame-state');
+    const kept = JSON.parse(fs.readFileSync(path.join(docs, 'state.json'), 'utf8'));
+    delete kept.state.item_pictures;
+    fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
+    const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    const migrated = await bootState(d);
+    expect(migrated.read('itemPictures')).toEqual([]);
+    await migrated.core.stop();
   });
 });

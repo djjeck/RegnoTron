@@ -62,6 +62,13 @@ export const creationSchema = z.object({
     .nullable()
     .optional()
     .describe('A recipe: the item it makes, credited to its author (#24); none for another kind'),
+  what: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "An item made usable: what it holds, as its confirmation named it, in the bot's words (il messaggio, l'audio, lo script, la GIF, l'immagine); none if not named (#33); absent for another kind"
+    ),
   at: z.string().describe('When it was made (an amendment that says none: when amended)'),
   chat: z.string().nullable().describe("Its outcome's chat; none if not seen"),
   message: z
@@ -155,6 +162,8 @@ export function withCreation(all: Creations, c: Creation): Creations {
     message: was.message ?? c.message,
     author: authorOf(was.author, c.author),
   };
+  const what = was.what ?? c.what;
+  if (what !== undefined) merged.what = what;
   if (JSON.stringify(merged) === JSON.stringify(was)) return all;
   // Its message now known: kept by it, its id from its message.
   const next = creationIdOf(merged);

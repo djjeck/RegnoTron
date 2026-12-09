@@ -755,7 +755,9 @@ command (so it is theirs), with a button:
   `una storia [<code>] per <faction> …`,
   `Stai per aggiungere una storia per la stagione <place> [<code>] …`,
   `… per tutte le stagioni 🌍 …`, which names no code);
-- `Stai per rendere usabile l'oggetto <name>. …`;
+- `Stai per rendere usabile l'oggetto <name>. Questa operazione non può essere annullata e <what> …`
+  (`<what>`, what it holds, read since game-bots 0.70.0, #33; a name may hold a full stop of its
+  own, so it runs to that sentence);
 - `Stai per assemblare l'equipaggiamento <name>. L'assemblaggio consuma il generatore e <n>₭. …`,
   the only one that costs coins beside its generator;
 - `Stai per duplicare l'equipaggiamento <item> dal tuo inventario. …` (a blueprint; or
@@ -812,8 +814,23 @@ reset, 60 stories], `… che recita: "<text>". Sei sicuro?`, for a new story
 (`Stai per generare una nuova storia …`) and one added to a place's
 (`Stai per aggiungere una storia per <place> …`, since 0.59.1); the text as its player wrote it,
 lines and inner quotes kept. An item made usable is named by its confirmation (`name`), its outcome
-naming none. **`loregame.used`** carries each box opened: `player`, `owner`, `item` and `found`
-(each `item`, `rarity`, `tags`, `level`).
+naming none. Since game-bots 0.70.0 (#33) an item made usable's carries `what`, what it holds as its
+confirmation names it, in the bot's words (`il messaggio`, `l'audio`, `lo script`, `la GIF`,
+`l'immagine`; none if it names none), and `content`, its player's message the bot took as its
+content: the latest they sent while their flow waited for input (`src/flows.ts`), from any chat,
+`{ chat, message, media }`, `media` the picture it carries (`photo`, `animation` a GIF, `file` a
+picture sent as a file; none for anything else); none if not heard. **`loregame.used`** carries each
+box opened: `player`, `owner`, `item` and `found` (each `item`, `rarity`, `tags`, `level`).
+
+**A `/usa` answered with a picture** (since game-bots 0.70.0, #33): an item made usable that holds a
+picture answers the player's `/usa[@LoreGameBot] <text>` with a photo and no caption, in reply to
+the command, in the group as in private [M: a live sample of 8 Dec 2026: one in each chat; the
+group's edited about 5 seconds later, still a photo with no text]. The answer names nothing: the
+item is known from the typed text alone, which may be partial, as the bot matches it against the
+player's inventory. **`loregame.usePicture`** carries each such answer, and each edit of it: `chat`,
+`player`, `owner`, `typed` (the text after `/usa`), `command` and `answer` (the two messages' ids),
+`media` (`photo`, `animation`, `file`), `edited` for an edit (at its time), and `playback`. An
+answer of another kind (an audio, a text, a script's output) is none.
 
 **Every step of every flow** (#27, since game-bots 0.66.0), as `generatorStepOf`
 (`src/generators.ts`) reads the bot's message: its `flow` (the command's kind; none for a format
@@ -1458,10 +1475,12 @@ faction's player at `N1` with a ticket is at step 1.
 The game shows a picture with much of what the state keeps: a place's creation card, an arrival and
 a `/v` are a photo of the place (§5.9); a turn's answer is its story's, or the enemy met's, a
 guardian (§5); a story's creation card its story's, a guardian's confirmation its guardian's
-(§5.13); a profile its player's profile picture (§5.5). The state keeps **each place's pictures**
-(`media` in `places`, newest last), since game-bots 0.68.0 **each guardian's** (`media` in
-`bestiary`, §6.7), and since 0.69.0 **each player's profile pictures** (`picture.media` in
-`players`, §6.1), so that a plugin wanting one asks the state, not Telegram:
+(§5.13); a profile its player's profile picture (§5.5); a `/usa` of an item made usable, or its
+creation's content, the item's (§5.13). The state keeps **each place's pictures** (`media` in
+`places`, newest last), since game-bots 0.68.0 **each guardian's** (`media` in `bestiary`, §6.7),
+since 0.69.0 **each player's profile pictures** (`picture.media` in `players`, §6.1), and since
+0.70.0 **each item made usable's** (`item_pictures`, §6.8), so that a plugin wanting one asks the
+state, not Telegram:
 
 - **Fetched once, at first sight, live:** when the state applies an event that shows a place still
   wanting a picture (none kept, nor a message found to hold another kind of media) — its creation
@@ -1474,7 +1493,8 @@ guardian (§5); a story's creation card its story's, a guardian's confirmation i
   `confirmation`), else a turn that fought it (`loregame.playerTurn`'s `answer`); a guardian still
   without a picture is the one fetch a start makes (§6.7). A player's profile picture is the
   exception: fetched at each profile of theirs heard live that carries media (`loregame.profile`'s
-  `message`), since it may change at any time (§6.1).
+  `message`), since it may change at any time (§6.1); and so is an item's, at each use and its
+  creation (§6.8).
 - **A failed fetch is tried again,** bounded (since game-bots 0.69.1, #32): one that threw or
   answered why not (not connected, not downloaded, refused) is retried after 1 minute, 10 minutes, 1
   hour, 6 hours, then 24 hours (`PICTURE_RETRIES`), five retries, then waits for its next sight, a
@@ -1492,10 +1512,11 @@ guardian (§5); a story's creation card its story's, a guardian's confirmation i
   `sha256:<hex>` of the bytes; `kind` `image` (kept), `other` (the message holds no photo: another
   kind of media, its source alone), or `unknown` (not fetched: no `photo` edge, or the fetch failed;
   tried again as above, one entry however many tries); `via` `creation`, `arrival`, `v`, `export` (a
-  seed), `turn` (a guardian's, fought), `confirmation` (a guardian's, made) or `profile` (a
-  player's). Without the edge, a place's or a guardian's first sight's source is kept, no bytes (a
-  player's profile seen is in their record, §6.1). A picture that changes is a new entry, the old
-  kept; the same picture seen again is one.
+  seed), `turn` (a guardian's, fought), `confirmation` (a guardian's, made), `profile` (a player's),
+  `use` (an item's `/usa` answer) or `utility` (an item's creation's content). Without the edge, a
+  place's or a guardian's first sight's source is kept, no bytes (a player's profile seen is in
+  their record, §6.1). A picture that changes is a new entry, the old kept; the same picture seen
+  again is one.
 - **The bytes** are the state node's files (D149), `sha256-<hex>`, one per picture whatever the
   places showing it; never in `state.json`. `state.media({ id })` answers them as the core's
   `MediaResult` (D153), `{ ok: true, media: { data, mime, width?, height? } | null }` or
@@ -1794,3 +1815,41 @@ characters with their pictures and their authors.
 - **A player's profile picture** (#31's last part, as the owner redefined it) is not sent for: the
   state keeps each player's as their profiles show it, and a module that wants it fresh sends
   `/info <username>` itself, through its own chat-out edge (§6.1).
+
+### 6.8 The items made usable's pictures
+
+Since game-bots 0.70.0 (#33), the state keeps **the pictures the game shows of each item made
+usable** (`item_pictures`, `src/item-pictures.ts`), by its exact name, so that a consumer can show
+an item by the game's own picture rather than one drawn for it.
+
+- **From a use** (`loregame.usePicture`, §5.13): the item is the one whose name the typed text
+  matches among the items the catalogue knows to be usable (`[usabile]`), compared in any case,
+  Unicode normalized and its spaces collapsed: those named exactly by the text, else those whose
+  name holds it. The game matches the player's inventory, the state every item it has seen, so a
+  text may match several where the game's did not, or none where the catalogue lacks it: then no
+  picture is kept, and **the owner is told**
+  (`A /usa of "<typed>" matched …: its picture was not kept.`, with the items it matches). **The
+  latest version** is kept: an edit of the answer is fetched again and replaces the picture of the
+  same message.
+- **From its creation** (`loregame.generated` of kind `utility`, §5.13): its `content`, the player's
+  message the flow took, the image they sent with `l'immagine`. The account sees only the group and
+  its own private chat with the bot, so only the creations made there.
+- **Which media:** a photo is fetched through `photo` and kept as the places' are (§6.2: `image`; a
+  failure `unknown`, tried again, bounded; a message found to hold no photo `other`, the owner
+  told). A GIF or a picture sent as a file, which `photo` does not fetch, is kept as `other` and
+  **the owner told**
+  (`The picture of <item> shown by a /usa | given at its creation is a GIF | a picture sent as a file …, which cannot be fetched: not kept.`).
+  An audio, a text, a script's output is no picture. A notice is never raised for an event played
+  back.
+- **Each entry:** `{ player, media }`, `player` who used it or made it usable (a reference, §6.3;
+  none if not known) and `media` the picture's entry (§6.2, `via` `use` or `utility`), oldest first.
+  A later picture of the same message (an edit, a retry that fetched it) replaces its entry; a
+  failed fetch never replaces one kept.
+- **Read:** `state.itemPictures({ item? })`, in name order: `item`, `use` (its latest use's picture
+  kept, an `image`: `{ player, at, picture }`; none if none), `creation` (its creation's, the same),
+  and `pictures` (every entry, oldest first, with its kind). A reader picks the latest use's, else
+  the creation's; `state.media({ id })` gives the bytes.
+- **Kept across a rebuild** (§6.5), as the other pictures. The migration to 0.70.0 adds the section
+  empty; the items already usable get their pictures as they are used (a backfill from the exports
+  needs MegaBotTron1999's export reader to keep the pictures without a caption, which it does not
+  yet).

@@ -26,6 +26,8 @@ interface Said {
   command: string | undefined;
   /** Its first word if a command (`/equipaggia`), lower case, without the bot it is addressed to. */
   word: string | undefined;
+  /** A command's text after its first word, trimmed (`/usa <text>`'s, #33); none if no command. */
+  args?: string | undefined;
 }
 
 /** A player's turn, as the bot answered it: a turn read, or a "too soon". */
@@ -47,6 +49,13 @@ function wordOf(text: string, bot: string): string | undefined {
   const m = /^(\/\w+)(?:@(\w+))?(?:\s|$)/u.exec(text.trim());
   if (m === null || (m[2] !== undefined && m[2].toLowerCase() !== bot)) return undefined;
   return (m[1] as string).toLowerCase();
+}
+
+/** A command's word and the text after it, trimmed, if `text` is a command to the bot (#33). */
+function saidOf(text: string, bot: string): Pick<Said, 'word' | 'args'> {
+  const word = wordOf(text, bot);
+  if (word === undefined) return { word };
+  return { word, args: text.trim().replace(/^\S+/u, '').trim() };
 }
 
 const commandOf = (text: string, bot: string): string | undefined =>
@@ -76,7 +85,7 @@ export class PlayerWatch {
           player,
           owner,
           command: commandOf(m.text, this.bot),
-          word: wordOf(m.text, this.bot),
+          ...saidOf(m.text, this.bot),
         });
       return undefined;
     }
@@ -105,8 +114,10 @@ export class PlayerWatch {
   whose(chat: string, id: string, self: string | undefined): Omit<Said, 'command'> | undefined {
     const said = this.said.get(`${chat}\n${id}`);
     if (said === undefined) return undefined;
-    if (said.owner) return { player: self ?? said.player, owner: true, word: said.word };
-    return said.player === '' ? undefined : { player: said.player, owner: false, word: said.word };
+    const { word, args } = said;
+    const told = args === undefined ? { word } : { word, args };
+    if (said.owner) return { player: self ?? said.player, owner: true, ...told };
+    return said.player === '' ? undefined : { player: said.player, owner: false, ...told };
   }
 
   /** A command the owner's account sent (`actions.sent`), which it never hears come back. */
@@ -116,7 +127,7 @@ export class PlayerWatch {
       player: self ?? '',
       owner: true,
       command: commandOf(s.command, this.bot),
-      word: wordOf(s.command, this.bot),
+      ...saidOf(s.command, this.bot),
     });
   }
 

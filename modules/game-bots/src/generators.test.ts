@@ -11,6 +11,7 @@ import {
   parseBox,
   parseGenerated,
   parseGenerationAsked,
+  pictureKindOf,
 } from './generators.ts';
 
 // Invented names; the bot's own words are the game's.
@@ -24,6 +25,7 @@ describe('a generator’s confirmation', () => {
       text: null,
       code: null,
       cost: 0,
+      what: null,
     });
     expect(
       parseGenerationAsked("Stai per generare l'oggetto una pigna per la stagione X. Sei sicuro?")
@@ -63,6 +65,7 @@ describe('a generator’s confirmation', () => {
         text: story.includes('[B9]') ? 'Un drago dorme [B9].' : 'Un drago dorme.',
         code,
         cost: 0,
+        what: null,
       });
     // A story's text runs over lines as its player wrote it; one reciting nothing has none.
     expect(
@@ -80,12 +83,38 @@ describe('a generator’s confirmation', () => {
     });
     expect(
       parseGenerationAsked("Stai per rendere usabile l'oggetto una pigna. Lo script …")
-    ).toMatchObject({ kind: 'utility', name: 'una pigna' });
+    ).toMatchObject({ kind: 'utility', name: 'una pigna', what: null });
+    // What it holds, as its confirmation names it, in the bot's words (#33); a name with " e " kept.
+    for (const [what, ending] of [
+      ['il messaggio', 'o'],
+      ["l'audio", 'o'],
+      ['lo script', 'o'],
+      ['la GIF', 'a'],
+      ["l'immagine", 'a'],
+    ] as const)
+      expect(
+        parseGenerationAsked(
+          `Stai per rendere usabile l'oggetto pane e sale. Questa operazione non può essere annullata e ${what} non potrà più essere modificat${ending}. Sei sicuro?`
+        )
+      ).toEqual({ kind: 'utility', name: 'pane e sale', text: null, code: null, cost: 0, what });
+    // A name with a full stop of its own, whole (the catalogue's name).
+    expect(
+      parseGenerationAsked(
+        "Stai per rendere usabile l'oggetto un sasso. Anzi, due. Questa operazione non può essere annullata e lo script non potrà più essere modificato. Sei sicuro?"
+      )
+    ).toMatchObject({ name: 'un sasso. Anzi, due', what: 'lo script' });
     expect(
       parseGenerationAsked(
         "Stai per assemblare l'equipaggiamento un mestolo. L'assemblaggio consuma il generatore e 1.500₭. Sei sicuro?"
       )
-    ).toEqual({ kind: 'equipment', name: 'un mestolo', text: null, code: null, cost: 1500 });
+    ).toEqual({
+      kind: 'equipment',
+      name: 'un mestolo',
+      text: null,
+      code: null,
+      cost: 1500,
+      what: null,
+    });
     expect(
       parseGenerationAsked(
         "Stai per duplicare l'equipaggiamento un mestolo [M4] dal tuo inventario. Sei sicuro?"
@@ -192,6 +221,48 @@ describe('pairing an outcome with its confirmation', () => {
     expect(
       w.answer({ chat: 'g', text: 'Oggetto reso usabile con successo!' }, T + 1)
     ).toMatchObject({ kind: 'utility', name: 'una pigna', player: 'bob', text: null });
+  });
+
+  it('an item made usable with what it holds and its content; another kind with neither (#33)', () => {
+    const w = new GenerationWatch();
+    const content = { chat: 'p', message: '7', media: 'photo' as const };
+    w.asked(
+      {
+        chat: 'g',
+        text: "Stai per rendere usabile l'oggetto una pigna. Questa operazione non può essere annullata e l'immagine non potrà più essere modificata. Sei sicuro?",
+      },
+      bob,
+      T,
+      content
+    );
+    w.asked(
+      { chat: 'g', text: "Stai per generare l'oggetto un sasso. Sei sicuro?" },
+      carol,
+      T,
+      content
+    );
+    expect(w.answer({ chat: 'g', text: 'Script installato con successo!' }, T + 1)).toMatchObject({
+      kind: 'utility',
+      name: 'una pigna',
+      what: "l'immagine",
+      content,
+    });
+    expect(w.answer({ chat: 'g', text: `${MADE}un sasso [B1]!` }, T + 2)).toMatchObject({
+      what: null,
+      content: null,
+    });
+  });
+
+  it('tells the picture a message carries: a photo, a GIF, a picture sent as a file (#33)', () => {
+    expect(pictureKindOf({ media: { kind: 'photo' } })).toBe('photo');
+    expect(pictureKindOf({ media: { kind: 'animation' } })).toBe('animation');
+    expect(pictureKindOf({ media: { kind: 'file' }, document: { mime: 'image/png' } })).toBe(
+      'file'
+    );
+    expect(pictureKindOf({ media: { kind: 'file' }, document: { mime: 'text/plain' } })).toBeNull();
+    expect(pictureKindOf({ media: { kind: 'file' } })).toBeNull();
+    expect(pictureKindOf({ media: { kind: 'audio' } })).toBeNull();
+    expect(pictureKindOf({})).toBeNull();
   });
 
   it('carries its confirmation’s message id, a guardian’s photo (#31)', () => {

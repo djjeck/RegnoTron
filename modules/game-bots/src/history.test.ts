@@ -308,6 +308,35 @@ describe('what a rebuild keeps of the state before it', () => {
     ]);
   });
 
+  it('gives the items’ pictures (#33), by their name, with who; one it cannot read, none', () => {
+    const use = { ...source, via: 'use' };
+    const entry = { id: 'sha256:' + 'b'.repeat(64), kind: 'image', source: use };
+    const was = {
+      item_pictures: {
+        'una pigna': {
+          pictures: [
+            { player: { id: '2000' }, media: entry },
+            { player: { id: '2000', username: 'bob' }, media: entry },
+          ],
+        },
+      },
+    };
+    const kept = keptAcross(was, TYPES);
+    expect(kept.pictures).toBe(1);
+    expect(kept.events).toEqual([
+      {
+        type: 'loregame.media',
+        t: Date.parse(use.at),
+        entity: 'item',
+        key: 'una pigna',
+        name: 'una pigna',
+        media: entry,
+        player: { id: '2000' },
+        owner: false,
+      },
+    ]);
+  });
+
   it('gives nothing of a state it cannot read, or of none', () => {
     expect(keptAcross(undefined, TYPES)).toEqual({ events: [], pictures: 0, amended: 0 });
     expect(keptAcross({ places: 'no' }, TYPES).events).toEqual([]);

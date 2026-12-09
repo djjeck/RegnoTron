@@ -64,6 +64,12 @@
  * chat, is published as `loregame.reset` (`chat`, `message`), live or replayed; the question before
  * it (`Stai per resettare TUTTO...`) is none. `loregame-state` takes it as the season's start.
  *
+ * **A `/usa` answered with a picture** (docs/game-bots.md §5.13, #33): an item made usable that
+ * holds one answers the player's `/usa <text>` with it, in reply to the command, naming nothing; each
+ * such answer, and each edit of it, is published as `loregame.usePicture` with the typed text, for
+ * `loregame-state` to find the item by. An item made usable's outcome carries what it holds
+ * (`what`) and its content, the player's message the flow took (`content`).
+ *
  * **Bans** (docs/game-bots.md §5): the bot answers a banned player's every message with the ban.
  *
  * - To the owner's turn, it is an outcome (`banned`, with its `until`), declared a refusal
@@ -106,7 +112,14 @@ import { type PlayerAnswer } from '#src/answer-watch.ts';
 import { BanWatch, type Heard } from '#src/bans.ts';
 import { parseEquip } from '#src/equipment.ts';
 import { type Flow, FlowWatch } from '#src/flows.ts';
-import { BOX, GenerationWatch, parseBox } from '#src/generators.ts';
+import {
+  BOX,
+  GenerationWatch,
+  parseBox,
+  PICTURE_KINDS,
+  pictureKindOf,
+  USE_COMMAND,
+} from '#src/generators.ts';
 import { GiftWatch, type PlayerGift } from '#src/gifts.ts';
 import { type Health, HEALTH_STATES, type HealthKept, HealthWatch } from '#src/health.ts';
 import { pageOf, parseInventory } from '#src/inventory.ts';
@@ -219,6 +232,8 @@ export const SHOP_EVENT = `${LOREGAME_PARSER}.shop`;
 /** The event of every generator used (§5.13), and of an item `/usa` consumed (the box). */
 export const GENERATED_EVENT = `${LOREGAME_PARSER}.generated`;
 export const USED_EVENT = `${LOREGAME_PARSER}.used`;
+/** The event of a player's `/usa` the bot answered with a picture, in reply to it (#33). */
+export const USE_PICTURE_EVENT = `${LOREGAME_PARSER}.usePicture`;
 /** The events of the recipes (§5.14): a player's list, a recipe's needs, a recipe made. */
 export const RECIPES_EVENT = `${LOREGAME_PARSER}.recipes`;
 export const RECIPE_EVENT = `${LOREGAME_PARSER}.recipe`;
@@ -824,6 +839,27 @@ const generatedEvent = z
       .describe(
         "Its confirmation's message id, if known: a guardian's is a photo of it, the picture its player gave (game-bots 0.68.0, #31)"
       ),
+    what: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "An item made usable: what it holds, as its confirmation names it, in the bot's words (il messaggio, l'audio, lo script, la GIF, l'immagine); none if not named, or another kind (game-bots 0.70.0, #33)"
+      ),
+    content: z
+      .object({
+        chat: z.string(),
+        message: z.string(),
+        media: z
+          .enum(PICTURE_KINDS)
+          .nullable()
+          .describe('The picture it carries (a photo, a GIF, a picture sent as a file); none else'),
+      })
+      .nullable()
+      .optional()
+      .describe(
+        "An item made usable: its content, the player's latest message while its flow waited for input; none if not heard, or another kind (game-bots 0.70.0, #33)"
+      ),
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe("A player's generator used, as @LoreGameBot told its outcome");
@@ -837,6 +873,25 @@ const usedEvent = z
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe("An item a player's /usa consumed (the moving box), and what it gave");
+const usePictureEvent = z
+  .object({
+    chat: z.string(),
+    ...named,
+    owner: z.boolean().describe('The player is the owner of the account'),
+    typed: z
+      .string()
+      .describe("The text after the player's /usa, as typed: an item's name, or part"),
+    command: z.string().describe("The player's /usa's message id, which the answer replies to"),
+    answer: z.string().describe("The bot's answer's message id"),
+    media: z
+      .enum(PICTURE_KINDS)
+      .describe('The picture it carries: a photo, a GIF (animation), a picture sent as a file'),
+    edited: z.literal(true).optional().describe('An edit of the answer: its latest version'),
+    playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
+  })
+  .describe(
+    "A player's /usa answered by @LoreGameBot with a picture, in reply to it (#33): an item made usable"
+  );
 const countedItem = listedItem.extend({ qty: z.number() });
 const recipesEvent = z
   .object({
@@ -1022,6 +1077,7 @@ export const loregamePlugin: Plugin = {
       [PURCHASE_EVENT]: purchaseEvent,
       [GENERATED_EVENT]: generatedEvent,
       [USED_EVENT]: usedEvent,
+      [USE_PICTURE_EVENT]: usePictureEvent,
       [RECIPES_EVENT]: recipesEvent,
       [RECIPE_EVENT]: recipeEvent,
       [RECIPE_MADE_EVENT]: recipeMadeEvent,
@@ -1265,6 +1321,32 @@ export const loregamePlugin: Plugin = {
       if (w !== undefined)
         return w.word === word ? { player: w.player, owner: w.owner } : undefined;
       return isPrivate(m) ? { player: self ?? '', owner: true } : undefined;
+    };
+    /**
+     * A player's `/usa` the bot answered with a picture, in reply to it (#33): an item made usable,
+     * which the answer does not name (the player's typed text does); published at each version, an
+     * edit at its time. An answer of another kind (an audio, a text, a script's output) is none.
+     */
+    const usePicture = (m: Inbound, self: string | undefined): void => {
+      const media = pictureKindOf(m);
+      if (media === null || m.replyTo === undefined || m.id === undefined) return;
+      const to = players.whose(m.chat, m.replyTo, self);
+      if (to?.word !== USE_COMMAND || (to.player === '' && !to.owner)) return;
+      publish(
+        USE_PICTURE_EVENT,
+        {
+          chat: m.chat,
+          player: to.player,
+          owner: to.owner,
+          typed: to.args ?? '',
+          command: m.replyTo,
+          answer: m.id,
+          media,
+          ...(m.edited === undefined ? {} : { edited: true as const }),
+          ...(m.playback ? { playback: true as const } : {}),
+        },
+        m.edited ?? m.time
+      );
     };
     const purchases = new PurchaseWatch();
     const generations = new GenerationWatch();
@@ -1607,7 +1689,8 @@ export const loregamePlugin: Plugin = {
               (isPrivate(m) ? { player: self ?? '', owner: true } : undefined));
         // A recipe being created: its preview kept (an edit replaces it), created at its outcome.
         if (!recipesMade.preview(m, m.time)) recipeCreated(m);
-        if (asker === undefined || !generations.asked(m, asker, m.time)) {
+        // An item made usable's confirmation: its content, the flow's latest input (#33).
+        if (asker === undefined || !generations.asked(m, asker, m.time, flow.input ?? null)) {
           const made = generations.answer(m, m.time);
           if (made !== undefined && (made.owner || made.player !== ''))
             publish(
@@ -1626,11 +1709,13 @@ export const loregamePlugin: Plugin = {
                 text: made.text,
                 answer: m.id ?? null,
                 confirmation: made.confirmation,
+                ...(made.kind === 'utility' ? { what: made.what, content: made.content } : {}),
                 ...old,
               },
               m.time
             );
         }
+        usePicture(m, self);
         // The moving box opened: it names its player.
         const box = parseBox(m.text);
         if (box !== undefined)
@@ -1739,6 +1824,8 @@ export const loregamePlugin: Plugin = {
       if (m.own === true || m.senderUsername?.toLowerCase() !== LOREGAMEBOT.toLowerCase()) return;
       listed(m, chat.self());
       shop(m, chat.self(), m.edited ?? m.time);
+      // A /usa's picture, edited: its latest version (#33).
+      usePicture(m, chat.self());
       // A recipe's preview, edited while its buttons are pressed (#24): the last version counts.
       recipesMade.preview(m, m.edited ?? m.time);
       const menu = parseSkillMenu(m.text);

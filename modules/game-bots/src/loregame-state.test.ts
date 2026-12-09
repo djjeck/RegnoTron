@@ -95,6 +95,7 @@ describe('the loregame state', () => {
       'loregame.purchase',
       'loregame.generated',
       'loregame.used',
+      'loregame.usePicture',
       'loregame.recipes',
       'loregame.recipe',
       'loregame.recipeMade',

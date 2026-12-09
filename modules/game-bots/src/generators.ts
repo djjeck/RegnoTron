@@ -56,6 +56,12 @@ export interface GenerationAsked {
   code: string | null;
   /** Coins it costs (equipment), 0 else. */
   cost: number;
+  /**
+   * An item made usable: what it holds, as its confirmation names it, in the bot's words (`il
+   * messaggio`, `l'audio`, `lo script`, `la GIF`, `l'immagine`); none if it names none, or for
+   * another kind (#33).
+   */
+  what: string | null;
 }
 
 /** An outcome: what was made. */
@@ -119,10 +125,19 @@ function storyCode(text: string): string | null {
   return [...head.matchAll(/\[([A-Z]+\d+)\]/gu)].at(-1)?.[1] ?? null;
 }
 
+/**
+ * What an item made usable holds, as its confirmation names it (`… Questa operazione non può
+ * essere annullata e <what> non potrà più essere modificat<o/a>. Sei sicuro?`), in the bot's words;
+ * none if it names none (#33).
+ */
+function utilityWhat(text: string): string | null {
+  return /annullata e (.+?) non potrà più essere modificat[oa]\./su.exec(text)?.[1] ?? null;
+}
+
 /** The confirmation `raw` is, if one (its first line: a story's text follows). */
 export function parseGenerationAsked(raw: string): GenerationAsked | undefined {
   const text = raw.normalize('NFC').trim();
-  const none = { text: null, code: null, cost: 0 };
+  const none = { text: null, code: null, cost: 0, what: null };
   let m: RegExpExecArray | null;
   if (
     (m = /^Stai per generare l'oggetto (.+?)(?: per la stagione .+)?\. Sei sicuro\?$/su.exec(text))
@@ -133,9 +148,15 @@ export function parseGenerationAsked(raw: string): GenerationAsked | undefined {
   if ((m = /^Stai per generare la stagione (.+)\. Sei sicuro\?$/su.exec(text)))
     return { kind: 'season', name: m[1] as string, ...none };
   if (/^Stai per (?:generare una (?:nuova )?storia|aggiungere una storia) /u.test(text))
-    return { kind: 'story', name: null, text: storyText(text), code: storyCode(text), cost: 0 };
-  if ((m = /^Stai per rendere usabile l'oggetto (.+?)\. /su.exec(text)))
-    return { kind: 'utility', name: m[1] as string, ...none };
+    return { ...none, kind: 'story', name: null, text: storyText(text), code: storyCode(text) };
+  // Its name up to the sentence after it: a name may hold a full stop of its own (#33).
+  if (
+    (m =
+      /^Stai per rendere usabile l'oggetto (.+)\. Questa operazione non può essere annullata /su.exec(
+        text
+      ) ?? /^Stai per rendere usabile l'oggetto (.+?)\. /su.exec(text))
+  )
+    return { kind: 'utility', name: m[1] as string, ...none, what: utilityWhat(text) };
   if (
     (m =
       /^Stai per assemblare l'equipaggiamento (.+?)\. L'assemblaggio consuma il generatore e (\d[\d.]*) ?₭\./su.exec(
@@ -208,6 +229,35 @@ export function parseGenerated(raw: string): Generated | undefined {
   return undefined;
 }
 
+/**
+ * The pictures a message may carry, as the connector describes it (#33): a photo, a GIF
+ * (`animation`), or a picture sent as a file (`file`: a document of an image type). The account's
+ * `photo` fetches a photo alone.
+ */
+export const PICTURE_KINDS = ['photo', 'animation', 'file'] as const;
+export type PictureKind = (typeof PICTURE_KINDS)[number];
+
+/** The picture a message carries (`PICTURE_KINDS`), if one; none for anything else. */
+export function pictureKindOf(m: {
+  media?: { kind: string } | undefined;
+  document?: { mime: string } | undefined;
+}): PictureKind | null {
+  const kind = m.media?.kind;
+  if (kind === 'photo' || kind === 'animation') return kind;
+  return kind === 'file' && m.document?.mime.startsWith('image/') === true ? 'file' : null;
+}
+
+/**
+ * What an item made usable holds (#33): its player's message the bot took as its content, the
+ * latest they sent while its flow waited for input (src/flows.ts), and the picture it carries.
+ */
+export interface UtilityContent {
+  chat: string;
+  message: string;
+  /** The picture it carries; none for anything else (a text, an audio, a script). */
+  media: PictureKind | null;
+}
+
 /** A confirmation waiting for its outcome: whose, where, when, and its message. */
 interface Waiting extends GenerationAsked {
   chat: string;
@@ -216,6 +266,8 @@ interface Waiting extends GenerationAsked {
   player: string;
   owner: boolean;
   t: number;
+  /** An item made usable: its content, if heard (#33). */
+  content: UtilityContent | null;
 }
 
 /** How long a confirmation waits for its button: the player may think it over. */
@@ -234,6 +286,10 @@ export interface PlayerGenerated extends Generated {
    * player gave (docs/game-bots.md §5.13).
    */
   confirmation: string | null;
+  /** An item made usable: what it holds, as its confirmation named it (#33); none else. */
+  what: string | null;
+  /** An item made usable: its content, its player's message, if heard (#33); none else. */
+  content: UtilityContent | null;
 }
 
 /**
@@ -252,11 +308,15 @@ export interface PlayerGenerated extends Generated {
 export class GenerationWatch {
   private waiting: Waiting[] = [];
 
-  /** A confirmation of `player`'s (the one whose command it replies to), at `t`. */
+  /**
+   * A confirmation of `player`'s (the one whose command it replies to), at `t`; `content`, an item
+   * made usable's, its player's message the flow took (#33).
+   */
   asked(
     m: { chat: string; text: string; id?: string | undefined },
     who: { player: string; owner: boolean },
-    t: number
+    t: number,
+    content: UtilityContent | null = null
   ): boolean {
     const asked = parseGenerationAsked(m.text);
     if (asked === undefined) return false;
@@ -269,7 +329,14 @@ export class GenerationWatch {
           w.player !== who.player ||
           w.owner !== who.owner
       );
-    this.waiting.push({ ...asked, chat: m.chat, message: m.id ?? null, ...who, t });
+    this.waiting.push({
+      ...asked,
+      chat: m.chat,
+      message: m.id ?? null,
+      ...who,
+      t,
+      content: asked.kind === 'utility' ? content : null,
+    });
     return true;
   }
 
@@ -301,6 +368,8 @@ export class GenerationWatch {
       cost: w.cost,
       text: w.text,
       confirmation: w.message,
+      what: w.what,
+      content: w.content,
     };
   }
 }
@@ -516,6 +585,9 @@ export function generatorStepOf(message: string | { text: string }): GeneratorSt
   if (RECIPE_CREATED.test(text)) return stepOf(['recipe'], 'outcome');
   return undefined;
 }
+
+/** The command that uses an item, `/usa <item>` (§5.13), as its first word. */
+export const USE_COMMAND = '/usa';
 
 /** The moving box (`/usa`), as an inventory names it: consumed, its contents gained [M]. */
 export const BOX = 'uno scatolone da trasloco 📦';

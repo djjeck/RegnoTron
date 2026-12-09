@@ -26,6 +26,9 @@
  * their confirmation gave. Each within `FLOW_ACTIVE_MS` of the flow's last step. One that several
  * flows could continue is **ambiguous**: counted (`FlowHeard.ambiguous`), never guessed.
  *
+ * A `/generautilizzo` flow keeps its input (#33): its player's latest message while it waits for
+ * input, which the bot takes as the item's content; its confirmation gives it (`FlowHeard.input`).
+ *
  * The flood guard (`Stai calmo maschio...`) answers a command before reading it: it changes no flow.
  *
  * **Each player by their key** (game-bots 0.67.1): their stable id whenever it is known (the
@@ -44,6 +47,8 @@ import {
   generatorStepOf,
   parseGenerated,
   parseGenerationAsked,
+  pictureKindOf,
+  type UtilityContent,
 } from '#src/generators.ts';
 import { isId } from '#src/player-ref.ts';
 
@@ -78,6 +83,11 @@ export interface Flow {
   where: string;
   /** What its confirmation named, to tell two outcomes apart. */
   name: string | null;
+  /**
+   * A `/generautilizzo` flow's input (#33): its player's latest message while it waited for input,
+   * the one the bot takes as the item's content at its last prompt; none before one.
+   */
+  input?: UtilityContent;
 }
 
 /** A flow opened or closed: what the parser publishes as `loregame.flow`. */
@@ -111,6 +121,8 @@ export interface FlowHeard {
   news?: FlowNews;
   /** The flows kept changed: the parser keeps them. */
   changed?: true;
+  /** A `/generautilizzo` confirmation: its flow's input, the item's content (#33), if heard. */
+  input?: UtilityContent;
 }
 
 /** A message a player sent: whose, when, and whether a command, which flow's. */
@@ -236,22 +248,28 @@ export class FlowWatch {
   }
 
   /** Every message the parser reads: a player's remembered; the bot's read for the flows. */
-  hear(m: Heard, self: string | undefined): FlowHeard {
+  hear(m: Heard & Parameters<typeof pictureKindOf>[0], self: string | undefined): FlowHeard {
     if (m.own === true || m.senderUsername?.toLowerCase() !== this.bot) {
       const owner = m.own === true || isPrivate(m);
       const player = owner ? (self ?? '') : this.keyOf(m.senderUsername ?? '', m.senderId);
-      if (m.id !== undefined && (owner || player !== ''))
-        this.remember({
-          key: owner ? OWNER : player,
-          player,
-          owner,
-          command: m.text.trim().startsWith('/'),
-          kind: flowCommandOf(m.text),
-          chat: m.chat,
-          id: m.id,
-          t: m.time,
-        });
-      return {};
+      if (m.id === undefined || (!owner && player === '')) return {};
+      const key = owner ? OWNER : player;
+      this.remember({
+        key,
+        player,
+        owner,
+        command: m.text.trim().startsWith('/'),
+        kind: flowCommandOf(m.text),
+        chat: m.chat,
+        id: m.id,
+        t: m.time,
+      });
+      // A `/generautilizzo` flow waiting for input: this message is its input, the latest the
+      // item's content at its confirmation (#33).
+      const f = this.flows.get(key);
+      if (f?.flow !== 'utility' || !f.open || !WAITING.has(f.step)) return {};
+      this.keep(key, { ...f, input: { chat: m.chat, message: m.id, media: pictureKindOf(m) } });
+      return { changed: true };
     }
     const target = m.replyTo === undefined ? undefined : this.said.get(`${m.chat}\n${m.replyTo}`);
     if (target !== undefined) this.pending = this.pending.filter((p) => p !== target);
@@ -469,9 +487,12 @@ export class FlowWatch {
           where: m.chat,
           name,
         });
+        // An item made usable: its content, the flow's latest input (#33).
+        const input =
+          was?.flow === 'utility' && was.input !== undefined ? { input: was.input } : {};
         return was !== undefined && open
-          ? { of, changed: true, news: this.newsOf(was, false, 'confirmation') }
-          : { of, changed: true };
+          ? { of, changed: true, news: this.newsOf(was, false, 'confirmation'), ...input }
+          : { of, changed: true, ...input };
       }
       default: {
         // An outcome, an ending refusal, a cancel: the flow is over. One that ends no flow of theirs

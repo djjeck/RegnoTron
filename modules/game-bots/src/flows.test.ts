@@ -392,3 +392,104 @@ describe('the flows, each by their key (game-bots 0.67.1)', () => {
     expect(kept.flowOf()).toMatchObject({ player: '1000', owner: true });
   });
 });
+
+describe('an item made usable’s content (#33)', () => {
+  const ASK_NAME = "Inserisci il nome dell'oggetto che vuoi rendere usabile.";
+  const ASK_CONTENT =
+    'Manda un messaggio, una foto, un file audio o dello script TypeScript. Verrà fatta una prova di esecuzione senza argomenti solo per gli script.';
+  const CONFIRMED =
+    "Stai per rendere usabile l'oggetto una pigna. Questa operazione non può essere annullata e l'immagine non potrà più essere modificata. Sei sicuro?";
+  let t = T0;
+  const at = () => (t += 1000);
+
+  it('is the player’s latest message while the flow waited for input, given at its confirmation', () => {
+    const w = new FlowWatch('LoreGameBot');
+    const bob = { chat: GROUP, senderUsername: 'bob' };
+    const bot = { chat: GROUP, senderUsername: 'LoreGameBot' };
+    w.hear({ ...bob, id: '1', time: at(), text: '/generautilizzo' }, 'alice');
+    w.hear({ ...bot, id: '2', time: at(), text: ASK_NAME, replyTo: '1' }, 'alice');
+    expect(w.hear({ ...bob, id: '3', time: at(), text: 'una pigna' }, 'alice')).toEqual({
+      changed: true,
+    });
+    w.hear({ ...bot, id: '4', time: at(), text: ASK_CONTENT, replyTo: '1' }, 'alice');
+    // Its content, a photo; another player's message is not theirs.
+    w.hear({ ...bob, id: '5', time: at(), text: '', media: { kind: 'photo' } }, 'alice');
+    expect(
+      w.hear({ chat: GROUP, senderUsername: 'carol', id: '6', time: at(), text: 'ciao' }, 'alice')
+    ).toEqual({});
+    expect(w.flowOf('bob')?.input).toEqual({ chat: GROUP, message: '5', media: 'photo' });
+    expect(
+      w.hear({ ...bot, id: '7', time: at(), text: CONFIRMED, replyTo: '1' }, 'alice')
+    ).toMatchObject({
+      of: { player: 'bob', flow: 'utility' },
+      input: { chat: GROUP, message: '5', media: 'photo' },
+    });
+    // After the confirmation, no input; a new flow starts with none.
+    expect(w.hear({ ...bob, id: '8', time: at(), text: 'altro' }, 'alice')).toEqual({});
+    w.hear({ ...bob, id: '9', time: at(), text: '/generautilizzo' }, 'alice');
+    w.hear({ ...bot, id: '10', time: at(), text: ASK_NAME, replyTo: '9' }, 'alice');
+    expect(w.flowOf('bob')).not.toHaveProperty('input');
+    const confirmed = w.hear(
+      { ...bot, id: '11', time: at(), text: CONFIRMED, replyTo: '9' },
+      'alice'
+    );
+    expect(confirmed).not.toHaveProperty('input');
+  });
+
+  it('is the owner’s from any chat; another flow’s input is none', () => {
+    const w = new FlowWatch('LoreGameBot');
+    const owner = { senderUsername: 'alice', own: true };
+    w.hear({ chat: DM, ...owner, id: '1', time: at(), text: '/generautilizzo' }, 'alice');
+    w.hear(
+      {
+        chat: DM,
+        senderUsername: 'LoreGameBot',
+        id: '2',
+        time: at(),
+        text: ASK_CONTENT,
+        replyTo: '1',
+      },
+      'alice'
+    );
+    w.hear(
+      {
+        chat: GROUP,
+        ...owner,
+        id: '3',
+        time: at(),
+        text: '',
+        media: { kind: 'file' },
+        document: { mime: 'image/png' },
+      },
+      'alice'
+    );
+    expect(w.flowOf()?.input).toEqual({ chat: GROUP, message: '3', media: 'file' });
+    w.hear(
+      { chat: DM, ...owner, id: '4', time: at(), text: '', media: { kind: 'audio' } },
+      'alice'
+    );
+    expect(w.flowOf()?.input).toEqual({ chat: DM, message: '4', media: null });
+    // An item's flow keeps no input.
+    w.hear({ chat: DM, ...owner, id: '5', time: at(), text: '/generaoggetto' }, 'alice');
+    w.hear(
+      { chat: DM, senderUsername: 'LoreGameBot', id: '6', time: at(), text: PROMPT, replyTo: '5' },
+      'alice'
+    );
+    expect(w.hear({ chat: DM, ...owner, id: '7', time: at(), text: 'una pigna' }, 'alice')).toEqual(
+      {}
+    );
+    expect(
+      w.hear(
+        {
+          chat: DM,
+          senderUsername: 'LoreGameBot',
+          id: '8',
+          time: at(),
+          text: CONFIRM('una pigna'),
+          replyTo: '5',
+        },
+        'alice'
+      )
+    ).not.toHaveProperty('input');
+  });
+});

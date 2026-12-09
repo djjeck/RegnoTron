@@ -36,7 +36,9 @@ export const MEDIA_EVENT = `${LOREGAME_PARSER}.media`;
 /**
  * Where a picture was seen: a creation card (a season's or a story's generator outcome), an
  * arrival, a turn's answer (a guardian's, fought), a `/v`; a guardian's creation's confirmation
- * (#31); a player's profile (#31); or the exports (tools/media-seed).
+ * (#31); a player's profile (#31); or the exports (tools/media-seed); an item made usable's (#33):
+ * the bot's answer to a `/usa` of it (`use`), or the content its player gave at its creation
+ * (`utility`, `/generautilizzo`).
  */
 export const MEDIA_VIA = [
   'creation',
@@ -46,6 +48,8 @@ export const MEDIA_VIA = [
   'export',
   'confirmation',
   'profile',
+  'use',
+  'utility',
 ] as const;
 export type MediaVia = (typeof MEDIA_VIA)[number];
 
@@ -125,13 +129,17 @@ export function withMedia(media: readonly MediaEntry[], entry: MediaEntry): Medi
   return [...media.slice(0, i), entry, ...media.slice(i)];
 }
 
-/** The entities the state keeps pictures of: the places, the guardians and the players (#31). */
-export const MEDIA_ENTITIES = ['place', 'guardian', 'player'] as const;
+/**
+ * The entities the state keeps pictures of: the places, the guardians and the players (#31), and the
+ * items made usable (#33).
+ */
+export const MEDIA_ENTITIES = ['place', 'guardian', 'player', 'item'] as const;
 export type MediaEntity = (typeof MEDIA_ENTITIES)[number];
 
 /**
  * An entity whose picture an event shows: a place, by its code; a guardian, by its exact name; a
- * player, by the key of their reference (their id, else their username).
+ * player, by the key of their reference (their id, else their username); an item made usable, by
+ * its exact name (#33), with the player who used it or made it usable.
  */
 export interface Sight {
   entity: MediaEntity;
@@ -141,6 +149,8 @@ export interface Sight {
   message: string;
   via: MediaVia;
   at: string;
+  /** An item's (#33): who used it, or made it usable, as the parser's event names them. */
+  by?: { player: unknown; owner: boolean };
 }
 
 const travelSight = z.looseObject({
@@ -256,7 +266,10 @@ export function sightOf(e: BusEvent): Sight | undefined {
   return undefined;
 }
 
-/** The reducer's event of a picture fetched (or not) for an entity (`MEDIA_EVENT`). */
+/**
+ * The reducer's event of a picture fetched (or not) for an entity (`MEDIA_EVENT`); an item's (#33)
+ * with `player` and `owner`, who used it or made it usable (its `player` a key once applied).
+ */
 export const mediaEventSchema = z.looseObject({
   entity: z.enum(MEDIA_ENTITIES),
   key: z.string(),

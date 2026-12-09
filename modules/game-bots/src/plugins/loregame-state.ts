@@ -95,6 +95,12 @@
  *   player's): fetched through `photo` at each profile heard live that carries one, or none as of a
  *   profile without one. `state.profilePicture({ player? })` reads it. Added, none known, by the
  *   migration to 0.69.0.
+ * - **The items made usable's pictures** (#33, docs/game-bots.md §6.8, src/item-pictures.ts): a
+ *   `/usa`'s photo answer (its latest version) of the one usable item its typed text names, and
+ *   the image given at its creation, each fetched through `photo` as a place's is, with who used it
+ *   or made it usable; a use naming several items or none, and a GIF or a picture sent as a file,
+ *   told the owner. `state.itemPictures({ item? })` reads them. Added, empty, by the migration to
+ *   0.70.0.
  * - **A failed fetch** (#32), of any picture, is tried again after 1 min, 10 min, 1 h, 6 h and
  *   24 h (`PICTURE_RETRIES`), each a timer outside the queue, dropped once the picture is wanted no
  *   more; after the fifth it waits for its next sight.
@@ -180,6 +186,7 @@ import {
   keptAcross,
   mergeHistory,
 } from '#src/history.ts';
+import { itemAskOf, unfetchableText } from '#src/item-pictures.ts';
 import { keptByState } from '#src/kept.ts';
 import {
   type Accumulo,
@@ -213,6 +220,7 @@ import {
   inventoryOfPlayer,
   investmentsOf,
   isOwner,
+  itemPicturesView,
   keyIn,
   LORE_READINESS,
   LOREGAME_STATE,
@@ -325,6 +333,14 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     output: z.array(z.looseObject({ name: z.string(), level: z.number().nullable() })),
     run: keptByState((s: LoreState, input: Parameters<typeof bestiaryOf>[1]) =>
       bestiaryOf(s, input)
+    ),
+  },
+  itemPictures: {
+    help: "The items made usable whose picture the game showed (#33), in name order: each one's latest picture from a /usa (`use`: who used it, when, and the picture; none if none) and from its creation (`creation`: who made it usable, when, the picture; none if none), and every one kept, oldest first (`pictures`); each picture's id is for `media({ id })`. One by its exact name",
+    input: z.object({ item: z.string().optional().describe('Its exact name, emoji and all') }),
+    output: z.array(z.looseObject({ item: z.string() })),
+    run: keptByState((s: LoreState, input: { item?: string | undefined }) =>
+      itemPicturesView(s, input)
     ),
   },
   ban: {
@@ -1586,6 +1602,15 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
           },
         });
       },
+      // 0.70.0 keeps the pictures of the items made usable (#33): none known, until the next use.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>(STATE_DOC);
+        if (kept?.state === undefined) return;
+        store.write(STATE_DOC, {
+          ...kept,
+          state: { ...kept.state, item_pictures: kept.state['item_pictures'] ?? {} },
+        });
+      },
     ],
     queries: resolving(QUERIES, people),
   };
@@ -1914,7 +1939,17 @@ async function create(ctx: PluginContext): Promise<Instance> {
   const give = (s: Sight, media: MediaEntry): void => {
     if (!live) return;
     const { entity, key, name } = s;
-    deliver?.({ type: MEDIA_EVENT, t: Date.parse(s.at), entity, key, name, media }, undefined);
+    // An item's (#33): who used it, or made it usable.
+    const by = s.by === undefined ? {} : { player: s.by.player, owner: s.by.owner };
+    deliver?.(
+      { type: MEDIA_EVENT, t: Date.parse(s.at), entity, key, name, media, ...by },
+      undefined
+    );
+  };
+  /** A notice of an item's picture not kept (#33): logged, and told the owner unless `quiet`. */
+  const told = (text: string, quiet = false): void => {
+    ctx.log.warn(text);
+    if (!quiet) ctx.notify(text);
   };
   const sourceOf = (s: Sight): MediaEntry['source'] => ({
     chat: s.chat,
@@ -1946,6 +1981,9 @@ async function create(ctx: PluginContext): Promise<Instance> {
     }
     if (r.media === null) {
       give(s, { id: null, kind: 'other', source });
+      // An item's (#33): the owner told too.
+      if (s.entity === 'item')
+        told(unfetchableText(s.key, s.via === 'use' ? 'use' : 'utility', 'photo'));
       return false;
     }
     const { data, mime } = r.media;
@@ -1977,6 +2015,8 @@ async function create(ctx: PluginContext): Promise<Instance> {
    * player's while `s` is still their latest profile, its picture not fetched (#32).
    */
   const stillWanted = (s: Sight): boolean => {
+    // An item's (#33): each use's own, until fetched (a newer version asks anew).
+    if (s.entity === 'item') return true;
     if (s.entity !== 'player') return wantsPicture(mediaKept(s));
     const p = reads['profilePicture']?.({ player: s.key }) as ProfilePictureView | null | undefined;
     return p?.shown === true && p.seen === s.at && p.as_of !== s.at;
@@ -2015,7 +2055,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
       const photo = ctx.useOptional<Photos>(PHOTO_INPUT);
       if (!live || photo === undefined || fetching.has(tag) || !stillWanted(s)) return;
       // A guardian's or a place's first failure recorded its `unknown` entry: none again.
-      const none = s.entity !== 'player' && mediaKept(s).length === 0;
+      const none = (s.entity === 'place' || s.entity === 'guardian') && mediaKept(s).length === 0;
       ask(tag, s, photo, none, attempt + 1);
     }, delay);
     retries.set(tag, timer);
@@ -2025,6 +2065,32 @@ async function create(ctx: PluginContext): Promise<Instance> {
   const sight = (e: BusEvent): void => {
     const s = sightOf(e);
     if (s !== undefined) want(s);
+    item(e);
+  };
+  /**
+   * An item made usable's picture an event shows (#33, src/item-pictures.ts): a use's answer, or
+   * its creation's content, fetched at each, a photo (a failure kept as `unknown`, tried again as
+   * any other); a GIF or a picture sent as a file kept as `other` and told the owner (unless played
+   * back), and so a use naming no one usable item, told. A use's answer edited is fetched again,
+   * its latest version replacing the one before.
+   */
+  const item = (e: BusEvent): void => {
+    const asked = itemAskOf(
+      e,
+      () => (reads['get']?.({ path: 'catalogue' }) ?? {}) as LoreState['catalogue']
+    );
+    if (asked === undefined) return;
+    if (asked.notice !== undefined) told(asked.notice, e['playback'] === true);
+    const s = asked.sight;
+    if (s === undefined) return;
+    // A GIF or a picture sent as a file: kept as such, not fetched.
+    if (asked.notice !== undefined)
+      return give(s, { id: null, kind: 'other', source: sourceOf(s) });
+    const photo = ctx.useOptional<Photos>(PHOTO_INPUT);
+    // No edge: where it was seen, without its bytes.
+    if (photo === undefined) return give(s, { id: null, kind: 'unknown', source: sourceOf(s) });
+    // Its first failure kept as `unknown`, replaced once fetched (the same message's entry).
+    ask(`item:${s.key}:${s.chat}/${s.message}`, s, photo, true, 0);
   };
   /**
    * The picture `s` shows, fetched if its entity still wants one; a player's (#31) at each profile
@@ -2233,7 +2299,12 @@ async function create(ctx: PluginContext): Promise<Instance> {
       if (kept === undefined) return { ok: true, media: null };
       const data = new Uint8Array(kept.buffer, kept.byteOffset, kept.byteLength);
       const entry = mediaEntryOf(
-        { places: places(), bestiary: bestiary(), players: players() } as LoreState,
+        {
+          places: places(),
+          bestiary: bestiary(),
+          players: players(),
+          item_pictures: reads['get']?.({ path: 'item_pictures' }) ?? {},
+        } as LoreState,
         input.id
       );
       const size = imageSize(data);
@@ -2292,7 +2363,7 @@ export const loregameStatePlugin: Plugin = {
         type: 'interface',
         members: ['actions.photo'],
         optional: true,
-        help: "The account's photos (telegram-user, D151): each picture of a place or a guardian fetched once, at its first sight, and a player's profile picture at each profile of theirs heard; a failed fetch tried again after 1 min, 10 min, 1 h, 6 h and 24 h, then at its next sight; each guardian without a picture asked for again at a start; without it, where a place or guardian was seen, no bytes",
+        help: "The account's photos (telegram-user, D151): each picture of a place or a guardian fetched once, at its first sight, a player's profile picture at each profile of theirs heard, and an item's at each use and its creation (#33); a failed fetch tried again after 1 min, 10 min, 1 h, 6 h and 24 h, then at its next sight; each guardian without a picture asked for again at a start; without it, where a place or guardian was seen, no bytes",
       },
     },
     interface: {
@@ -2300,7 +2371,7 @@ export const loregameStatePlugin: Plugin = {
       state: {
         ...base.manifest.interface?.state,
         media: {
-          help: "A picture's bytes, by its id (sha256:<hex>, as the places', the guardians' and the profile pictures' `media` give it): its data, type and size; none if not kept",
+          help: "A picture's bytes, by its id (sha256:<hex>, as the places', the guardians', the profile pictures' and the items' `media` give it): its data, type and size; none if not kept",
           input: z.object({ id: z.string() }),
           output: mediaResultSchema,
         },

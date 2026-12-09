@@ -15,8 +15,9 @@
  * - **Kept across a rebuild** (`keptAcross`): what no message tells, from the state before it: each
  *   amended author, every amendment again in order (a creation an amendment added, added again by
  *   its first author; by the creation's kind and name, or story text,
- *   so that it finds the same creation under the id the rebuild gives it), and the places' and the
- *   guardians' pictures' entries (the files stay in the store).
+ *   so that it finds the same creation under the id the rebuild gives it), and the places', the
+ *   guardians', the profile pictures' and the items' (#33) pictures' entries (the files stay in the
+ *   store).
  */
 import { type BusEvent } from '@megabottron1999/core';
 import { z } from 'zod';
@@ -173,6 +174,14 @@ const before = z.looseObject({
       })
     )
     .optional(),
+  item_pictures: z
+    .record(
+      z.string(),
+      z.looseObject({
+        pictures: z.array(z.looseObject({ player: z.unknown(), media: z.unknown() })),
+      })
+    )
+    .optional(),
   creations: z
     .record(
       z.string(),
@@ -193,7 +202,7 @@ const before = z.looseObject({
 
 /**
  * The events that give a rebuilt state what the state `was` held that no message tells: its
- * places', its guardians' and its players' profile pictures (`media`, `type`), and each amendment of a creation's author, in order
+ * places', its guardians', its players' profile pictures and its items' (#33) (`media`, `type`), and each amendment of a creation's author, in order
  * (`amend`, `type`), each at its own time. None of a state it cannot read.
  */
 export function keptAcross(
@@ -228,6 +237,25 @@ export function keptAcross(
         key,
         name: of.name ?? key,
         media: entry.data,
+      });
+    }
+  // The items' pictures (#33, game-bots 0.70.0), by their name, each with who used it or made it.
+  for (const [key, { pictures: all }] of Object.entries(r.data.item_pictures ?? {}))
+    for (const p of all) {
+      const entry = mediaEntrySchema.safeParse(p.media);
+      const player = playerRefSchema.nullable().safeParse(p.player ?? null);
+      if (!entry.success || !player.success) continue;
+      pictures += 1;
+      const at = Date.parse(entry.data.source.at);
+      events.push({
+        type: types.media,
+        t: Number.isNaN(at) ? 0 : at,
+        entity: 'item',
+        key,
+        name: key,
+        media: entry.data,
+        player: player.data,
+        owner: false,
       });
     }
   let amended = 0;
