@@ -573,4 +573,21 @@ describe('the flows check (#27)', () => {
     expect(row('flows opened')).toBe('3 (recipe ×2, item ×1), the owner’s 1');
     expect(row('flows closed')).toBe('1 (confirmation ×1)');
   });
+
+  it('names a captionless media the bot answered a flow with by its kind', () => {
+    const run = {
+      inbounds: [
+        ...asked(0, 'erin', '/generautilizzo', '', { media: { kind: 'photo' } }),
+        ...asked(1, 'erin', '/generautilizzo', ''),
+      ],
+      steps: [],
+      drift: { read: 0, unread: 0 },
+      name: (p: string) => p,
+      state: {},
+    };
+    const f = CHECKS.find((c) => c.id === 'flows')?.run(run);
+    expect(f?.rows.find(([k]) => k.startsWith('unrecognised'))?.[1]).toBe(
+      '2 ([photo] ×1, [no text] ×1)'
+    );
+  });
 });

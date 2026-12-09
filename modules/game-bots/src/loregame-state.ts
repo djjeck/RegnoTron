@@ -111,6 +111,7 @@ import {
   type ItemPicturesView,
   linkedItemPictures,
   withItemPicture,
+  withUse,
 } from '#src/item-pictures.ts';
 import { initialSchedule, type Point, scheduled, type Via } from '#src/market.ts';
 import {
@@ -2280,6 +2281,7 @@ const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
   reduceDiscoveries,
   reduceRecipes,
   reduceCatalogue,
+  reduceUses,
   reduceMedia,
   reduceHealth,
   reduceHighWater,
@@ -3361,6 +3363,12 @@ function reduceNeutral(state: LoreState, e: BusEvent): LoreState {
     date: at,
   });
   return withInventory(s, whose, { ...inv, items, held: heldOf(items) }, at);
+}
+
+/** A `/usa` answered with a picture (#33, src/item-pictures.ts): its item's entry, to fetch. */
+function reduceUses(state: LoreState, e: BusEvent): LoreState {
+  const item_pictures = withUse(state.item_pictures, e, state.catalogue);
+  return item_pictures === state.item_pictures ? state : { ...state, item_pictures };
 }
 
 /**

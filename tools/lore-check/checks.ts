@@ -818,7 +818,8 @@ export const flows: Check = {
         if (h.toCommand !== undefined || (h.inFlow === true && h.answered === undefined)) {
           inConversation += 1;
           if (LEAKED.test(m.text)) leaked += 1;
-          else unread.push(shapeOf(m.text));
+          // A captionless media (a JSON export's, MegaBotTron1999's D246) by its kind.
+          else unread.push(m.text === '' ? `[${m.media?.kind ?? 'no text'}]` : shapeOf(m.text));
         }
         continue;
       }

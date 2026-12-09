@@ -8,7 +8,9 @@ import {
   unfetchableText,
   unmatchedText,
   usableMatches,
+  usesWanted,
   withItemPicture,
+  withUse,
 } from './item-pictures.ts';
 
 // Invented items and players (#33).
@@ -220,5 +222,45 @@ describe('the items’ pictures', () => {
     expect(linked['una pigna']?.pictures[0]?.player).toEqual({ id: '4000' });
     expect(linked['un sasso']).toBe(t['un sasso']);
     expect(linkedItemPictures(t, '4000', 'carol')).toBe(t);
+  });
+});
+
+describe('a use, as the reducer keeps it', () => {
+  const use = (typed: string, answer: string, media = 'photo', player: unknown = '2000') => ({
+    type: 'loregame.usePicture',
+    t: T0,
+    chat: '-1001',
+    player,
+    owner: false,
+    typed,
+    command: '1',
+    answer,
+    media,
+  });
+
+  it('keeps the one item’s answer to fetch, or a GIF as such; one naming no one item, nothing', () => {
+    let s = withUse({}, use('pigna', '11'), CATALOGUE);
+    s = withUse(s, use('lanterna', '12', 'animation', ''), CATALOGUE);
+    expect(withUse(s, use('pesce', '13'), CATALOGUE)).toBe(s);
+    expect(withUse(s, { type: 'loregame.used', t: T0 }, CATALOGUE)).toBe(s);
+    expect(withUse(s, { type: 'loregame.usePicture', t: T0 }, CATALOGUE)).toBe(s);
+    expect(s['una pigna parlante']?.pictures).toEqual([
+      {
+        player: { id: '2000' },
+        media: {
+          id: null,
+          kind: 'unknown',
+          source: { chat: '-1001', message: '11', via: 'use', at: iso(T0) },
+        },
+      },
+    ]);
+    expect(s['una Lanterna']?.pictures).toMatchObject([{ player: null, media: { kind: 'other' } }]);
+    // Fetched since: a use of the same answer again (an edit) leaves it.
+    const fetched = withItemPicture(s, 'una pigna parlante', picture('11', T0));
+    expect(withUse(fetched, use('pigna', '11'), CATALOGUE)).toBe(fetched);
+    expect(usesWanted(s)).toEqual([
+      { item: 'una pigna parlante', picture: s['una pigna parlante']?.pictures[0] },
+    ]);
+    expect(usesWanted(fetched)).toEqual([]);
   });
 });

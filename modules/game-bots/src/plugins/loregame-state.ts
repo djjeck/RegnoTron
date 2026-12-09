@@ -100,7 +100,8 @@
  *   the image given at its creation, each fetched through `photo` as a place's is, with who used it
  *   or made it usable; a use naming several items or none, and a GIF or a picture sent as a file,
  *   told the owner. `state.itemPictures({ item? })` reads them. Added, empty, by the migration to
- *   0.70.0.
+ *   0.70.0. A use is kept as soon as the reducer reads it (`unknown` until fetched), so a rebuild
+ *   from JSON exports gives the past ones; each start asks for every use not fetched (0.71.0).
  * - **A failed fetch** (#32), of any picture, is tried again after 1 min, 10 min, 1 h, 6 h and
  *   24 h (`PICTURE_RETRIES`), each a timer outside the queue, dropped once the picture is wanted no
  *   more; after the fifth it waits for its next sight.
@@ -186,7 +187,7 @@ import {
   keptAcross,
   mergeHistory,
 } from '#src/history.ts';
-import { itemAskOf, unfetchableText } from '#src/item-pictures.ts';
+import { itemAskOf, unfetchableText, usesWanted } from '#src/item-pictures.ts';
 import { keptByState } from '#src/kept.ts';
 import {
   type Accumulo,
@@ -260,7 +261,12 @@ import {
   wantsPicture,
 } from '#src/media.ts';
 import { isId, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
-import { LOREGAME_PARSER, REQUIREMENTS_EVENT, RESET_EVENT } from '#src/plugins/loregame.ts';
+import {
+  LOREGAME_PARSER,
+  REQUIREMENTS_EVENT,
+  RESET_EVENT,
+  USE_PICTURE_EVENT,
+} from '#src/plugins/loregame.ts';
 import { type ProfilePictureView } from '#src/profile-picture.ts';
 import { reachOf } from '#src/reach.ts';
 import { statsOf } from '#src/stats.ts';
@@ -2083,14 +2089,22 @@ async function create(ctx: PluginContext): Promise<Instance> {
     if (asked.notice !== undefined) told(asked.notice, e['playback'] === true);
     const s = asked.sight;
     if (s === undefined) return;
+    // A use's entry is the reducer's (`withUse`: `unknown` until fetched, or `other`); a
+    // creation's is given here.
+    const recorded = s.via === 'use';
     // A GIF or a picture sent as a file: kept as such, not fetched.
-    if (asked.notice !== undefined)
-      return give(s, { id: null, kind: 'other', source: sourceOf(s) });
+    if (asked.notice !== undefined) {
+      if (!recorded) give(s, { id: null, kind: 'other', source: sourceOf(s) });
+      return;
+    }
     const photo = ctx.useOptional<Photos>(PHOTO_INPUT);
     // No edge: where it was seen, without its bytes.
-    if (photo === undefined) return give(s, { id: null, kind: 'unknown', source: sourceOf(s) });
-    // Its first failure kept as `unknown`, replaced once fetched (the same message's entry).
-    ask(`item:${s.key}:${s.chat}/${s.message}`, s, photo, true, 0);
+    if (photo === undefined) {
+      if (!recorded) give(s, { id: null, kind: 'unknown', source: sourceOf(s) });
+      return;
+    }
+    // A failure kept as `unknown`, replaced once fetched (the same message's entry).
+    ask(`item:${s.key}:${s.chat}/${s.message}`, s, photo, !recorded, 0);
   };
   /**
    * The picture `s` shows, fetched if its entity still wants one; a player's (#31) at each profile
@@ -2143,7 +2157,8 @@ async function create(ctx: PluginContext): Promise<Instance> {
    * (no read of the log). A player's is not: their next profile fetches it.
    */
   const askAgain = (): void => {
-    if (ctx.useOptional<Photos>(PHOTO_INPUT) === undefined) return;
+    const photo = ctx.useOptional<Photos>(PHOTO_INPUT);
+    if (photo === undefined) return;
     let asked = 0;
     for (const [name, g] of Object.entries(bestiary())) {
       const from = pictureSourceOf(g);
@@ -2152,15 +2167,57 @@ async function create(ctx: PluginContext): Promise<Instance> {
       want({ entity: 'guardian', key: name, name, ...from });
     }
     ctx.log.info(`the guardians' pictures still wanted: ${asked} asked for at the start`);
+    // Each use whose picture is not fetched yet (#33): a live one whose fetch failed, or a past one
+    // a rebuild from the exports gave (`withUse`), by its answer's message.
+    const uses = usesWanted(
+      (reads['get']?.({ path: 'item_pictures' }) ?? {}) as LoreState['item_pictures']
+    );
+    for (const { item: key, picture } of uses) {
+      const { chat, message, at } = picture.media.source;
+      const s: Sight = { entity: 'item', key, name: key, chat, message, via: 'use', at };
+      const by = { player: picture.player, owner: false };
+      ask(`item:${key}:${chat}/${message}`, { ...s, by }, photo, false, 0);
+    }
+    ctx.log.info(`the items' uses' pictures still wanted: ${uses.length} asked for at the start`);
   };
 
   /**
    * A rebuild from `h` done (its catch-up read it): what the state before it held that no message
    * tells, handed to the reducer as history (announced to no one), then the history removed.
    */
+  /**
+   * The past uses a rebuild gave (#33) whose picture `photo` cannot fetch (a GIF, a picture sent as
+   * a file), each told the owner as a live one is, unless the state before kept it already; their
+   * photos are asked for at the start (`askAgain`).
+   */
+  const pastUses = (h: History, before: unknown): void => {
+    const messagesOf = (all: LoreState['item_pictures'] | undefined): Set<string> =>
+      new Set(
+        Object.values(all ?? {}).flatMap((x) =>
+          x.pictures.map((p) => `${p.media.source.chat}/${p.media.source.message}`)
+        )
+      );
+    const knew = messagesOf(
+      (before as { item_pictures?: LoreState['item_pictures'] } | undefined)?.item_pictures
+    );
+    // Those the rebuilt state keeps (of its season, named by one usable item).
+    const kept = messagesOf(
+      (reads['get']?.({ path: 'item_pictures' }) ?? {}) as LoreState['item_pictures']
+    );
+    const catalogue = (reads['get']?.({ path: 'catalogue' }) ?? {}) as LoreState['catalogue'];
+    for (const e of h.events) {
+      if (e.type !== USE_PICTURE_EVENT) continue;
+      const asked = itemAskOf(e, () => catalogue);
+      const s = asked?.sight;
+      if (s === undefined || asked?.notice === undefined) continue;
+      const at = `${s.chat}/${s.message}`;
+      if (kept.has(at) && !knew.has(at)) told(asked.notice);
+    }
+  };
   const rebuilt = (h: History, before: unknown): void => {
     const kept = keptAcross(before, { media: MEDIA_EVENT, amend: AMEND_EVENT });
     for (const e of kept.events) deliver?.({ ...e, playback: true }, undefined);
+    pastUses(h, before);
     queueMicrotask(() => ctx.store.remove(HISTORY));
     ctx.log.info(
       `${HISTORY} taken: ${h.events.length} event(s) of ${Object.keys(h.chats).length} chat(s), read by game-bots ${h.version} on ${h.made}; the season from ${start ?? 'the first event'}, ${dropped.history} history event(s) and ${dropped.log} log event(s) before it dropped; the state rebuilt from it and the log, ${kept.pictures} picture(s) and ${kept.amended} amended author(s) kept, the state before as ${BEFORE_HISTORY}`

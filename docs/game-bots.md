@@ -1507,7 +1507,8 @@ state, not Telegram:
   whose message is known (its confirmation, else its latest fight, as the state holds them; no read
   of the log), and logs how many
   (`the guardians' pictures still wanted: <n> asked for at the start`): a start is the backfill
-  after an outage. A player's is not asked for at a start (§6.1), nor is a place's.
+  after an outage. Since 0.71.0 a start also asks for each item's use whose picture is not fetched
+  (§6.8). A player's is not asked for at a start (§6.1), nor is a place's.
 - **An entry** is `{ id, kind, mime?, width?, height?, source: { chat, message, via, at } }`: `id`
   `sha256:<hex>` of the bytes; `kind` `image` (kept), `other` (the message holds no photo: another
   kind of media, its source alone), or `unknown` (not fetched: no `photo` edge, or the fetch failed;
@@ -1660,7 +1661,10 @@ that reads more reaches the past too.
   of by that id. **A generator's flow is left out** (`loregame.flow`, since game-bots 0.66.0,
   §5.13): it is the live parser's, which keeps those it follows in its store, and one the exports
   left open, the live parser knowing it closed, would hold the owner's commands with nothing to lift
-  it; the rebuilt state takes the flows from its live log alone.
+  it; the rebuilt state takes the flows from its live log alone. **A `/usa` answered with a
+  picture** (`loregame.usePicture`, §5.13) is in it when the exports are JSON (since game-bots
+  0.71.0, MegaBotTron1999 0.1.123's D246: a message without a caption kept, its media told): the
+  backfill of the items' pictures (§6.8).
 - **The season's start** (since game-bots 0.64.0, #28) is the **latest reset in the exports**
   (`loregame.reset`, §5.9): every event before it is left out, and the history's `since` is the
   reset's time. Exports with no reset (a later range) give `since: null`, and every event is kept.
@@ -1849,7 +1853,27 @@ an item by the game's own picture rather than one drawn for it.
   kept, an `image`: `{ player, at, picture }`; none if none), `creation` (its creation's, the same),
   and `pictures` (every entry, oldest first, with its kind). A reader picks the latest use's, else
   the creation's; `state.media({ id })` gives the bytes.
+- **A use is kept as soon as it is read** (since game-bots 0.71.0, #34): the state's reducer
+  resolves it against the catalogue as it is then and keeps its entry, `unknown` until its photo is
+  fetched (or `other`, a GIF or a picture sent as a file), so a use read from a rebuild's history,
+  never heard live, is kept too. **Each start asks once** for every use whose picture is not fetched
+  (`unknown`: a live one whose fetch failed, or a past one), by its answer's message, through
+  `photo`, one at a time, with the bounded retries (§6.2), and logs
+  `the items' uses' pictures still wanted: <n> asked for at the start`. A start so makes one fetch
+  per such use, of every item (several uses of an item are each fetched), besides the guardians'.
+  The creations' pictures are not asked for again: their content message is the live parser's flows'
+  alone (a rebuild's creation carries its `what`, not a picture).
+- **The backfill of the past uses** (since game-bots 0.71.0, #34), through the usual rebuild (§6.5):
+  a replay of **JSON** exports (MegaBotTron1999 0.1.123 and later, its D246) hears each `/usa`
+  answered with a photo, which has no caption, and the history carries it. The owner exports, as
+  _Machine-readable JSON_ (an HTML export drops a message without a caption, and a folder holding
+  both formats is read from its HTML), the group and their own private chat with @LoreGameBot, from
+  the season's start (from before its reset) to now; runs `npm run lore-history` on those folders
+  (tools/lore-history/README.md) with the game-bots version the instance runs, 0.71.0 or later; puts
+  `history.json` in the `loregame-state` node's store; and restarts. The node rebuilds (§6.5), its
+  pictures of the state before kept, then asks for each past use's photo at that start, by message
+  id. A past use whose picture is a GIF or a picture sent as a file, new to the state, is told the
+  owner, as a live one; one whose message holds no photo when fetched is kept as `other` and told; a
+  past use naming several items or none is left out, and not told (it is not news).
 - **Kept across a rebuild** (§6.5), as the other pictures. The migration to 0.70.0 adds the section
-  empty; the items already usable get their pictures as they are used (a backfill from the exports
-  needs MegaBotTron1999's export reader to keep the pictures without a caption, which it does not
-  yet).
+  empty.

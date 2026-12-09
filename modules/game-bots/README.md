@@ -436,7 +436,12 @@ the places' are (failures `unknown`, tried again; another kind of media `other`)
 or made it usable. A use whose text names several items or none, and a GIF or a picture sent as a
 file (which `photo` does not fetch), are told the owner (`ctx.notify`).
 `state.itemPictures({ item? })` reads them: each item's latest use's picture (`use`), its creation's
-(`creation`), and every entry (`pictures`). The migration to 0.70.0 adds the section, empty.
+(`creation`), and every entry (`pictures`). The migration to 0.70.0 adds the section, empty. Since
+0.71.0 the reducer keeps a use as soon as it reads it (`unknown` until fetched), so a rebuild from
+**JSON** exports (tools/lore-history) gives the past uses, and **each start asks once** for every
+use whose picture is not fetched, by its answer's message, with the bounded retries
+(`the items' uses' pictures still wanted: <n> asked for at the start`). The creations' pictures are
+not backfilled.
 
 It can be **rebuilt from the exports** (docs/game-bots.md §6.5, since 0.60.0): a history in its
 store (`history.json`, tools/lore-history: every event the parser reads in the exports, with each

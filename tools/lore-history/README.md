@@ -12,7 +12,23 @@ docs/game-bots.md §5.13) is left out (since game-bots 0.66.0): it is the live p
 those it follows, and one the exports left open would hold the owner's commands with nothing to lift
 it; the state takes the flows from its live log alone. A profile's `media` (its player's picture,
 since game-bots 0.69.0, docs/game-bots.md §5.5) is left out too: an exported message tells no media,
-so the state reads it as not told, and takes the log's where both read the profile.
+so the state reads it as not told, and takes the log's where both read the profile (a JSON export
+tells it since MegaBotTron1999 0.1.123, but the profiles' pictures are not backfilled: it is left
+out still).
+
+**The items' pictures** (since game-bots 0.71.0, docs/game-bots.md §6.8): give **JSON** exports
+(_Export chat history_, _Machine-readable JSON_) of the group and of your private chat with
+@LoreGameBot, each in a folder of its own (a folder holding both formats is read from its HTML,
+which drops a message without a caption). The replay then hears each `/usa` the bot answered with a
+photo, and the history carries it; at the start that takes the history, the node asks for each past
+use's photo by its message id. Then:
+
+1. Export both chats as JSON, from before the season's reset to now.
+2. `npm run lore-history -- <group folder> <private chat folder> --owner … --username … --bot … --out history.json`
+   (below), with game-bots 0.71.0 or later.
+3. Put `history.json` in the `loregame-state` node's store, and restart (below, "Loading it"). The
+   node logs `the items' uses' pictures still wanted: <n> asked for at the start`: one fetch per
+   past use, one at a time.
 
 ```sh
 npm run lore-history -- <export folder>… --owner "<your display name>" --username <your username> \

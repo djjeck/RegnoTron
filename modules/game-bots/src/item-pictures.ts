@@ -14,6 +14,9 @@
  *   `unknown`, tried again with the bounded retries; a GIF, or a picture sent as a file, which
  *   `photo` does not fetch, or a message it finds no photo in, `other`, and told the owner. Anything
  *   else (an audio, a text, a script) is no picture.
+ * - **A use is kept as soon as it is read** (`withUse`, the reducer's, game-bots 0.71.0): its entry
+ *   `unknown` until fetched, live or replayed from a rebuild's history alike; each start asks for
+ *   every use not fetched (`usesWanted`), the backfill of the past ones.
  * - **Each picture** with who: the player who used it, or made it usable. The latest version of a
  *   use's answer is kept, its edits included: a picture of the same message replaces the one
  *   before.
@@ -24,7 +27,7 @@ import { type BusEvent } from '@megabottron1999/core';
 import { z } from 'zod';
 import { PICTURE_KINDS, type PictureKind } from '#src/generators.ts';
 import { type MediaEntry, mediaEntrySchema, type Sight } from '#src/media.ts';
-import { isUsername, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
+import { isUsername, type PlayerRef, playerRefSchema, refOfKey } from '#src/player-ref.ts';
 import { GENERATED_EVENT, USE_PICTURE_EVENT } from '#src/plugins/loregame.ts';
 
 /** The tag an item usable carries, as the bot writes it (`[usabile]`). */
@@ -147,6 +150,45 @@ const useSchema = z.looseObject({
   answer: z.string(),
   media: z.enum(PICTURE_KINDS),
 });
+/**
+ * The section after a use (\`loregame.usePicture\`, its \`player\` the key the state keeps them by,
+ * \`keyed\`): the one usable item its text names, with its answer's picture not fetched yet
+ * (\`unknown\`; the state fetches it, live or at a start) or, a GIF or a picture sent as a file,
+ * \`other\`. A use naming no one item changes nothing (the live state tells it); an answer kept
+ * already, fetched, is not undone (\`withItemPicture\`). Read live, replayed, or from a rebuild's
+ * history alike: a rebuild so gives the past uses, whose pictures a start asks for.
+ */
+export function withUse(
+  s: ItemPictures,
+  e: BusEvent,
+  catalogue: Readonly<Record<string, { tags: readonly string[] }>>
+): ItemPictures {
+  if (e.type !== USE_PICTURE_EVENT) return s;
+  const u = useSchema.safeParse(e);
+  if (!u.success) return s;
+  const matches = usableMatches(u.data.typed, catalogue);
+  if (matches.length !== 1) return s;
+  const key = u.data.player;
+  const player = typeof key === 'string' && key !== '' ? refOfKey(key) : null;
+  const source = {
+    chat: u.data.chat,
+    message: u.data.answer,
+    via: 'use' as const,
+    at: new Date(e.t).toISOString(),
+  };
+  const kind = u.data.media === 'photo' ? 'unknown' : 'other';
+  return withItemPicture(s, matches[0] as string, { player, media: { id: null, kind, source } });
+}
+
+/** The uses whose picture is not fetched yet (\`unknown\`), each item's: what a start asks for. */
+export function usesWanted(s: ItemPictures): { item: string; picture: ItemPicture }[] {
+  return Object.entries(s).flatMap(([item, { pictures }]) =>
+    pictures
+      .filter((p) => p.media.kind === 'unknown' && p.media.source.via === 'use')
+      .map((picture) => ({ item, picture }))
+  );
+}
+
 const utilitySchema = z.looseObject({
   chat: z.string(),
   player: z.unknown(),

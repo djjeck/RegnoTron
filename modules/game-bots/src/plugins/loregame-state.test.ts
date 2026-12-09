@@ -5252,6 +5252,91 @@ describe('the pictures of the items made usable (#33)', () => {
     await run.core.stop();
   });
 
+  it('backfills the past uses a rebuild gives, their photos asked for at the start, by message', async () => {
+    const d = path.join(dir, 'item-backfill');
+    const run = await bootState(d, { photos: true });
+    await run.turn(lit('un sasso [B1]'));
+    await run.core.stop();
+    // A history from the exports: the box that named the items, two uses with a photo, one a GIF,
+    // and one naming two items.
+    const at = (m: number) => T0 - 2 * 1440 * MIN + m * MIN;
+    const use = (m: number, typed: string, answer: string, media = 'photo') => ({
+      type: 'loregame.usePicture',
+      t: at(m),
+      chat: GROUP,
+      player: { id: '2000' },
+      owner: false,
+      typed,
+      command: String(Number(answer) - 1),
+      answer,
+      media,
+    });
+    const history = {
+      format: 1,
+      version: '0.71.0',
+      made: '2026-11-06T00:00:00.000Z',
+      since: null,
+      chats: { [GROUP]: { from: at(0), until: at(10) } },
+      events: [
+        {
+          type: 'loregame.used',
+          t: at(0),
+          chat: GROUP,
+          player: { id: '2000' },
+          owner: false,
+          item: 'uno scatolone da trasloco 📦',
+          found: [
+            { item: 'una pigna parlante', rarity: 'B3', tags: ['usabile'], level: null },
+            { item: 'un pesce rosso', rarity: 'B1', tags: ['usabile'], level: null },
+            { item: 'un pesce rosso grande', rarity: 'B2', tags: ['usabile'], level: null },
+          ],
+        },
+        use(1, 'pigna', '501'),
+        use(2, 'un pesce rosso', '503'),
+        use(3, 'pesce rosso grande', '505', 'animation'),
+        use(4, 'pesce', '507'),
+      ],
+    };
+    const docs = path.join(d, 'data', 'instances', 'loregame-state');
+    fs.writeFileSync(path.join(docs, 'history.json'), JSON.stringify(history));
+    const given = [
+      { chat: GROUP, message: '501', photo: { data: jpeg(11), mime: 'image/jpeg' } },
+      { chat: GROUP, message: '503', photo: 'not connected' },
+    ];
+    const again = await bootState(d, { photos: true, given });
+    await again.fetched();
+    const pics = again.read('itemPictures') as {
+      item: string;
+      pictures: { picture: { id: string | null; kind: string } }[];
+    }[];
+    expect(pics.map((x) => [x.item, x.pictures.map((p) => p.picture.kind)])).toEqual([
+      ['un pesce rosso', ['unknown']],
+      ['un pesce rosso grande', ['other']],
+      ['una pigna parlante', ['image']],
+    ]);
+    expect(pics[2]?.pictures[0]?.picture.id).toBe(mediaIdOf(jpeg(11)));
+    expect(
+      again.printed.some((l) =>
+        l.includes("the items' uses' pictures still wanted: 2 asked for at the start")
+      )
+    ).toBe(true);
+    // The GIF told, as a live one; the use naming two, not (a past one).
+    const told = again
+      .of('core.notice')
+      .filter((n) => n['kind'] === 'told' && n['node'] === 'loregame-state');
+    expect(told.map((n) => n['text'])).toEqual([
+      unfetchableText('un pesce rosso grande', 'use', 'animation'),
+    ]);
+    // The failed one tried again, bounded, as any other.
+    again.account.givePhoto(GROUP, '503', { data: jpeg(12), mime: 'image/jpeg' });
+    again.clock.advance(MIN);
+    await again.fetched();
+    expect(again.read('itemPictures', { item: 'un pesce rosso' })).toMatchObject([
+      { use: { player: { id: '2000' }, picture: { id: mediaIdOf(jpeg(12)) } } },
+    ]);
+    await again.core.stop();
+  });
+
   it('adds the section, empty, to a state kept before 0.70.0', async () => {
     const d = path.join(dir, 'item-migration');
     const run = await bootState(d);

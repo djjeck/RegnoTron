@@ -137,6 +137,38 @@ describe('a history from exports', () => {
     expect(h.events.map((e) => e.type)).toContain('loregame.sent');
   });
 
+  it('gives a /usa answered with a captionless photo, a JSON export’s (#33)', async () => {
+    const inbounds = [
+      msg('1', '-1001', T, {
+        senderUsername: 'bob',
+        senderId: '2000',
+        text: '/usa@LoreGameBot pigna',
+      }),
+      msg('2', '-1001', T + 1000, {
+        senderUsername: 'LoreGameBot',
+        text: '',
+        media: { kind: 'photo' },
+        replyTo: '1',
+      }),
+    ];
+    const run = await replayLore(inbounds, { self: 'alice' });
+    const h = historyOf(
+      run.steps.map((s) => s.event),
+      inbounds,
+      { version: '0.71.0', made: 'now' }
+    );
+    expect(h.events).toMatchObject([
+      {
+        type: 'loregame.usePicture',
+        chat: '-1001',
+        typed: 'pigna',
+        command: '1',
+        answer: '2',
+        media: 'photo',
+      },
+    ]);
+  });
+
   it('leaves out the generators’ flows: the live parser’s alone (#27)', async () => {
     const inbounds = [
       msg('1', '@LoreGameBot', T, { own: true, text: '/generaoggetto' }),
