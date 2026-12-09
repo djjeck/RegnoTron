@@ -31,8 +31,8 @@ const historical = (e: BusEvent): boolean => PARSER.test(e.type) && e.type !== F
 /**
  * `e` without what its message carried besides its text where the exports cannot tell it: a
  * profile's `media` (its player's picture, #31), which an HTML export's message never says, so that
- * the state reads it as not told rather than as none (the log's, where it read the same message). A
- * JSON export's tells it (MegaBotTron1999 0.1.123), but the profiles' pictures are not backfilled:
+ * the state reads it as not told rather than as none (the log's, where it read the same message). An
+ * export tells it since MegaBotTron1999 0.1.124, but the profiles' pictures are not backfilled:
  * left out still, whatever the export.
  */
 function untold(e: BusEvent): BusEvent {

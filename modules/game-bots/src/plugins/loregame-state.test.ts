@@ -5256,6 +5256,12 @@ describe('the pictures of the items made usable (#33)', () => {
     const d = path.join(dir, 'item-backfill');
     const run = await bootState(d, { photos: true });
     await run.turn(lit('un sasso [B1]'));
+    // A use heard live, naming no item: told live, so not again from the history.
+    const live = await run.group('LoreGameBot', '', {
+      replyTo: await run.group('bob', '/usa@LoreGameBot nulla'),
+      media: { kind: 'photo' },
+    });
+    expect(run.of('core.notice').filter((n) => n['kind'] === 'told')).toHaveLength(1);
     await run.core.stop();
     // A history from the exports: the box that named the items, two uses with a photo, one a GIF,
     // and one naming two items.
@@ -5295,6 +5301,8 @@ describe('the pictures of the items made usable (#33)', () => {
         use(2, 'un pesce rosso', '503'),
         use(3, 'pesce rosso grande', '505', 'animation'),
         use(4, 'pesce', '507'),
+        use(5, 'sasso', '509'),
+        { ...use(6, 'nulla', live), t: T0 + 31 * MIN },
       ],
     };
     const docs = path.join(d, 'data', 'instances', 'loregame-state');
@@ -5320,12 +5328,14 @@ describe('the pictures of the items made usable (#33)', () => {
         l.includes("the items' uses' pictures still wanted: 2 asked for at the start")
       )
     ).toBe(true);
-    // The GIF told, as a live one; the use naming two, not (a past one).
+    // Each past use told once, as a live one: the GIF, the use naming two, the one naming none.
     const told = again
       .of('core.notice')
       .filter((n) => n['kind'] === 'told' && n['node'] === 'loregame-state');
     expect(told.map((n) => n['text'])).toEqual([
       unfetchableText('un pesce rosso grande', 'use', 'animation'),
+      unmatchedText('pesce', ['un pesce rosso', 'un pesce rosso grande']),
+      unmatchedText('sasso', []),
     ]);
     // The failed one tried again, bounded, as any other.
     again.account.givePhoto(GROUP, '503', { data: jpeg(12), mime: 'image/jpeg' });
@@ -5335,6 +5345,12 @@ describe('the pictures of the items made usable (#33)', () => {
       { use: { player: { id: '2000' }, picture: { id: mediaIdOf(jpeg(12)) } } },
     ]);
     await again.core.stop();
+    // Rebuilt again from the same history: none told again.
+    fs.writeFileSync(path.join(docs, 'history.json'), JSON.stringify(history));
+    const third = await bootState(d, { photos: true, given });
+    await third.fetched();
+    expect(third.of('core.notice').filter((n) => n['kind'] === 'told')).toEqual([]);
+    await third.core.stop();
   });
 
   it('adds the section, empty, to a state kept before 0.70.0', async () => {

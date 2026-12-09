@@ -51,6 +51,15 @@ describe('the pictures’ seed', () => {
         travel('refused', 'B2', '4', 4),
         travel('arrived', 'B3', '5', 5),
         { type: 'loregame.turn', t: T },
+        // A player's profile, a photo an HTML export tells: no place's.
+        {
+          type: 'loregame.profile',
+          t: T,
+          chat: 'Il Gruppo',
+          player: { username: 'bob' },
+          message: '1',
+          media: 'photo',
+        },
       ],
       photos,
       (file) => bytes(Number(/\d+/u.exec(file)?.[0]))

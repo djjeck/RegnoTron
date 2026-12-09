@@ -438,8 +438,9 @@ file (which `photo` does not fetch), are told the owner (`ctx.notify`).
 `state.itemPictures({ item? })` reads them: each item's latest use's picture (`use`), its creation's
 (`creation`), and every entry (`pictures`). The migration to 0.70.0 adds the section, empty. Since
 0.71.0 the reducer keeps a use as soon as it reads it (`unknown` until fetched), so a rebuild from
-**JSON** exports (tools/lore-history) gives the past uses, and **each start asks once** for every
-use whose picture is not fetched, by its answer's message, with the bounded retries
+the exports (tools/lore-history; the usual HTML ones since 0.71.1) gives the past uses, each one it
+could not keep told the owner once (since 0.71.1), and **each start asks once** for every use whose
+picture is not fetched, by its answer's message, with the bounded retries
 (`the items' uses' pictures still wanted: <n> asked for at the start`). The creations' pictures are
 not backfilled.
 

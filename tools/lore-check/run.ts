@@ -80,7 +80,9 @@ export function chatNames(inbounds: readonly Inbound[]): Map<string, string> {
   const byChat = new Map<string, Set<string>>();
   const first = new Map<string, number>();
   for (const m of inbounds) {
-    if (m.id === undefined) continue;
+    // A media without a caption (an export's, MegaBotTron1999's D246, D247) tells nothing to match
+    // by: two chats' ids and senders alone may meet by chance.
+    if (m.id === undefined || m.text === '') continue;
     let keys = byChat.get(m.chat);
     if (keys === undefined) byChat.set(m.chat, (keys = new Set()));
     keys.add(key(m));

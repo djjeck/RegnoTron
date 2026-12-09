@@ -1662,9 +1662,9 @@ that reads more reaches the past too.
   §5.13): it is the live parser's, which keeps those it follows in its store, and one the exports
   left open, the live parser knowing it closed, would hold the owner's commands with nothing to lift
   it; the rebuilt state takes the flows from its live log alone. **A `/usa` answered with a
-  picture** (`loregame.usePicture`, §5.13) is in it when the exports are JSON (since game-bots
-  0.71.0, MegaBotTron1999 0.1.123's D246: a message without a caption kept, its media told): the
-  backfill of the items' pictures (§6.8).
+  picture** (`loregame.usePicture`, §5.13) is in it (since game-bots 0.71.0, the usual HTML exports
+  since 0.71.1: MegaBotTron1999 0.1.124's D246 and D247, a message without a caption kept, its media
+  told): the backfill of the items' pictures (§6.8).
 - **The season's start** (since game-bots 0.64.0, #28) is the **latest reset in the exports**
   (`loregame.reset`, §5.9): every event before it is left out, and the history's `since` is the
   reset's time. Exports with no reset (a later range) give `since: null`, and every event is kept.
@@ -1863,17 +1863,23 @@ an item by the game's own picture rather than one drawn for it.
   per such use, of every item (several uses of an item are each fetched), besides the guardians'.
   The creations' pictures are not asked for again: their content message is the live parser's flows'
   alone (a rebuild's creation carries its `what`, not a picture).
-- **The backfill of the past uses** (since game-bots 0.71.0, #34), through the usual rebuild (§6.5):
-  a replay of **JSON** exports (MegaBotTron1999 0.1.123 and later, its D246) hears each `/usa`
-  answered with a photo, which has no caption, and the history carries it. The owner exports, as
-  _Machine-readable JSON_ (an HTML export drops a message without a caption, and a folder holding
-  both formats is read from its HTML), the group and their own private chat with @LoreGameBot, from
-  the season's start (from before its reset) to now; runs `npm run lore-history` on those folders
-  (tools/lore-history/README.md) with the game-bots version the instance runs, 0.71.0 or later; puts
-  `history.json` in the `loregame-state` node's store; and restarts. The node rebuilds (§6.5), its
-  pictures of the state before kept, then asks for each past use's photo at that start, by message
-  id. A past use whose picture is a GIF or a picture sent as a file, new to the state, is told the
-  owner, as a live one; one whose message holds no photo when fetched is kept as `other` and told; a
-  past use naming several items or none is left out, and not told (it is not news).
+- **The backfill of the past uses** (since game-bots 0.71.0, #34; from the HTML exports since
+  0.71.1, #35), through the usual rebuild (§6.5): a replay of the exports (MegaBotTron1999 0.1.124
+  and later, its D246 and D247: a message without a caption kept, its media told) hears each `/usa`
+  answered with a photo, which has no caption, and the history carries it. The usual Telegram
+  Desktop HTML exports do, without their media files: the answer is a message of its own, with its
+  id and its reply to the command, its photo marked _not included_, enough to fetch it by its
+  message id. The owner runs `npm run lore-history` on the exports of the group and of their own
+  private chat with @LoreGameBot (tools/lore-history/README.md), from before the season's reset to
+  now, with the game-bots version the instance runs, 0.71.1 or later; puts `history.json` in the
+  `loregame-state` node's store; and restarts. The node rebuilds (§6.5), its pictures of the state
+  before kept, then asks for each past use's photo at that start, by message id.
+- **Each past use is told once, as a live one** (since 0.71.1, #35): one whose picture is a GIF or a
+  picture sent as a file, kept as `other`; one whose text names several usable items, or none, kept
+  not at all (the items it names in the catalogue as the rebuild left it; none listed if it names
+  one only now, the catalogue having learned it usable since); one whose message holds no photo when
+  fetched, kept as `other`. A use the live log holds was told live; the uses a rebuild told are kept
+  in the node's store (`past-uses-told`), and a later rebuild tells none of them again. The count is
+  logged (`the past uses told the owner: <n>`).
 - **Kept across a rebuild** (§6.5), as the other pictures. The migration to 0.70.0 adds the section
   empty.

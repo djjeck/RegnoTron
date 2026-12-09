@@ -101,7 +101,8 @@
  *   or made it usable; a use naming several items or none, and a GIF or a picture sent as a file,
  *   told the owner. `state.itemPictures({ item? })` reads them. Added, empty, by the migration to
  *   0.70.0. A use is kept as soon as the reducer reads it (`unknown` until fetched), so a rebuild
- *   from JSON exports gives the past ones; each start asks for every use not fetched (0.71.0).
+ *   from the exports gives the past ones; each start asks for every use not fetched (0.71.0), and
+ *   each past use not kept, or kept as `other`, is told the owner once (0.71.1).
  * - **A failed fetch** (#32), of any picture, is tried again after 1 min, 10 min, 1 h, 6 h and
  *   24 h (`PICTURE_RETRIES`), each a timer outside the queue, dropped once the picture is wanted no
  *   more; after the fifth it waits for its next sight.
@@ -187,7 +188,13 @@ import {
   keptAcross,
   mergeHistory,
 } from '#src/history.ts';
-import { itemAskOf, unfetchableText, usesWanted } from '#src/item-pictures.ts';
+import {
+  itemAskOf,
+  unfetchableText,
+  unmatchedText,
+  usableMatches,
+  usesWanted,
+} from '#src/item-pictures.ts';
 import { keptByState } from '#src/kept.ts';
 import {
   type Accumulo,
@@ -1649,6 +1656,11 @@ export function idsIn(e: { [k: string]: unknown }): string[] {
     ...members.flatMap((m) => idOf(m.player)),
   ];
 }
+/**
+ * The uses of a rebuild's history the owner was told of (#35), each `<chat>/<answer>`: none is told
+ * again by a later rebuild.
+ */
+export const USES_TOLD = 'past-uses-told';
 /** Its input to the account's `photo` (MegaBotTron1999's D151): optional, its edge the leave. */
 export const PHOTO_INPUT = 'photo';
 /**
@@ -1862,6 +1874,8 @@ async function create(ctx: PluginContext): Promise<Instance> {
     ctx.store.remove(STATE_DOC);
   }
   let merging = history;
+  /** The uses (`<chat>/<answer>`) the live log holds, as a rebuild reads it (#35). */
+  const liveUses = new Set<string>();
   /**
    * A rebuild's season start (#28): the later of the history's (its latest reset) and the one the
    * state before held. Every event before it, of the history and of the log, is dropped, so the
@@ -1895,6 +1909,10 @@ async function create(ctx: PluginContext): Promise<Instance> {
         const from = start === null ? Number.NEGATIVE_INFINITY : Date.parse(start);
         const told = h.events.filter((e) => e.t >= from);
         const logged = tail.entries.filter((e) => e.entry.t >= from);
+        // The uses the live log holds: told live already (#35).
+        for (const { entry } of logged)
+          if (entry.type === USE_PICTURE_EVENT)
+            liveUses.add(`${String(entry['chat'])}/${String(entry['answer'])}`);
         dropped.history = h.events.length - told.length;
         dropped.log = tail.entries.length - logged.length;
         // A history's event has no place in the log: the cursor stays the log's.
@@ -2186,38 +2204,52 @@ async function create(ctx: PluginContext): Promise<Instance> {
    * tells, handed to the reducer as history (announced to no one), then the history removed.
    */
   /**
-   * The past uses a rebuild gave (#33) whose picture `photo` cannot fetch (a GIF, a picture sent as
-   * a file), each told the owner as a live one is, unless the state before kept it already; their
-   * photos are asked for at the start (`askAgain`).
+   * The past uses a rebuild gave (#33, #35), each told the owner once, as a live one is: one whose
+   * picture `photo` cannot fetch (a GIF, a picture sent as a file), kept as such; one whose text
+   * named several usable items, or none, kept not at all. A use the live log holds was told live,
+   * and one an earlier rebuild told is not told again (`USES_TOLD`). Their photos are asked for at
+   * the start (`askAgain`).
    */
-  const pastUses = (h: History, before: unknown): void => {
-    const messagesOf = (all: LoreState['item_pictures'] | undefined): Set<string> =>
-      new Set(
-        Object.values(all ?? {}).flatMap((x) =>
-          x.pictures.map((p) => `${p.media.source.chat}/${p.media.source.message}`)
-        )
-      );
-    const knew = messagesOf(
-      (before as { item_pictures?: LoreState['item_pictures'] } | undefined)?.item_pictures
-    );
+  const pastUses = (h: History): void => {
+    const pictures = (reads['get']?.({ path: 'item_pictures' }) ??
+      {}) as LoreState['item_pictures'];
     // Those the rebuilt state keeps (of its season, named by one usable item).
-    const kept = messagesOf(
-      (reads['get']?.({ path: 'item_pictures' }) ?? {}) as LoreState['item_pictures']
+    const kept = new Set(
+      Object.values(pictures).flatMap((x) =>
+        x.pictures.map((p) => `${p.media.source.chat}/${p.media.source.message}`)
+      )
     );
     const catalogue = (reads['get']?.({ path: 'catalogue' }) ?? {}) as LoreState['catalogue'];
+    const before = ctx.store.read<string[]>(USES_TOLD);
+    const done = new Set(Array.isArray(before) ? before : []);
+    const from = start === null ? Number.NEGATIVE_INFINITY : Date.parse(start);
+    let n = 0;
     for (const e of h.events) {
-      if (e.type !== USE_PICTURE_EVENT) continue;
-      const asked = itemAskOf(e, () => catalogue);
-      const s = asked?.sight;
-      if (s === undefined || asked?.notice === undefined) continue;
-      const at = `${s.chat}/${s.message}`;
-      if (kept.has(at) && !knew.has(at)) told(asked.notice);
+      const u = e.type === USE_PICTURE_EVENT && e.t >= from ? e : undefined;
+      if (u === undefined || typeof u['chat'] !== 'string' || typeof u['answer'] !== 'string')
+        continue;
+      const at = `${u['chat']}/${u['answer']}`;
+      if (liveUses.has(at) || done.has(at)) continue;
+      let text: string | undefined;
+      if (kept.has(at)) text = itemAskOf(e, () => catalogue)?.notice;
+      else {
+        // Named no one item when it came: those the catalogue gives it now, unless only one.
+        const typed = typeof u['typed'] === 'string' ? u['typed'] : '';
+        const matches = usableMatches(typed, catalogue);
+        text = unmatchedText(typed, matches.length === 1 ? [] : matches);
+      }
+      if (text === undefined) continue;
+      done.add(at);
+      n += 1;
+      told(text);
     }
+    if (n > 0) ctx.store.write(USES_TOLD, [...done]);
+    ctx.log.info(`the past uses told the owner: ${n}`);
   };
   const rebuilt = (h: History, before: unknown): void => {
     const kept = keptAcross(before, { media: MEDIA_EVENT, amend: AMEND_EVENT });
     for (const e of kept.events) deliver?.({ ...e, playback: true }, undefined);
-    pastUses(h, before);
+    pastUses(h);
     queueMicrotask(() => ctx.store.remove(HISTORY));
     ctx.log.info(
       `${HISTORY} taken: ${h.events.length} event(s) of ${Object.keys(h.chats).length} chat(s), read by game-bots ${h.version} on ${h.made}; the season from ${start ?? 'the first event'}, ${dropped.history} history event(s) and ${dropped.log} log event(s) before it dropped; the state rebuilt from it and the log, ${kept.pictures} picture(s) and ${kept.amended} amended author(s) kept, the state before as ${BEFORE_HISTORY}`

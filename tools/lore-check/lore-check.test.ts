@@ -499,6 +499,13 @@ describe('the lore check', () => {
       ...before.slice(0, 3).map((m) => ({ ...m, chat: 'Altro' })),
     ]);
     expect(new Set(few.map((m) => m.chat))).toEqual(new Set([GROUP, 'Altro']));
+    // Captionless media sharing ids and senders by chance: no evidence, two chats still.
+    const media = Array.from({ length: 12 }, (_, i) =>
+      say(30 + i, 'bob', '', { media: { kind: 'sticker' } })
+    );
+    const chance = mergeRenamedChats([...media, ...media.map((m) => ({ ...m, chat: 'Altro' }))]);
+    expect(chance).toHaveLength(24);
+    expect(new Set(chance.map((m) => m.chat))).toEqual(new Set([GROUP, 'Altro']));
   });
 
   it('reads its command line, and says what it needs', () => {

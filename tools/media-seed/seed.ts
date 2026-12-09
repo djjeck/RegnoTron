@@ -24,7 +24,10 @@ export function mediaSeedOf(
 ): MediaSeed {
   const seed: MediaSeed = { places: {}, files: {} };
   for (const e of events) {
-    const s = sightOf(e);
+    // A place's alone: a guardian's, or a player's (a profile, whose media an HTML export tells
+    // since MegaBotTron1999 0.1.124), is no place.
+    const seen = sightOf(e);
+    const s = seen?.entity === 'place' ? seen : undefined;
     const photo = s === undefined ? undefined : photos.get(`${s.chat}\n${s.message}`);
     if (s === undefined || photo === undefined || mediaKind(photo.mime) !== 'image') continue;
     const was = Object.hasOwn(seed.places, s.key) ? seed.places[s.key]?.media : undefined;

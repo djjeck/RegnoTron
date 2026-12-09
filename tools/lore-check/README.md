@@ -15,9 +15,9 @@ npm run lore-check -- <export folder>… --owner "<your display name>" --usernam
   and the game's group together, as the account sees them, since the state is one, whatever the
   chat. Overlapping exports are merged. A group renamed between two exports is one chat: an export
   names a chat by its title when it was made, and gives no id, so two titles that share messages
-  (the same id, sender and text, ten at least) are taken as one, and each message is replayed once
-  (`mergeRenamedChats`). A macOS HTML export has no UTC offset: its dates are read in `--time-zone`,
-  this computer's by default.
+  (the same id, sender and text, ten at least; a media without a caption, which has no text, counts
+  for none) are taken as one, and each message is replayed once (`mergeRenamedChats`). A macOS HTML
+  export has no UTC offset: its dates are read in `--time-zone`, this computer's by default.
 - **Who is who:** your messages, by your display name in the exports (`--owner`, repeatable: give
   each name you had over the exports' span, since an export shows the one you had when it was made),
   are the account's own, under `--username`; the private chat with the bot is the one titled with
