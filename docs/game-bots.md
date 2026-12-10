@@ -957,6 +957,17 @@ chat the account reads, by time:
 - **It reopens** when the bot answers a message of theirs with a retry (`… Riprova.`,
   `Usa i bottoni qui sopra …`, `Manda …`): a stuck picker, whatever the bot did before. A flow
   reopened by a refusal several flows share keeps the flow the player had last.
+- **An answer to a command that is no `/genera…` is that command's** (since game-bots 0.72.3, #38),
+  never a step that opens a flow or moves it on (a prompt, a picker, a retry, a script's
+  `progress`), unless the player's flow waits for input and took the command as its input; as any
+  answer to a command, it frees them. A `/usa` whose text names several items is refused in reply to
+  it, `Troppi oggetti trovati con quel nome (…)` and the items, the text of `/generautilizzo`'s and
+  `/generablueprint`'s retry: read as a retry, it reopened a flow the player was not in (live: the
+  owner's last flow, a recipe, for 14 minutes), and every command of theirs became its input, their
+  next `/usa` waiting for no answer (its picture lost, §5.13) and their turns not counted as sent. A
+  genuine retry replies to the flow's `/genera…` (`Troppi oggetti …` to `/generautilizzo`) or to the
+  player's input while the flow waits for it, or to nothing (a stuck picker), and is the flow's as
+  before.
 - **While it waits for input** (open at a prompt, a picker or a retry; not at a script's `progress`,
   nor after the confirmation, when the bot answers commands as commands), **a command the owner
   sends is the flow's input, not a turn** (since 0.66.1): the parser does not publish it as

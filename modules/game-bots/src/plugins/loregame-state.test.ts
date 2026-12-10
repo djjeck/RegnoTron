@@ -5553,6 +5553,55 @@ describe('the pictures of the items made usable (#33)', () => {
     await run.core.stop();
   });
 
+  it('takes a /usa refused as ambiguous for the /usa’s, opening no flow: the next use pairs (#38)', async () => {
+    const run = await bootState(path.join(dir, 'item-use-ambiguous'), { photos: true });
+    const MANY =
+      'Troppi oggetti trovati con quel nome (gemma)\n  - una gemma blu [B1]\n  - una gemma rossa [B2]';
+    const TEXT = '​La gemma brilla.';
+    const preview = { kind: 'preview' as const, url: 'https://example.net/gemma.jpg', photo: true };
+    const sent = () => run.of('loregame.sent').map((e) => e['command']);
+    // A recipe flow of the owner's, closed: a phantom would have reopened it.
+    await run.owner('/generaricetta');
+    await run.bot(
+      'Seleziona ingredienti per la ricetta\nSelezionati: 0/7 (minimo 3)\n\nPagina 1/4'
+    );
+    await run.bot('Operazione annullata.');
+    const flows = run.of('loregame.flow').length;
+    // In private: the refusal replies to the /usa; 5 s later another /usa, its answer of its own.
+    await run.bot(MANY, { replyTo: await run.owner('/usa gemma') });
+    run.clock.advance(5000);
+    const usa = await run.owner('/usa gemma rossa');
+    run.clock.advance(283);
+    await run.bot(TEXT, { media: preview });
+    // A turn meanwhile: counted as sent.
+    await run.owner('/lore');
+    expect(run.of('loregame.usePicture')).toMatchObject([
+      { chat: '@LoreGameBot', owner: true, typed: 'gemma rossa', command: usa, media: 'preview' },
+    ]);
+    expect(sent()).toContain('/lore');
+    // In the group, the same.
+    run.clock.advance(MIN);
+    const refused = await run.group('alice', '/usa@LoreGameBot gemma', { own: true });
+    await run.group('LoreGameBot', MANY, { replyTo: refused });
+    run.clock.advance(5000);
+    const used = await run.group('alice', '/usa@LoreGameBot gemma rossa', { own: true });
+    const before = sent().length;
+    await run.group('LoreGameBot', TEXT, { media: preview });
+    await run.group('alice', '/lore@LoreGameBot', { own: true });
+    expect(run.of('loregame.usePicture')[1]).toMatchObject({
+      chat: GROUP,
+      owner: true,
+      typed: 'gemma rossa',
+      command: used,
+    });
+    expect(sent().slice(before)).toEqual(['/lore']);
+    // Another player's refused /usa opens no flow of theirs either.
+    await run.group('LoreGameBot', MANY, { replyTo: await run.group('bob', '/usa gemma') });
+    expect(run.of('loregame.flow')).toHaveLength(flows);
+    expect(run.ready()['/lore']).not.toMatchObject({ why: FLOW_WHY });
+    await run.core.stop();
+  });
+
   it('keeps the picture its player gave at its creation, with what it holds', async () => {
     const run = await bootState(path.join(dir, 'item-creation'), { photos: true, ids: true });
     const DM = '@LoreGameBot';

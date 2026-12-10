@@ -14,6 +14,9 @@
  * - **It reopens** when the bot answers a message of theirs with a refusal that keeps a flow open
  *   (`… Riprova.`, `Usa i bottoni qui sopra …`, `Manda …`): a stuck picker, whatever the bot did
  *   before.
+ * - **An answer to a command that is no `/genera…`** (a `/usa`'s `Troppi oggetti trovati …`, #38) is
+ *   that command's, never a step that opens or moves a flow, unless their flow waits for input and
+ *   took the command as its input: as any answer to a command, it frees them.
  * - **It waits for input** while open at a prompt, a picker or a retry (`waitsForInput`): a command
  *   the owner sends then is the flow's input, not a turn (the parser does not count it as sent).
  *
@@ -152,6 +155,12 @@ interface Whose {
 /** The steps at which an open flow waits for its player's input. */
 const WAITING: ReadonlySet<Flow['step']> = new Set(['prompt', 'picker', 'retry']);
 
+/**
+ * The steps that open a flow or move it on, the ones a reply to a command that is no `/genera…`
+ * never is (#38): every one but the confirmation and the steps that end it.
+ */
+const OPENING: ReadonlySet<FlowStep> = new Set(['prompt', 'picker', 'retry', 'progress']);
+
 /** Whether `s` can be a step of `f`'s flow. */
 const fits = (s: GeneratorStep, f: Flow): boolean =>
   s.flows.length === 0 || f.flow === null || s.flows.includes(f.flow);
@@ -228,7 +237,12 @@ export class FlowWatch {
    * (not after the confirmation, nor while it works on a file: `progress`).
    */
   waitsForInput(player?: string): boolean {
-    const f = this.flowOf(player);
+    return this.waitsFor(player ?? OWNER);
+  }
+
+  /** Whether the flow kept under `key` waits for its player's input. */
+  private waitsFor(key: string): boolean {
+    const f = this.flows.get(key);
     return f?.open === true && WAITING.has(f.step);
   }
 
@@ -299,6 +313,18 @@ export class FlowWatch {
           how: 'reply',
         };
       return heard;
+    }
+    if (
+      target?.command === true &&
+      target.kind === undefined &&
+      OPENING.has(step.step) &&
+      !this.waitsFor(target.key)
+    ) {
+      // A step replying to a command of theirs that is no `/genera…` (a `/usa`'s
+      // `Troppi oggetti trovati …`, #38): that command's answer, no flow's step, unless their flow
+      // waited for input and took the command as its input. They are free.
+      const who = { player: name(target.key, target.player), owner: target.owner };
+      return { answered: who, ...this.close(target.key, m.time, self) };
     }
     const whose = this.whose(m, step, target, self);
     if (whose === undefined) return heard;

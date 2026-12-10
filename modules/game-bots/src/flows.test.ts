@@ -493,3 +493,58 @@ describe('an item made usable’s content (#33)', () => {
     ).not.toHaveProperty('input');
   });
 });
+
+describe('an answer to a command that is no /genera… (#38)', () => {
+  const MANY =
+    'Troppi oggetti trovati con quel nome (gemma)\n  - una gemma blu [B1]\n  - una gemma rossa [B2]';
+
+  it('is that command’s, never a flow’s step: a /usa refused, in private and in the group', () => {
+    const c = chat();
+    // A recipe flow, closed long ago: its kind would have named the phantom.
+    c.bot(INGREDIENTS, DM, c.owner('/generaricetta'));
+    c.bot('Operazione annullata.');
+    const usa = c.owner('/usa gemma');
+    expect(c.bot(MANY, DM, usa)).toEqual({ answered: { player: 'alice', owner: true } });
+    expect(c.watch.flowOf()).toMatchObject({ open: false });
+    expect(c.watch.waitsForInput()).toBe(false);
+    // In the group, another player's.
+    const bobs = c.player('bob', '/usa@LoreGameBot gemma');
+    expect(c.bot(MANY, GROUP, bobs)).toEqual({ answered: { player: 'bob', owner: false } });
+    expect(c.watch.flowOf('bob')).toBeUndefined();
+    // Any other step replying to such a command: no flow either.
+    expect(c.bot(PROMPT, GROUP, c.player('bob', '/lore'))).not.toHaveProperty('news');
+    expect(c.watch.flowOf('bob')).toBeUndefined();
+  });
+
+  it('is the flow’s while it waits for input, which took the command; a genuine ambiguity opens its retry', () => {
+    const c = chat();
+    // `/generautilizzo`: the item's name typed as a command is its input; the retry, the flow's.
+    const cmd = c.owner('/generautilizzo');
+    c.bot("Inserisci il nome dell'oggetto che vuoi rendere usabile.", DM, cmd);
+    const typed = c.owner('/usa gemma');
+    expect(c.bot(MANY, DM, typed)).toMatchObject({ of: { flow: 'utility' }, changed: true });
+    expect(c.watch.waitsForInput()).toBe(true);
+    // Its ambiguity replying to the `/generautilizzo` itself: the flow's retry too.
+    expect(c.bot(MANY, DM, cmd)).toMatchObject({ of: { flow: 'utility', how: 'reply' } });
+    expect(c.watch.flowOf()).toMatchObject({ open: true, flow: 'utility', step: 'retry' });
+    // A fresh one, its first answer the ambiguity: it opens.
+    c.bot('Operazione annullata.');
+    const bobs = c.player('bob', '/generablueprint');
+    expect(c.bot(MANY, GROUP, bobs)).toMatchObject({
+      news: { open: true, flow: 'blueprint', step: 'retry', player: 'bob' },
+    });
+  });
+
+  it('frees a player whose flow works on a file, as any answer to a command', () => {
+    const c = chat();
+    const cmd = c.owner('/generautilizzo');
+    c.bot("Inserisci il nome dell'oggetto che vuoi rendere usabile.", DM, cmd);
+    c.owner('una gemma');
+    c.bot('Elaborazione del file in corso...', DM, cmd);
+    expect(c.watch.flowOf()).toMatchObject({ open: true, step: 'progress' });
+    expect(c.bot(MANY, DM, c.owner('/usa gemma'))).toMatchObject({
+      answered: { owner: true },
+      news: { open: false, flow: 'utility', step: null },
+    });
+  });
+});

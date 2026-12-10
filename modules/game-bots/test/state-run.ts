@@ -138,16 +138,11 @@ export async function bootState(
     await settle();
   };
   /** A command of the owner's, in private. */
-  const owner = async (text: string): Promise<void> => {
-    account.hear({
-      chat: DM,
-      senderUsername: OWNER,
-      own: true,
-      time: clock.now(),
-      id: String(n++),
-      text,
-    });
+  const owner = async (text: string): Promise<string> => {
+    const id = String(n++);
+    account.hear({ chat: DM, senderUsername: OWNER, own: true, time: clock.now(), id, text });
     await settle();
+    return id;
   };
   /** A turn of the owner's and the bot's answer to it, a rest later (the next turn is allowed). */
   const turn = async (reply: string): Promise<void> => {
