@@ -450,13 +450,17 @@ text names (exactly, else as part of its name), and the image a player gave at i
 (`loregame.generated`'s `content`, for `l'immagine`). Each is fetched through `photo` and kept as
 the places' are (failures `unknown`, tried again; another kind of media `other`), with who used it
 or made it usable. A use whose text names several items or none, and a GIF or a picture sent as a
-file (which `photo` does not fetch), are told the owner (`ctx.notify`).
-`state.itemPictures({ item? })` reads them: each item's latest use's picture (`use`), its creation's
-(`creation`), and every entry (`pictures`). The migration to 0.70.0 adds the section, empty. Since
-0.71.0 the reducer keeps a use as soon as it reads it (`unknown` until fetched), so a rebuild from
-the exports (tools/lore-history; the usual HTML ones since 0.71.1) gives the past uses, each one it
-could not keep told the owner once (since 0.71.1), and **each start asks once** for every use whose
-picture is not fetched, by its answer's message, with the bounded retries
+file (which `photo` does not fetch), are told the owner (`ctx.notify`). Since 0.72.0 (#36) a `/usa`
+answered with a text whose link preview shows a picture is a use too: its picture fetched through
+`photo` (Telegram's copy, MegaBotTron1999's D250), one not built yet asked for later as a failed
+fetch is, one without a picture none, told no one; each such entry keeps the preview's `url`. Live
+only: the exports keep no link preview. `state.itemPictures({ item? })` reads them: each item's
+latest use's picture (`use`), its creation's (`creation`), and every entry (`pictures`). The
+migration to 0.70.0 adds the section, empty. Since 0.71.0 the reducer keeps a use as soon as it
+reads it (`unknown` until fetched), so a rebuild from the exports (tools/lore-history; the usual
+HTML ones since 0.71.1) gives the past uses, each one it could not keep told the owner once (since
+0.71.1), and **each start asks once** for every use whose picture is not fetched, by its answer's
+message, with the bounded retries
 (`the items' uses' pictures still wanted: <n> asked for at the start`). The creations' pictures are
 not backfilled.
 
@@ -519,7 +523,7 @@ which depend on the time asked, are worked out at each call.
 | `state.creations({ player?, kind?, name?, text?, since? })`                      | Who created what this season, the earliest first: by a player (username or id), a kind, an exact name or story text, made since a time                                                                                                                              |
 | `state.creation({ id?, kind?, name?, text? })`                                   | One creation: by its id, or the season's earliest of a kind by its exact name or a story's text; none if not known                                                                                                                                                  |
 | `state.bestiary({ name?, author? })`                                             | The guardians this season, the earliest first: each one's name, level, author (its creation's), creation id and latest picture (`picture`); one by its exact name, or an author's (username or id)                                                                  |
-| `state.itemPictures({ item? })`                                                  | The items made usable whose picture the game showed, in name order: `{ item, use, creation, pictures }`, `use` its latest use's picture and `creation` its creation's (each `{ player, at, picture }`, none if none), `pictures` every entry; one by its exact name |
+| `state.itemPictures({ item? })`                                                  | The items made usable whose picture the game showed, in name order: `{ item, use, creation, pictures }`, `use` its latest use's picture and `creation` its creation's (each `{ player, at, picture, url }`, or none), `pictures` every entry; one by its exact name |
 | `actions.amendCreation({ id? \| kind + name? \| text?, player, reason, made? })` | Sets a creation's author (a creation never seen is added): `{ ok: true, id }` or `{ ok: false, error }`                                                                                                                                                             |
 | `state.trip({ to, player?, at? })`                                               | A trip planned: its way, each step's level, items and guardians (made or not), and whether it is open                                                                                                                                                               |
 | `state.reach({ player? })`                                                       | How far a player can climb now: K (`reached`), the step they stop at (`next`, what they would lack), `top`, or why not known (`unknown`)                                                                                                                            |

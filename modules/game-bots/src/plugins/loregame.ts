@@ -75,7 +75,8 @@
  * **A `/usa` answered with a picture** (docs/game-bots.md §5.13, #33): an item made usable that
  * holds one answers the player's `/usa <text>` with it, in reply to the command, naming nothing; each
  * such answer, and each edit of it, is published as `loregame.usePicture` with the typed text, for
- * `loregame-state` to find the item by. An item made usable's outcome carries what it holds
+ * `loregame-state` to find the item by; so is a text whose link preview shows a picture (#36), with
+ * the preview's URL. An item made usable's outcome carries what it holds
  * (`what`) and its content, the player's message the flow took (`content`).
  *
  * **Bans** (docs/game-bots.md §5): the bot answers a banned player's every message with the ban.
@@ -129,7 +130,9 @@ import {
   parseBox,
   PICTURE_KINDS,
   pictureKindOf,
+  previewPictureOf,
   USE_COMMAND,
+  USE_MEDIA,
 } from '#src/generators.ts';
 import { GiftWatch, type PlayerGift } from '#src/gifts.ts';
 import { type Health, HEALTH_STATES, type HealthKept, HealthWatch } from '#src/health.ts';
@@ -941,8 +944,19 @@ const usePictureEvent = z
     command: z.string().describe("The player's /usa's message id, which the answer replies to"),
     answer: z.string().describe("The bot's answer's message id"),
     media: z
-      .enum(PICTURE_KINDS)
-      .describe('The picture it carries: a photo, a GIF (animation), a picture sent as a file'),
+      .enum(USE_MEDIA)
+      .describe(
+        "The picture it carries: a photo, a GIF (animation), a picture sent as a file, or a text's link preview with a picture (preview, #36)"
+      ),
+    url: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("A preview's: its page's URL, as Telegram resolved it; none if not told (#36)"),
+    pending: z
+      .literal(true)
+      .optional()
+      .describe('A preview Telegram had not built yet: its picture asked for later (#36)'),
     edited: z.literal(true).optional().describe('An edit of the answer: its latest version'),
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
@@ -1434,10 +1448,13 @@ export const loregamePlugin: Plugin = {
     /**
      * A player's `/usa` the bot answered with a picture, in reply to it (#33): an item made usable,
      * which the answer does not name (the player's typed text does); published at each version, an
-     * edit at its time. An answer of another kind (an audio, a text, a script's output) is none.
+     * edit at its time. A text whose link preview shows a picture (#36) is one too, with its URL,
+     * pending if Telegram had not built it yet. An answer of another kind (an audio, a text without
+     * one, a script's output) is none.
      */
     const usePicture = (m: Inbound, self: string | undefined): void => {
-      const media = pictureKindOf(m);
+      const preview = previewPictureOf(m);
+      const media = pictureKindOf(m) ?? (preview === null ? null : 'preview');
       if (media === null || m.replyTo === undefined || m.id === undefined) return;
       const to = players.whose(m.chat, m.replyTo, self);
       if (to?.word !== USE_COMMAND || (to.player === '' && !to.owner)) return;
@@ -1451,6 +1468,9 @@ export const loregamePlugin: Plugin = {
           command: m.replyTo,
           answer: m.id,
           media,
+          ...(media !== 'preview' || preview === null
+            ? {}
+            : { url: preview.url, ...(preview.pending ? { pending: true as const } : {}) }),
           ...(m.edited === undefined ? {} : { edited: true as const }),
           ...(m.playback ? { playback: true as const } : {}),
         },
@@ -1751,7 +1771,8 @@ export const loregamePlugin: Plugin = {
             ...profile,
             owner: self !== undefined && profile.player.toLowerCase() === self.toLowerCase(),
             message: m.id ?? null,
-            media: m.media?.kind ?? null,
+            // A link's preview is not the player's picture (#36): `photo` would fetch the page's.
+            media: m.media === undefined || m.media.kind === 'preview' ? null : m.media.kind,
             ...old,
           },
           m.time

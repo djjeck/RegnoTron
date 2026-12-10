@@ -235,6 +235,8 @@ export async function bootState(
       : { until: lore.until, why: lore.why ?? '' };
   };
   const of = (type: string): BusEvent[] => records.filter((r) => r.type === type);
+  /** Every event published so far, in order. */
+  const all = (): BusEvent[] => [...records];
   /** One of the state node's actions, called as a consumer's edge would (`actions.<name>`). */
   const act = (name: string, input: unknown): unknown => {
     const actions = state?.interface?.['actions'] as
@@ -254,6 +256,7 @@ export async function bootState(
     read,
     act,
     of,
+    all,
     settle,
     group,
     fetched,

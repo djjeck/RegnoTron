@@ -3393,7 +3393,10 @@ function reduceMedia(state: LoreState, e: BusEvent): LoreState {
     // An item made usable's (#33), with who used it or made it usable (`keyed`: a key).
     const by = e['player'];
     const player = typeof by === 'string' && by !== '' ? refOfKey(by) : null;
-    const item_pictures = withItemPicture(state.item_pictures, key, { player, media });
+    // A use's shown through a link preview (#36): its URL, none if not told.
+    const url = e['url'];
+    const preview = url === null || typeof url === 'string' ? { url } : {};
+    const item_pictures = withItemPicture(state.item_pictures, key, { player, media, ...preview });
     return item_pictures === state.item_pictures ? state : { ...state, item_pictures };
   }
   if (m.data.entity === 'player') {

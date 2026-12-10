@@ -6,7 +6,9 @@
  * - **A use:** a player's `/usa <text>` the bot answered with a picture, in reply to it
  *   (`loregame.usePicture`). The answer names nothing: the item is the one whose name the typed text
  *   matches among the items the catalogue knows to be usable (`[usabile]`, `usableMatches`). One
- *   the text matches none of, or several, is no one's: no picture kept, the owner told.
+ *   the text matches none of, or several, is no one's: no picture kept, the owner told. A text
+ *   answer whose link preview shows a picture (#36) is one too, its entry keeping the preview's
+ *   `url`: a script may show another picture at the next use.
  * - **Its creation:** a `/generautilizzo` outcome (`loregame.generated` of kind `utility`) whose
  *   content, the player's message the flow took, is a picture.
  * - **What is kept,** as the places' pictures are (src/media.ts, docs/game-bots.md §6.2): a photo,
@@ -25,7 +27,7 @@
  */
 import { type BusEvent } from '@megabottron1999/core';
 import { z } from 'zod';
-import { PICTURE_KINDS, type PictureKind } from '#src/generators.ts';
+import { PICTURE_KINDS, type PictureKind, USE_MEDIA } from '#src/generators.ts';
 import { type MediaEntry, mediaEntrySchema, type Sight } from '#src/media.ts';
 import { isUsername, type PlayerRef, playerRefSchema, refOfKey } from '#src/player-ref.ts';
 import { GENERATED_EVENT, USE_PICTURE_EVENT } from '#src/plugins/loregame.ts';
@@ -42,6 +44,13 @@ export const itemPictureSchema = z.object({
   media: mediaEntrySchema.describe(
     "The picture: its id (its bytes in the files, `media({ id })`), and where it was seen (`via`: `use`, a /usa's answer, its latest version; `utility`, its creation's content; `at`, when)"
   ),
+  url: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "A use's shown through its answer's link preview (#36): the page's URL, as Telegram resolved it (none if not told); absent for a picture of the message's own"
+    ),
 });
 export type ItemPicture = z.infer<typeof itemPictureSchema>;
 
@@ -148,8 +157,14 @@ const useSchema = z.looseObject({
   owner: z.boolean(),
   typed: z.string(),
   answer: z.string(),
-  media: z.enum(PICTURE_KINDS),
+  media: z.enum(USE_MEDIA),
+  url: z.string().nullable().optional(),
+  pending: z.literal(true).optional(),
 });
+type Use = z.infer<typeof useSchema>;
+/** A use's preview URL as its entry keeps it (#36): none for a picture of the answer's own. */
+const urlOf = (u: Use): { url?: string | null } =>
+  u.media === 'preview' ? { url: u.url ?? null } : {};
 /**
  * The section after a use (\`loregame.usePicture\`, its \`player\` the key the state keeps them by,
  * \`keyed\`): the one usable item its text names, with its answer's picture not fetched yet
@@ -176,8 +191,12 @@ export function withUse(
     via: 'use' as const,
     at: new Date(e.t).toISOString(),
   };
-  const kind = u.data.media === 'photo' ? 'unknown' : 'other';
-  return withItemPicture(s, matches[0] as string, { player, media: { id: null, kind, source } });
+  const kind = u.data.media === 'photo' || u.data.media === 'preview' ? 'unknown' : 'other';
+  return withItemPicture(s, matches[0] as string, {
+    player,
+    media: { id: null, kind, source },
+    ...urlOf(u.data),
+  });
 }
 
 /** The uses whose picture is not fetched yet (\`unknown\`), each item's: what a start asks for. */
@@ -210,6 +229,8 @@ const utilitySchema = z.looseObject({
 export interface ItemAsk {
   sight?: Sight;
   notice?: string;
+  /** A link preview Telegram had not built yet (#36): its picture asked for later, not now. */
+  later?: true;
 }
 
 /**
@@ -236,9 +257,18 @@ export function itemAskOf(
     if (matches.length !== 1) return { notice: unmatchedText(u.data.typed, matches) };
     item = matches[0] as string;
     via = 'use';
-    ({ chat, media } = u.data);
+    chat = u.data.chat;
     message = u.data.answer;
     by = { player: u.data.player, owner: u.data.owner };
+    // A link preview's picture (#36), fetched as a photo's; one not built yet, later.
+    if (u.data.media === 'preview') {
+      const sight: Sight = { entity: 'item', key: item, name: item, chat, message, via, at, by };
+      return {
+        sight: { ...sight, ...urlOf(u.data) },
+        ...(u.data.pending === true ? { later: true as const } : {}),
+      };
+    }
+    media = u.data.media;
   } else if (e.type === GENERATED_EVENT) {
     const g = utilitySchema.safeParse(e);
     if (!g.success) return undefined;
@@ -259,6 +289,12 @@ export interface ItemPictureView {
   at: string;
   /** Its id is for `media({ id })`. */
   picture: MediaEntry;
+  /**
+   * A use's shown through its answer's link preview (#36): the page's URL, as Telegram resolved it;
+   * none for a picture of the message's own, or a preview whose URL was not told. Uses of the same
+   * item with different URLs showed different pictures (a script may change it between uses).
+   */
+  url: string | null;
 }
 
 /** An item's pictures, as `state.itemPictures` reads them. */
@@ -279,6 +315,7 @@ const viewOf = (p: ItemPicture): ItemPictureView => ({
   player: p.player,
   at: p.media.source.at,
   picture: p.media,
+  url: p.url ?? null,
 });
 
 /** Every item with a picture kept (#33), in name order; one, by its exact name. */

@@ -337,6 +337,23 @@ describe('what a rebuild keeps of the state before it', () => {
     ]);
   });
 
+  it('gives a use’s link preview URL with its picture (#36)', () => {
+    const entry = {
+      id: 'sha256:' + 'c'.repeat(64),
+      kind: 'image',
+      source: { ...source, via: 'use' },
+    };
+    const url = 'https://example.net/pigna.jpg';
+    const pictures = [
+      { player: null, media: entry, url },
+      { player: null, media: { ...entry, id: 'sha256:' + 'd'.repeat(64) }, url: null },
+      { player: null, media: { ...entry, id: 'sha256:' + 'e'.repeat(64) }, url: 7 },
+    ];
+    const kept = keptAcross({ item_pictures: { 'una pigna': { pictures } } }, TYPES);
+    expect(kept.events.map((e) => e['url'])).toEqual([url, null, undefined]);
+    expect(kept.events[2]).not.toHaveProperty('url');
+  });
+
   it('gives nothing of a state it cannot read, or of none', () => {
     expect(keptAcross(undefined, TYPES)).toEqual({ events: [], pictures: 0, amended: 0 });
     expect(keptAcross({ places: 'no' }, TYPES).events).toEqual([]);

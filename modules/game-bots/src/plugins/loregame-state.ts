@@ -102,7 +102,9 @@
  *   told the owner. `state.itemPictures({ item? })` reads them. Added, empty, by the migration to
  *   0.70.0. A use is kept as soon as the reducer reads it (`unknown` until fetched), so a rebuild
  *   from the exports gives the past ones; each start asks for every use not fetched (0.71.0), and
- *   each past use not kept, or kept as `other`, is told the owner once (0.71.1).
+ *   each past use not kept, or kept as `other`, is told the owner once (0.71.1). A use shown
+ *   through a link preview (#36, 0.72.0) is fetched as a photo's, live only, its URL kept with it;
+ *   one not built yet asked for at the first retry, one found without a picture `other`, untold.
  * - **A failed fetch** (#32), of any picture, is tried again after 1 min, 10 min, 1 h, 6 h and
  *   24 h (`PICTURE_RETRIES`), each a timer outside the queue, dropped once the picture is wanted no
  *   more; after the fifth it waits for its next sight.
@@ -349,7 +351,7 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     ),
   },
   itemPictures: {
-    help: "The items made usable whose picture the game showed (#33), in name order: each one's latest picture from a /usa (`use`: who used it, when, and the picture; none if none) and from its creation (`creation`: who made it usable, when, the picture; none if none), and every one kept, oldest first (`pictures`); each picture's id is for `media({ id })`. One by its exact name",
+    help: "The items made usable whose picture the game showed (#33), in name order: each one's latest picture from a /usa (`use`: who used it, when, and the picture; none if none) and from its creation (`creation`: who made it usable, when, the picture; none if none), and every one kept, oldest first (`pictures`); each picture's id is for `media({ id })`, and its `url` the page of the link preview a use showed it through (#36), none for a photo. One by its exact name",
     input: z.object({ item: z.string().optional().describe('Its exact name, emoji and all') }),
     output: z.array(z.looseObject({ item: z.string() })),
     run: keptByState((s: LoreState, input: { item?: string | undefined }) =>
@@ -1965,8 +1967,10 @@ async function create(ctx: PluginContext): Promise<Instance> {
     const { entity, key, name } = s;
     // An item's (#33): who used it, or made it usable.
     const by = s.by === undefined ? {} : { player: s.by.player, owner: s.by.owner };
+    // A use's shown through a link preview (#36): its URL with it.
+    const url = s.url === undefined ? {} : { url: s.url };
     deliver?.(
-      { type: MEDIA_EVENT, t: Date.parse(s.at), entity, key, name, media, ...by },
+      { type: MEDIA_EVENT, t: Date.parse(s.at), entity, key, name, media, ...by, ...url },
       undefined
     );
   };
@@ -2005,6 +2009,8 @@ async function create(ctx: PluginContext): Promise<Instance> {
     }
     if (r.media === null) {
       give(s, { id: null, kind: 'other', source });
+      // A link preview found without a picture (#36), as a text: no one told.
+      if (s.url !== undefined) return false;
       // An item's (#33): the owner told too.
       if (s.entity === 'item')
         told(unfetchableText(s.key, s.via === 'use' ? 'use' : 'utility', 'photo'));
@@ -2121,8 +2127,14 @@ async function create(ctx: PluginContext): Promise<Instance> {
       if (!recorded) give(s, { id: null, kind: 'unknown', source: sourceOf(s) });
       return;
     }
+    const tag = `item:${s.key}:${s.chat}/${s.message}`;
+    // A link preview Telegram had not built yet (#36): asked for as a failed fetch is, later.
+    if (asked.later === true) {
+      if (!fetching.has(tag) && !retries.has(tag)) again(tag, s, 0);
+      return;
+    }
     // A failure kept as `unknown`, replaced once fetched (the same message's entry).
-    ask(`item:${s.key}:${s.chat}/${s.message}`, s, photo, !recorded, 0);
+    ask(tag, s, photo, !recorded, 0);
   };
   /**
    * The picture `s` shows, fetched if its entity still wants one; a player's (#31) at each profile
@@ -2194,7 +2206,9 @@ async function create(ctx: PluginContext): Promise<Instance> {
       const { chat, message, at } = picture.media.source;
       const s: Sight = { entity: 'item', key, name: key, chat, message, via: 'use', at };
       const by = { player: picture.player, owner: false };
-      ask(`item:${key}:${chat}/${message}`, { ...s, by }, photo, false, 0);
+      // A use's shown through a link preview (#36): its URL kept with its picture.
+      const url = picture.url === undefined ? {} : { url: picture.url };
+      ask(`item:${key}:${chat}/${message}`, { ...s, by, ...url }, photo, false, 0);
     }
     ctx.log.info(`the items' uses' pictures still wanted: ${uses.length} asked for at the start`);
   };

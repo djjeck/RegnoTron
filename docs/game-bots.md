@@ -1,6 +1,6 @@
 # The game bots RegnoTron reads
 
-Documented as of 8 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
+Documented as of 10 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
 has other game bots, each with its own game played one turn at a time. RegnoTron reads the turns of
 two of them, @LoreGameBot and @EpicLorelecBot, in `modules/game-bots/`: their reply grammars
 (`src/replies.ts`) and their parser plugins in `src/plugins/`. @InventoryBot's parser, the plugin
@@ -836,8 +836,24 @@ group's edited about 5 seconds later, still a photo with no text]. The answer na
 item is known from the typed text alone, which may be partial, as the bot matches it against the
 player's inventory. **`loregame.usePicture`** carries each such answer, and each edit of it: `chat`,
 `player`, `owner`, `typed` (the text after `/usa`), `command` and `answer` (the two messages' ids),
-`media` (`photo`, `animation`, `file`), `edited` for an edit (at its time), and `playback`. An
-answer of another kind (an audio, a text, a script's output) is none.
+`media` (`photo`, `animation`, `file`, `preview`), `url` and `pending` for a preview, `edited` for
+an edit (at its time), and `playback`. An answer of another kind (an audio, a text, a script's
+output) is none.
+
+**A `/usa` answered with a text and a link preview** (since game-bots 0.72.0, #36; MegaBotTron1999
+0.1.128's D250): some items made usable answer `/usa` with a text and a picture in one message, in
+reply to the command: their script hides a link to the picture in the text (a link on an invisible
+character, a zero-width space before the text), and Telegram shows the link's preview, the picture,
+under the text. The connector reports the text's media as a `preview`, with its page's `url` and
+whether it has a picture (`photo`), or that Telegram had not built it yet (`pending`). Such an
+answer is a use with a picture, `media` `preview`, with its `url` (none if not told), and `pending`
+while not built; one whose preview has no picture is none, as a text is; so is one whose network
+does not tell the picture (the Bot API). The answer is paired, as a photo's, by its reply to the
+player's `/usa` (not in the vocabulary, so never one of the owner's turns' answers). Its text is
+read as any of the bot's texts, as before #36, and is taken for no other answer: the grammars read a
+message from its first character, here an invisible one, and the answers paired by reply are paired
+with their own command. (A script's text that ended as one of the bot's own answers, a level-up,
+could mislead the parser as any text answer could before; none is known.)
 
 **Every step of every flow** (#27, since game-bots 0.66.0), as `generatorStepOf`
 (`src/generators.ts`) reads the bot's message: its `flow` (the command's kind; none for a format
@@ -1671,7 +1687,8 @@ that reads more reaches the past too.
   it; the rebuilt state takes the flows from its live log alone. **A `/usa` answered with a
   picture** (`loregame.usePicture`, §5.13) is in it (since game-bots 0.71.0, the usual HTML exports
   since 0.71.1: MegaBotTron1999 0.1.124's D246 and D247, a message without a caption kept, its media
-  told): the backfill of the items' pictures (§6.8).
+  told): the backfill of the items' pictures (§6.8). A `/usa` answered with a text and a link
+  preview (§5.13, #36) is not: the exports keep no link preview, so it reads as a text.
 - **The season's start** (since game-bots 0.64.0, #28) is the **latest reset in the exports**
   (`loregame.reset`, §5.9): every event before it is left out, and the history's `since` is the
   reset's time. Exports with no reset (a later range) give `since: null`, and every event is kept.
@@ -1847,19 +1864,32 @@ an item by the game's own picture rather than one drawn for it.
   its own private chat with the bot, so only the creations made there.
 - **Which media:** a photo is fetched through `photo` and kept as the places' are (§6.2: `image`; a
   failure `unknown`, tried again, bounded; a message found to hold no photo `other`, the owner
-  told). A GIF or a picture sent as a file, which `photo` does not fetch, is kept as `other` and
-  **the owner told**
+  told). **A link preview's picture** (since game-bots 0.72.0, #36, §5.13: a `/usa` answered with a
+  text whose hidden link Telegram previews) is fetched the same way, through `photo`, which
+  downloads Telegram's copy of the preview's picture (MegaBotTron1999 0.1.128's D250; the page's
+  address is never fetched): `image`, or `unknown` and tried again. One Telegram had not built yet
+  (`pending`) is kept `unknown` and asked for as a failed fetch is, at the first retry (1 min) and
+  the next ones, and at each start while not fetched. A preview found then without a picture is kept
+  as `other`, **told no one**: a preview without a picture is no picture, as a text is (one heard
+  without a picture is not kept at all). **Live only:** the exports keep no link preview (§6.5), so
+  the backfill of the past uses does not find these. A GIF or a picture sent as a file, which
+  `photo` does not fetch, is kept as `other` and **the owner told**
   (`The picture of <item> shown by a /usa | given at its creation is a GIF | a picture sent as a file …, which cannot be fetched: not kept.`).
   An audio, a text, a script's output is no picture. A notice is never raised for an event played
   back.
-- **Each entry:** `{ player, media }`, `player` who used it or made it usable (a reference, §6.3;
-  none if not known) and `media` the picture's entry (§6.2, `via` `use` or `utility`), oldest first.
-  A later picture of the same message (an edit, a retry that fetched it) replaces its entry; a
-  failed fetch never replaces one kept.
+- **Each entry:** `{ player, media, url? }`, `player` who used it or made it usable (a reference,
+  §6.3; none if not known), `media` the picture's entry (§6.2, `via` `use` or `utility`), and, a use
+  shown through a link preview's, `url`, the page's URL as Telegram resolved it (none if not told;
+  absent for a photo), oldest first. A later picture of the same message (an edit, a retry that
+  fetched it) replaces its entry; a failed fetch never replaces one kept.
 - **Read:** `state.itemPictures({ item? })`, in name order: `item`, `use` (its latest use's picture
-  kept, an `image`: `{ player, at, picture }`; none if none), `creation` (its creation's, the same),
-  and `pictures` (every entry, oldest first, with its kind). A reader picks the latest use's, else
-  the creation's; `state.media({ id })` gives the bytes.
+  kept, an `image`: `{ player, at, picture, url }`; none if none), `creation` (its creation's, the
+  same), and `pictures` (every entry, oldest first, with its kind). Each picture's `url` is its link
+  preview's page (since 0.72.0, #36), `null` for a photo, a creation's, or a preview whose URL was
+  not told: a script may show a different picture from one use to the next (a random one, or one
+  changed later), so uses of an item with different URLs showed different pictures, and a reader
+  picks by URL as by time. A reader picks the latest use's, else the creation's;
+  `state.media({ id })` gives the bytes.
 - **A use is kept as soon as it is read** (since game-bots 0.71.0, #34): the state's reducer
   resolves it against the catalogue as it is then and keeps its entry, `unknown` until its photo is
   fetched (or `other`, a GIF or a picture sent as a file), so a use read from a rebuild's history,

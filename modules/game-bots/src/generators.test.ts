@@ -12,6 +12,7 @@ import {
   parseGenerated,
   parseGenerationAsked,
   pictureKindOf,
+  previewPictureOf,
 } from './generators.ts';
 
 // Invented names; the bot's own words are the game's.
@@ -263,6 +264,25 @@ describe('pairing an outcome with its confirmation', () => {
     expect(pictureKindOf({ media: { kind: 'file' } })).toBeNull();
     expect(pictureKindOf({ media: { kind: 'audio' } })).toBeNull();
     expect(pictureKindOf({})).toBeNull();
+    // A link's preview is none of them: its picture is told apart (#36).
+    expect(pictureKindOf({ media: { kind: 'preview' } })).toBeNull();
+  });
+
+  it('tells a link preview that shows a picture, or may once built (#36)', () => {
+    const url = 'https://example.net/a.jpg';
+    expect(previewPictureOf({ media: { kind: 'preview', url, photo: true } })).toEqual({
+      url,
+      pending: false,
+    });
+    expect(previewPictureOf({ media: { kind: 'preview', photo: false, pending: true } })).toEqual({
+      url: null,
+      pending: true,
+    });
+    // Without a picture, or the network not saying (the Bot API): none.
+    expect(previewPictureOf({ media: { kind: 'preview', url, photo: false } })).toBeNull();
+    expect(previewPictureOf({ media: { kind: 'preview', url } })).toBeNull();
+    expect(previewPictureOf({ media: { kind: 'photo' } })).toBeNull();
+    expect(previewPictureOf({})).toBeNull();
   });
 
   it('carries its confirmation’s message id, a guardian’s photo (#31)', () => {

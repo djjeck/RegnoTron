@@ -151,6 +151,11 @@ export interface Sight {
   at: string;
   /** An item's (#33): who used it, or made it usable, as the parser's event names them. */
   by?: { player: unknown; owner: boolean };
+  /**
+   * A use's shown through a link preview (#36): the page's URL (none if not told); absent for a
+   * picture of the message's own.
+   */
+  url?: string | null;
 }
 
 const travelSight = z.looseObject({

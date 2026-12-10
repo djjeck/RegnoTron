@@ -247,6 +247,8 @@ export function keptAcross(
       if (!entry.success || !player.success) continue;
       pictures += 1;
       const at = Date.parse(entry.data.source.at);
+      // A use's shown through a link preview (#36): its URL, none if not told.
+      const url = p['url'];
       events.push({
         type: types.media,
         t: Number.isNaN(at) ? 0 : at,
@@ -256,6 +258,7 @@ export function keptAcross(
         media: entry.data,
         player: player.data,
         owner: false,
+        ...(url === null || typeof url === 'string' ? { url } : {}),
       });
     }
   let amended = 0;

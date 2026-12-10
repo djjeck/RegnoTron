@@ -264,3 +264,73 @@ describe('a use, as the reducer keeps it', () => {
     expect(usesWanted(fetched)).toEqual([]);
   });
 });
+
+describe('a use shown through a link preview (#36)', () => {
+  const URL_A = 'https://example.net/pigna-a.jpg';
+  const URL_B = 'https://example.net/pigna-b.jpg';
+  const preview = (answer: string, over: object = {}) => ({
+    type: 'loregame.usePicture',
+    t: T0,
+    chat: '-1001',
+    player: '2000',
+    owner: false,
+    typed: 'pigna',
+    command: '1',
+    answer,
+    media: 'preview',
+    url: URL_A,
+    ...over,
+  });
+
+  it('is kept to fetch, its URL with it; one not built yet asked for later', () => {
+    const s = withUse({}, preview('11'), CATALOGUE);
+    expect(s['una pigna parlante']?.pictures).toEqual([
+      {
+        player: { id: '2000' },
+        media: {
+          id: null,
+          kind: 'unknown',
+          source: { chat: '-1001', message: '11', via: 'use', at: iso(T0) },
+        },
+        url: URL_A,
+      },
+    ]);
+    expect(usesWanted(s)).toHaveLength(1);
+    // Its URL not told: none, still a preview's.
+    const none = withUse({}, preview('12', { url: undefined }), CATALOGUE);
+    expect(none['una pigna parlante']?.pictures[0]?.url).toBeNull();
+    expect(itemAskOf(preview('11'), () => CATALOGUE)).toEqual({
+      sight: {
+        entity: 'item',
+        key: 'una pigna parlante',
+        name: 'una pigna parlante',
+        chat: '-1001',
+        message: '11',
+        via: 'use',
+        at: iso(T0),
+        by: { player: '2000', owner: false },
+        url: URL_A,
+      },
+    });
+    expect(itemAskOf(preview('11', { pending: true }), () => CATALOGUE)).toMatchObject({
+      sight: { url: URL_A },
+      later: true,
+    });
+    // Naming no one item: told, as a photo's.
+    expect(itemAskOf(preview('11', { typed: 'sasso' }), () => CATALOGUE)).toEqual({
+      notice: unmatchedText('sasso', []),
+    });
+  });
+
+  it('answers each picture’s URL, none for a photo’s, so that two uses’ differ', () => {
+    let s = withItemPicture({}, 'una pigna', picture('5', T0));
+    s = withItemPicture(s, 'una pigna', { ...picture('11', T0 + 1000), url: URL_A });
+    s = withItemPicture(s, 'una pigna', { ...picture('21', T0 + 2000), url: URL_B });
+    const [pigna] = itemPicturesOf(s);
+    expect(pigna?.use).toMatchObject({ url: URL_B, picture: { source: { message: '21' } } });
+    expect(pigna?.pictures.map((p) => p.url)).toEqual([null, URL_A, URL_B]);
+    // Its edit's own URL, in place of the one before.
+    s = withItemPicture(s, 'una pigna', { ...picture('21', T0 + 2000), url: URL_A });
+    expect(itemPicturesOf(s)[0]?.pictures.map((p) => p.url)).toEqual([null, URL_A, URL_A]);
+  });
+});

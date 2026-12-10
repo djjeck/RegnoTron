@@ -1,4 +1,4 @@
-import { parseManifest, readAnswer } from '@megabottron1999/core';
+import { type InboundMedia, parseManifest, readAnswer } from '@megabottron1999/core';
 import { HOLD_MS } from '@megabottron1999/turns/turn-parser.ts';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -4144,9 +4144,12 @@ describe('the players’ profile pictures (#31)', () => {
       as_of: iso(T0 + 10 * MIN),
       media: [{ source: { message: first } }],
     });
-    // Removed: a profile without a picture, none as of it.
+    // Removed: a profile without a picture, none as of it; a link's preview is none (#36).
     run.clock.advance(10 * MIN);
-    await run.group('LoreGameBot', PROFILE_OF('bob'));
+    await run.group('LoreGameBot', PROFILE_OF('bob'), {
+      media: { kind: 'preview', url: 'https://example.net/', photo: true },
+    });
+    expect(run.of('loregame.profile').at(-1)).toMatchObject({ media: null });
     expect(run.read('profilePicture', { player: 'bob' })).toMatchObject({
       picture: null,
       as_of: iso(T0 + 20 * MIN),
@@ -5310,6 +5313,115 @@ describe('the pictures of the items made usable (#33)', () => {
       unfetchableText('un pesce rosso', 'use', 'photo'),
     ]);
     await run.core.stop();
+  });
+
+  it('keeps a /usa’s picture shown through a link preview, with its URL (#36)', async () => {
+    const run = await bootState(path.join(dir, 'item-previews'), { photos: true });
+    const box = await run.group('bob', '/usa@LoreGameBot scatolone');
+    await run.group('LoreGameBot', BOX, { replyTo: box });
+    const URL_A = 'https://example.net/pigna-a.jpg';
+    const URL_B = 'https://example.net/pigna-b.jpg';
+    /** Bob's `/usa` of `typed`, answered with a text and a link preview (`media`). */
+    const previewed = async (typed: string, media: InboundMedia, photo?: Uint8Array) => {
+      const command = await run.group('bob', `/usa@LoreGameBot ${typed}`);
+      const before = run.all().length;
+      const answer = await run.group('LoreGameBot', '​La pigna ti guarda.', {
+        replyTo: command,
+        media,
+        ...(photo === undefined ? {} : { photo: { data: photo, mime: 'image/jpeg' } }),
+      });
+      // Read as nothing but the use: no other answer, no turn, no level-up.
+      const published = run
+        .all()
+        .slice(before)
+        .map((e) => e.type);
+      expect(published.filter((t) => t.startsWith('loregame.') && t !== 'loregame.events')).toEqual(
+        media.photo === true || media.pending === true ? ['loregame.usePicture'] : []
+      );
+      return answer;
+    };
+    const first = await previewed('pigna', { kind: 'preview', url: URL_A, photo: true }, jpeg(31));
+    await run.fetched();
+    // A photo use, unchanged: no URL.
+    const photo = await used(run, 'pigna', { photo: jpeg(32) });
+    await run.fetched();
+    // Another use, another picture, through another URL.
+    const second = await previewed('pigna', { kind: 'preview', url: URL_B, photo: true }, jpeg(33));
+    await run.fetched();
+    // A preview without a picture: no picture, as a text; no one told.
+    await previewed('pigna', { kind: 'preview', url: URL_A, photo: false });
+    await run.fetched();
+    expect(run.of('loregame.usePicture')).toMatchObject([
+      { answer: first, media: 'preview', url: URL_A },
+      { answer: photo, media: 'photo' },
+      { answer: second, media: 'preview', url: URL_B },
+    ]);
+    expect(run.of('loregame.usePicture')[1]).not.toHaveProperty('url');
+    const [pigna] = run.read('itemPictures', { item: 'una pigna parlante' }) as {
+      use: { url: string | null; picture: { id: string | null } };
+      pictures: {
+        url: string | null;
+        picture: { id: string | null; source: { message: string } };
+      }[];
+    }[];
+    expect(pigna?.use).toMatchObject({ url: URL_B, picture: { id: mediaIdOf(jpeg(33)) } });
+    expect(pigna?.pictures.map((p) => [p.picture.source.message, p.picture.id, p.url])).toEqual([
+      [first, mediaIdOf(jpeg(31)), URL_A],
+      [photo, mediaIdOf(jpeg(32)), null],
+      [second, mediaIdOf(jpeg(33)), URL_B],
+    ]);
+    expect(told(run)).toEqual([]);
+    await run.core.stop();
+  });
+
+  it('asks for a preview not built yet later, as a failed fetch; one built without a picture, untold', async () => {
+    const d = path.join(dir, 'item-previews-pending');
+    const run = await bootState(d, { photos: true });
+    const box = await run.group('bob', '/usa@LoreGameBot scatolone');
+    await run.group('LoreGameBot', BOX, { replyTo: box });
+    const URL_A = 'https://example.net/pesce.jpg';
+    const answer = await run.group('LoreGameBot', '​Blub.', {
+      replyTo: await run.group('bob', '/usa@LoreGameBot un pesce rosso'),
+      media: { kind: 'preview', url: URL_A, photo: false, pending: true },
+    });
+    await run.fetched();
+    expect(run.of('loregame.usePicture')).toMatchObject([
+      { answer, media: 'preview', url: URL_A, pending: true },
+    ]);
+    const kinds = (r: typeof run, item: string) =>
+      (
+        r.read('itemPictures', { item }) as {
+          pictures: { url: string | null; picture: { kind: string; id: string | null } }[];
+        }[]
+      )[0]?.pictures.map((p) => [p.picture.kind, p.url]);
+    // Not asked for at once: Telegram has no picture yet.
+    expect(kinds(run, 'un pesce rosso')).toEqual([['unknown', URL_A]]);
+    // Built since: the first retry fetches it.
+    run.account.givePhoto(GROUP, answer, { data: jpeg(34), mime: 'image/jpeg' });
+    run.clock.advance(MIN);
+    await run.fetched();
+    expect(run.read('itemPictures', { item: 'un pesce rosso' })).toMatchObject([
+      { use: { url: URL_A, picture: { id: mediaIdOf(jpeg(34)) } } },
+    ]);
+    // Another, still pending at a restart: the start asks for it, finds no picture: other, untold.
+    const later = await run.group('LoreGameBot', '​Blub blub.', {
+      replyTo: await run.group('bob', '/usa@LoreGameBot pigna'),
+      media: { kind: 'preview', photo: false, pending: true },
+    });
+    await run.fetched();
+    await run.core.stop();
+    // The account finds no picture in it.
+    expect(later).not.toBe(answer);
+    const again = await bootState(d, { photos: true });
+    await again.fetched();
+    expect(
+      again.printed.some((l) =>
+        l.includes("the items' uses' pictures still wanted: 1 asked for at the start")
+      )
+    ).toBe(true);
+    expect(kinds(again, 'una pigna parlante')).toEqual([['other', null]]);
+    expect(told(again)).toEqual([]);
+    await again.core.stop();
   });
 
   it('keeps the picture its player gave at its creation, with what it holds', async () => {

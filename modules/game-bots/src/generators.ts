@@ -247,6 +247,25 @@ export function pictureKindOf(m: {
   return kind === 'file' && m.document?.mime.startsWith('image/') === true ? 'file' : null;
 }
 
+/** What a `/usa`'s answer shows its picture as (#33, #36): a picture, or a link's preview. */
+export const USE_MEDIA = [...PICTURE_KINDS, 'preview'] as const;
+
+/**
+ * The picture a message's link preview shows (#36, MegaBotTron1999's D250), if it may: some items
+ * made usable answer `/usa` with a text hiding a link to their picture, which Telegram shows as the
+ * link's preview, under the text. One whose picture the connector reports (`photo`), or one
+ * Telegram had not built yet (`pending`, its picture told only when fetched later); its page's
+ * `url`, none if not told. None for a preview without a picture, or one whose network does not say
+ * (the Bot API), nor for a message of another kind.
+ */
+export function previewPictureOf(m: {
+  media?: { kind: string; url?: string; photo?: boolean; pending?: boolean } | undefined;
+}): { url: string | null; pending: boolean } | null {
+  const p = m.media;
+  if (p?.kind !== 'preview' || (p.photo !== true && p.pending !== true)) return null;
+  return { url: p.url ?? null, pending: p.photo !== true };
+}
+
 /**
  * What an item made usable holds (#33): its player's message the bot took as its content, the
  * latest they sent while its flow waited for input (src/flows.ts), and the picture it carries.
