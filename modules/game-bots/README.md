@@ -453,9 +453,11 @@ or made it usable. A use whose text names several items or none, and a GIF or a 
 file (which `photo` does not fetch), are told the owner (`ctx.notify`). Since 0.72.0 (#36) a `/usa`
 answered with a text whose link preview shows a picture is a use too: its picture fetched through
 `photo` (Telegram's copy, MegaBotTron1999's D250), one not built yet asked for later as a failed
-fetch is, one without a picture none, told no one; each such entry keeps the preview's `url`. Live
-only: the exports keep no link preview. `state.itemPictures({ item? })` reads them: each item's
-latest use's picture (`use`), its creation's (`creation`), and every entry (`pictures`). The
+fetch is, one without a picture none, told no one; each such entry keeps the preview's `url`. The
+bot gives such an answer as a message of its own, not a reply: since 0.72.1 (#37) it is paired with
+the one `/usa` waiting in its chat, sent at most two minutes before it, and is none's if several
+wait. Live only: the exports keep no link preview. `state.itemPictures({ item? })` reads them: each
+item's latest use's picture (`use`), its creation's (`creation`), and every entry (`pictures`). The
 migration to 0.70.0 adds the section, empty. Since 0.71.0 the reducer keeps a use as soon as it
 reads it (`unknown` until fetched), so a rebuild from the exports (tools/lore-history; the usual
 HTML ones since 0.71.1) gives the past uses, each one it could not keep told the owner once (since

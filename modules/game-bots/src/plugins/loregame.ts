@@ -76,7 +76,8 @@
  * holds one answers the player's `/usa <text>` with it, in reply to the command, naming nothing; each
  * such answer, and each edit of it, is published as `loregame.usePicture` with the typed text, for
  * `loregame-state` to find the item by; so is a text whose link preview shows a picture (#36), with
- * the preview's URL. An item made usable's outcome carries what it holds
+ * the preview's URL, which the bot gives as a message of its own, not a reply: paired with the one
+ * `/usa` waiting in its chat (#37, `src/uses.ts`). An item made usable's outcome carries what it holds
  * (`what`) and its content, the player's message the flow took (`content`).
  *
  * **Bans** (docs/game-bots.md §5): the bot answers a banned player's every message with the ban.
@@ -175,6 +176,7 @@ import {
   type TrainingReply,
   TrainingWatch,
 } from '#src/training.ts';
+import { UseWatch } from '#src/uses.ts';
 
 export const LOREGAME_PARSER = 'loregame';
 /**
@@ -246,7 +248,7 @@ export const SHOP_EVENT = `${LOREGAME_PARSER}.shop`;
 /** The event of every generator used (§5.13), and of an item `/usa` consumed (the box). */
 export const GENERATED_EVENT = `${LOREGAME_PARSER}.generated`;
 export const USED_EVENT = `${LOREGAME_PARSER}.used`;
-/** The event of a player's `/usa` the bot answered with a picture, in reply to it (#33). */
+/** The event of a player's `/usa` the bot answered with a picture (#33; its own message, #37). */
 export const USE_PICTURE_EVENT = `${LOREGAME_PARSER}.usePicture`;
 /** The events of the recipes (§5.14): a player's list, a recipe's needs, a recipe made. */
 export const RECIPES_EVENT = `${LOREGAME_PARSER}.recipes`;
@@ -941,7 +943,11 @@ const usePictureEvent = z
     typed: z
       .string()
       .describe("The text after the player's /usa, as typed: an item's name, or part"),
-    command: z.string().describe("The player's /usa's message id, which the answer replies to"),
+    command: z
+      .string()
+      .describe(
+        "The player's /usa's message id: the one the answer replies to, or was paired with (#37)"
+      ),
     answer: z.string().describe("The bot's answer's message id"),
     media: z
       .enum(USE_MEDIA)
@@ -961,7 +967,7 @@ const usePictureEvent = z
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe(
-    "A player's /usa answered by @LoreGameBot with a picture, in reply to it (#33): an item made usable"
+    "A player's /usa answered by @LoreGameBot with a picture, in reply to it (#33) or, a link preview's, in a message of its own paired with it (#37): an item made usable"
   );
 const countedItem = listedItem.extend({ qty: z.number() });
 const recipesEvent = z
@@ -1357,6 +1363,8 @@ export const loregamePlugin: Plugin = {
     linked(ownPairs(), true);
     let first = true;
     const players = new PlayerWatch(LOREGAMEBOT);
+    // The bot's answers to `/usa` that reply to nothing (#37): each paired with its command.
+    const uses = new UseWatch(LOREGAMEBOT);
     // The bot's health (§5.16): fed what is heard live and the sends, ticked while a silence may
     // move it, kept across a restart, each change published.
     const health = new HealthWatch(
@@ -1449,14 +1457,20 @@ export const loregamePlugin: Plugin = {
      * A player's `/usa` the bot answered with a picture, in reply to it (#33): an item made usable,
      * which the answer does not name (the player's typed text does); published at each version, an
      * edit at its time. A text whose link preview shows a picture (#36) is one too, with its URL,
-     * pending if Telegram had not built it yet. An answer of another kind (an audio, a text without
-     * one, a script's output) is none.
+     * pending if Telegram had not built it yet; the bot gives it as a message of its own, not a
+     * reply (#37), which the uses' watch pairs with its `/usa` (`src/uses.ts`), its edits too. An
+     * answer of another kind (an audio, a text without one, a script's output) is none.
      */
-    const usePicture = (m: Inbound, self: string | undefined): void => {
+    const usePicture = (
+      m: Heard & Partial<Pick<Inbound, 'document' | 'edited'>>,
+      self: string | undefined
+    ): void => {
       const preview = previewPictureOf(m);
       const media = pictureKindOf(m) ?? (preview === null ? null : 'preview');
-      if (media === null || m.replyTo === undefined || m.id === undefined) return;
-      const to = players.whose(m.chat, m.replyTo, self);
+      if (media === null || m.id === undefined) return;
+      const command = m.replyTo ?? uses.paired(m.chat, m.id)?.command;
+      if (command === undefined) return;
+      const to = players.whose(m.chat, command, self);
       if (to?.word !== USE_COMMAND || (to.player === '' && !to.owner)) return;
       publish(
         USE_PICTURE_EVENT,
@@ -1465,7 +1479,7 @@ export const loregamePlugin: Plugin = {
           player: to.player,
           owner: to.owner,
           typed: to.args ?? '',
-          command: m.replyTo,
+          command,
           answer: m.id,
           media,
           ...(media !== 'preview' || preview === null
@@ -1735,6 +1749,10 @@ export const loregamePlugin: Plugin = {
       const self = chat.self();
       const turn = players.hear(m, self);
       if (turn !== undefined) publish(PLAYER_TURN_EVENT, { chat: m.chat, ...turn, ...old }, m.time);
+      // A `/usa` waits, or the bot's answer of its own is paired with it (#37), after the players'
+      // watch knows the command: `usePicture`, below, publishes it. One paired late (#16), now.
+      uses.answer(m, self, input);
+      for (const late of uses.takeLate()) usePicture(late.message, self);
       const any = answers.accumulo;
       if (any !== undefined) accumuloOf(m, any);
       for (const late of answers.lateAccumulo) accumuloOf(late.message, late.answer);
@@ -2017,6 +2035,9 @@ export const loregamePlugin: Plugin = {
                 `waits for the answer to ${sent.command} #${sent.id ?? '?'} in ${sent.chat}`
               );
             players.sent(sent, chat.self());
+            // A `/usa` of the owner's waits for its answer; one heard before it, paired now (#37).
+            uses.sent(sent, input);
+            for (const late of uses.takeLate()) usePicture(late.message, chat.self());
           },
         },
       },

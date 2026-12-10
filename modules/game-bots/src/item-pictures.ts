@@ -3,12 +3,13 @@
  * them (`item_pictures`): the game's own pictures of an item, from its two sources. Pure: the
  * section, how it changes, which item a `/usa` names, what an event asks of the state, and its read.
  *
- * - **A use:** a player's `/usa <text>` the bot answered with a picture, in reply to it
- *   (`loregame.usePicture`). The answer names nothing: the item is the one whose name the typed text
- *   matches among the items the catalogue knows to be usable (`[usabile]`, `usableMatches`). One
- *   the text matches none of, or several, is no one's: no picture kept, the owner told. A text
- *   answer whose link preview shows a picture (#36) is one too, its entry keeping the preview's
- *   `url`: a script may show another picture at the next use.
+ * - **A use:** a player's `/usa <text>` the bot answered with a picture, in reply to it or, a link
+ *   preview's, in a message of its own paired with it (#37; `loregame.usePicture`). The answer
+ *   names nothing: the item is the one whose name the typed text matches among the items the
+ *   catalogue knows to be usable (`[usabile]`, `usableMatches`). One the text matches none of, or
+ *   several, is no one's: no picture kept, the owner told. A text answer whose
+ *   link preview shows a picture (#36) is one too, its entry keeping the preview's `url`: a script
+ *   may show another picture at the next use.
  * - **Its creation:** a `/generautilizzo` outcome (`loregame.generated` of kind `utility`) whose
  *   content, the player's message the flow took, is a picture.
  * - **What is kept,** as the places' pictures are (src/media.ts, docs/game-bots.md §6.2): a photo,

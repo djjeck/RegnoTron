@@ -5321,12 +5321,20 @@ describe('the pictures of the items made usable (#33)', () => {
     await run.group('LoreGameBot', BOX, { replyTo: box });
     const URL_A = 'https://example.net/pigna-a.jpg';
     const URL_B = 'https://example.net/pigna-b.jpg';
-    /** Bob's `/usa` of `typed`, answered with a text and a link preview (`media`). */
-    const previewed = async (typed: string, media: InboundMedia, photo?: Uint8Array) => {
+    /**
+     * Bob's `/usa` of `typed`, answered with a text and a link preview (`media`): as the bot does, a
+     * message of its own in the same second (#37); `reply`, a reply to the command.
+     */
+    const previewed = async (
+      typed: string,
+      media: InboundMedia,
+      photo?: Uint8Array,
+      reply = false
+    ) => {
       const command = await run.group('bob', `/usa@LoreGameBot ${typed}`);
       const before = run.all().length;
       const answer = await run.group('LoreGameBot', '​La pigna ti guarda.', {
-        replyTo: command,
+        ...(reply ? { replyTo: command } : {}),
         media,
         ...(photo === undefined ? {} : { photo: { data: photo, mime: 'image/jpeg' } }),
       });
@@ -5345,8 +5353,13 @@ describe('the pictures of the items made usable (#33)', () => {
     // A photo use, unchanged: no URL.
     const photo = await used(run, 'pigna', { photo: jpeg(32) });
     await run.fetched();
-    // Another use, another picture, through another URL.
-    const second = await previewed('pigna', { kind: 'preview', url: URL_B, photo: true }, jpeg(33));
+    // Another use, another picture, through another URL; a reply to the command, paired by it.
+    const second = await previewed(
+      'pigna',
+      { kind: 'preview', url: URL_B, photo: true },
+      jpeg(33),
+      true
+    );
     await run.fetched();
     // A preview without a picture: no picture, as a text; no one told.
     await previewed('pigna', { kind: 'preview', url: URL_A, photo: false });
@@ -5380,8 +5393,9 @@ describe('the pictures of the items made usable (#33)', () => {
     const box = await run.group('bob', '/usa@LoreGameBot scatolone');
     await run.group('LoreGameBot', BOX, { replyTo: box });
     const URL_A = 'https://example.net/pesce.jpg';
+    // A message of its own, as the bot answers (#37).
+    await run.group('bob', '/usa@LoreGameBot un pesce rosso');
     const answer = await run.group('LoreGameBot', '​Blub.', {
-      replyTo: await run.group('bob', '/usa@LoreGameBot un pesce rosso'),
       media: { kind: 'preview', url: URL_A, photo: false, pending: true },
     });
     await run.fetched();
@@ -5404,8 +5418,8 @@ describe('the pictures of the items made usable (#33)', () => {
       { use: { url: URL_A, picture: { id: mediaIdOf(jpeg(34)) } } },
     ]);
     // Another, still pending at a restart: the start asks for it, finds no picture: other, untold.
+    await run.group('bob', '/usa@LoreGameBot pigna');
     const later = await run.group('LoreGameBot', '​Blub blub.', {
-      replyTo: await run.group('bob', '/usa@LoreGameBot pigna'),
       media: { kind: 'preview', photo: false, pending: true },
     });
     await run.fetched();
@@ -5422,6 +5436,104 @@ describe('the pictures of the items made usable (#33)', () => {
     expect(kinds(again, 'una pigna parlante')).toEqual([['other', null]]);
     expect(told(again)).toEqual([]);
     await again.core.stop();
+  });
+
+  it('pairs a /usa’s standalone preview answer with the one /usa waiting in its chat (#37)', async () => {
+    const run = await bootState(path.join(dir, 'item-previews-standalone'), { photos: true });
+    // The box tells the catalogue the usable items, a reply to its /usa, which it ends.
+    const box = await run.group('bob', '/usa@LoreGameBot scatolone');
+    await run.group('LoreGameBot', BOX, { replyTo: box });
+    const URL_A = 'https://example.net/pigna-a.jpg';
+    const URL_B = 'https://example.net/pigna-b.jpg';
+    const TEXT = '​La pigna ti guarda.';
+    const preview = { kind: 'preview' as const, url: URL_A, photo: true };
+    // Bob's /usa, then another player's turn and the bot's answer to it, then the use's answer,
+    // a message of its own, in the same second.
+    const command = await run.group('bob', '/usa@LoreGameBot pigna');
+    const lore = await run.group('carol', '/lore');
+    await run.group('LoreGameBot', 'Stai calmo maschio...', { replyTo: lore });
+    await run.group('dave', 'ciao');
+    const answer = await run.group('LoreGameBot', TEXT, {
+      media: preview,
+      photo: { data: jpeg(41), mime: 'image/jpeg' },
+    });
+    await run.fetched();
+    expect(run.of('loregame.usePicture')).toEqual([
+      expect.objectContaining({
+        chat: GROUP,
+        player: { username: 'bob' },
+        owner: false,
+        typed: 'pigna',
+        command,
+        answer,
+        media: 'preview',
+        url: URL_A,
+      }),
+    ]);
+    expect(run.read('itemPictures', { item: 'una pigna parlante' })).toMatchObject([
+      { use: { url: URL_A, picture: { id: mediaIdOf(jpeg(41)) } } },
+    ]);
+    // Edited, its preview another: its latest version, paired as it was.
+    run.account.givePhoto(GROUP, answer, { data: jpeg(42), mime: 'image/jpeg' });
+    run.clock.advance(5000);
+    run.account.hearEdit({
+      chat: GROUP,
+      senderUsername: 'LoreGameBot',
+      time: run.clock.now() - 5000,
+      id: answer,
+      text: TEXT,
+      media: { ...preview, url: URL_B },
+      edited: run.clock.now(),
+    });
+    await run.settle();
+    await run.fetched();
+    expect(run.of('loregame.usePicture')[1]).toMatchObject({
+      command,
+      answer,
+      url: URL_B,
+      edited: true,
+    });
+    // The owner's own /usa in the group, heard after its answer (#16): paired all the same.
+    const mine = { chat: GROUP, senderUsername: 'alice', time: run.clock.now() };
+    run.account.hear({
+      ...mine,
+      senderUsername: 'LoreGameBot',
+      id: '90000001',
+      text: TEXT,
+      media: preview,
+    });
+    run.account.hear({
+      ...mine,
+      own: true,
+      id: '90000000',
+      text: '/usa@LoreGameBot un pesce rosso',
+    });
+    await run.settle();
+    expect(run.of('loregame.usePicture')[2]).toMatchObject({
+      chat: GROUP,
+      owner: true,
+      typed: 'un pesce rosso',
+      command: '90000000',
+      answer: '90000001',
+    });
+    // In private, the owner's, bare.
+    await run.owner('/usa pigna');
+    await run.bot(TEXT, { media: preview });
+    expect(run.of('loregame.usePicture')[3]).toMatchObject({
+      chat: '@LoreGameBot',
+      owner: true,
+      typed: 'pigna',
+      media: 'preview',
+    });
+    // Two waiting in the group: the bot's answer tells not whose, so none's; none waiting, none's.
+    run.clock.advance(MIN);
+    await run.group('bob', '/usa pigna');
+    await run.group('carol', '/usa@LoreGameBot un pesce rosso');
+    await run.group('LoreGameBot', TEXT, { media: preview });
+    await run.bot(TEXT, { media: preview });
+    await run.fetched();
+    expect(run.of('loregame.usePicture')).toHaveLength(4);
+    await run.core.stop();
   });
 
   it('keeps the picture its player gave at its creation, with what it holds', async () => {

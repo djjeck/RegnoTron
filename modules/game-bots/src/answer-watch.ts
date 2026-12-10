@@ -123,8 +123,11 @@ export interface AnswerWatchSpec<R> {
   bot: string;
   /** The command's names, as a player types them (bare, or addressed to the bot). */
   commands: readonly string[];
-  /** The answer `text` is, if it is one: the whole message. */
-  parse(text: string): R | undefined;
+  /**
+   * The answer `text` is, if it is one: the whole message `m` (its media too, where the answer is a
+   * picture rather than words: a `/usa`'s, src/uses.ts).
+   */
+  parse(text: string, m: Heard): R | undefined;
   /** The command takes arguments (`/dai bob sasso`): it is its first word. */
   args?: boolean;
   /**
@@ -138,10 +141,18 @@ export interface AnswerWatchSpec<R> {
    * by default, yes. Not for an answer that is news to everyone as it comes (a market's update).
    */
   hold?: boolean;
+  /**
+   * How a message of the bot's own (a reply to nothing) finds its command: by default, the oldest
+   * waiting in its chat, the bot answering in order. With `alone`, the only one waiting there sent
+   * at most `alone` ms before it (a `/usa`'s answer, src/uses.ts: the bot answers the command in
+   * other ways too, some never read, which leave it waiting): with several, the watch cannot tell
+   * which it answers, and pairs it with none, nor holds it.
+   */
+  alone?: number;
 }
 
 /** A command heard, waiting for its answer. */
-interface Asked {
+export interface Asked {
   chat: string;
   id: string | undefined;
   /** Who asked: the owner, or a player by username. */
@@ -279,11 +290,24 @@ export class AnswerWatch<R> {
   }
 
   /** The answer `reply` to `command`, said at `time`: whose, if a player's or the owner's. */
-  private whose(command: Asked, reply: R, time: number): PlayerAnswer<R> | undefined {
+  protected whose(command: Asked, reply: R, time: number): PlayerAnswer<R> | undefined {
     const player = command.owner ? (this.self ?? '') : command.player;
     if (player === '' && !command.owner) return undefined;
     const late = time - command.time > REPLAY_MS ? { replayed: true as const } : {};
     return { player, owner: command.owner, reply, asked: command.time, ...late };
+  }
+
+  /**
+   * The command waiting that `m`, a message of the bot's own, answers: its index, `-1` if none
+   * waits; none if several may be its (`alone`).
+   */
+  private next(m: Heard): number | undefined {
+    const alone = this.spec.alone;
+    if (alone === undefined) return this.asked.findIndex((a) => a.chat === m.chat);
+    const at = this.asked.flatMap((a, i) =>
+      a.chat === m.chat && m.time - a.time <= alone ? [i] : []
+    );
+    return at.length > 1 ? undefined : (at[0] ?? -1);
   }
 
   /** Holds the bot's message `m`, which found no command, for one heard late (#16). */
@@ -350,7 +374,7 @@ export class AnswerWatch<R> {
       m.replyTo === undefined
         ? -1
         : this.asked.findIndex((a) => a.chat === m.chat && a.id === m.replyTo);
-    const reply = this.spec.parse(m.text);
+    const reply = this.spec.parse(m.text, m);
     if (to >= 0) {
       const [command] = this.asked.splice(to, 1) as [Asked];
       return reply === undefined ? undefined : whose(command, reply);
@@ -359,8 +383,10 @@ export class AnswerWatch<R> {
     if (m.replyTo !== undefined) this.hold(m, reply);
     if (reply === undefined) return undefined;
     if (m.replyTo === undefined) {
-      // A message of its own: the oldest command waiting in that chat is the one it answers.
-      const next = this.asked.findIndex((a) => a.chat === m.chat);
+      // A message of its own: the oldest command waiting in that chat is the one it answers; with
+      // `alone`, the only one (several: none).
+      const next = this.next(m);
+      if (next === undefined) return undefined;
       if (next >= 0) {
         const [command] = this.asked.splice(next, 1) as [Asked];
         this.clock.answered(command.chat, command.time);

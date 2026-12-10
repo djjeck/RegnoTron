@@ -50,7 +50,16 @@ export type BanNews =
 /** The fields of a message the watch reads. */
 export type Heard = Pick<
   Inbound,
-  'chat' | 'senderId' | 'senderUsername' | 'text' | 'time' | 'id' | 'replyTo' | 'own' | 'private'
+  | 'chat'
+  | 'senderId'
+  | 'senderUsername'
+  | 'text'
+  | 'time'
+  | 'id'
+  | 'replyTo'
+  | 'own'
+  | 'private'
+  | 'media'
 > & { playback?: boolean };
 
 /**
