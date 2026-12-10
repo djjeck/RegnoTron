@@ -1877,13 +1877,18 @@ an item by the game's own picture rather than one drawn for it.
 
 - **From a use** (`loregame.usePicture`, §5.13): the item is the one whose name the typed text
   matches among the items the catalogue knows to be usable (`[usabile]`), compared in any case,
-  Unicode normalized and its spaces collapsed: those named exactly by the text, else those whose
-  name holds it. The game matches the player's inventory, the state every item it has seen, so a
-  text may match several where the game's did not, or none where the catalogue lacks it: then no
-  picture is kept, and **the owner is told**
-  (`A /usa of "<typed>" matched …: its picture was not kept.`, with the items it matches). **The
-  latest version** is kept: an edit of the answer is fetched again and replaces the picture of the
-  same message.
+  Unicode normalized and its spaces collapsed: those named exactly by the text, else, **by words, as
+  the game matches** (since game-bots 0.72.4, #39; before, the whole text), those whose name holds
+  every word of it, in any order (`gemma rossa` names `la gemma seminale rossa 🟥`; a single emoji
+  typed, the item holding it). The exact name wins over any word match. The game matches the
+  player's inventory, the state every item it has seen, so a text may match several where the game's
+  did not (an item and its fragments, which hold its words), or none where the catalogue lacks it:
+  then no picture is kept, never pinned to a guessed item, and **the owner is told**
+  (`A /usa of "<typed>" matched no item known to be usable: its picture was not kept.`, or, since
+  0.72.4,
+  `A /usa of "<typed>" matched several usable items (<the names>): its picture was not kept.`;
+  before, `… matched <n> items known to be usable (…)`). **The latest version** is kept: an edit of
+  the answer is fetched again and replaces the picture of the same message.
 - **From its creation** (`loregame.generated` of kind `utility`, §5.13): its `content`, the player's
   message the flow took, the image they sent with `l'immagine`. The account sees only the group and
   its own private chat with the bot, so only the creations made there.

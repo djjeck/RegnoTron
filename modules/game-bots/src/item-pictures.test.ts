@@ -55,6 +55,48 @@ describe('which item a /usa names', () => {
     expect(usableMatches('lesso', CATALOGUE)).toEqual([]);
     expect(usableMatches('', CATALOGUE)).toEqual([]);
   });
+
+  it('matches by words, as the game does, and tells several apart from none (#39)', () => {
+    const GEM = 'la Gemma Seminale Rossa 🟥';
+    const fragment = (n: string) => `il ${n} frammento della Gemma Seminale Rossa 🔴`;
+    const alone = { [GEM]: usable, 'una gemma blu': usable, 'una rosa rossa': usable };
+    // Every word, in any order, not the whole text: the gem alone among unrelated items.
+    expect(usableMatches('gemma rossa', alone)).toEqual([GEM]);
+    expect(usableMatches('Rossa  gemma', alone)).toEqual([GEM]);
+    // A single emoji: the item holding it.
+    expect(usableMatches('🟥', alone)).toEqual([GEM]);
+    // With its fragments: several, none kept; the notice names them.
+    const fragments = {
+      ...alone,
+      [fragment('primo')]: usable,
+      [fragment('secondo')]: usable,
+      [fragment('terzo')]: usable,
+    };
+    const several = usableMatches('gemma rossa', fragments);
+    expect(several).toEqual([fragment('primo'), fragment('secondo'), fragment('terzo'), GEM]);
+    expect(
+      itemAskOf(
+        {
+          type: 'loregame.usePicture',
+          t: T0,
+          chat: '-1001',
+          player: { id: '2000' },
+          owner: false,
+          typed: 'gemma rossa',
+          command: '10',
+          answer: '11',
+          media: 'photo',
+        },
+        () => fragments
+      )
+    ).toEqual({
+      notice: `A /usa of "gemma rossa" matched several usable items (${several.join(', ')}): its picture was not kept.`,
+    });
+    // Its exact name wins over the fragments that hold its words.
+    expect(usableMatches('la gemma seminale rossa 🟥', fragments)).toEqual([GEM]);
+    // A word no name holds: none.
+    expect(usableMatches('gemma verde', fragments)).toEqual([]);
+  });
 });
 
 describe('what an event asks for an item’s picture', () => {
@@ -92,7 +134,7 @@ describe('what an event asks for an item’s picture', () => {
       notice: 'A /usa of "sasso" matched no item known to be usable: its picture was not kept.',
     });
     expect(unmatchedText('pesce', ['a', 'b'])).toBe(
-      'A /usa of "pesce" matched 2 items known to be usable (a, b): its picture was not kept.'
+      'A /usa of "pesce" matched several usable items (a, b): its picture was not kept.'
     );
   });
 

@@ -449,23 +449,23 @@ state sees the answer like any other. The migration to 0.69.0 adds it, none, to 
 It keeps **the pictures of the items made usable** (`item_pictures`, docs/game-bots.md §6.8, since
 0.70.0, #33; `src/item-pictures.ts`): the photo @LoreGameBot answers a player's `/usa <text>` with
 (`loregame.usePicture`), its latest version, for the one item the catalogue knows usable that the
-text names (exactly, else as part of its name), and the image a player gave at its creation
-(`loregame.generated`'s `content`, for `l'immagine`). Each is fetched through `photo` and kept as
-the places' are (failures `unknown`, tried again; another kind of media `other`), with who used it
-or made it usable. A use whose text names several items or none, and a GIF or a picture sent as a
-file (which `photo` does not fetch), are told the owner (`ctx.notify`). Since 0.72.0 (#36) a `/usa`
-answered with a text whose link preview shows a picture is a use too: its picture fetched through
-`photo` (Telegram's copy, MegaBotTron1999's D250), one not built yet asked for later as a failed
-fetch is, one without a picture none, told no one; each such entry keeps the preview's `url`. The
-bot gives such an answer as a message of its own, not a reply: since 0.72.1 (#37) it is paired with
-the one `/usa` waiting in its chat, sent at most 5 seconds before it (since 0.72.2), and is none's
-if several wait. Live only: the exports keep no link preview. `state.itemPictures({ item? })` reads
-them: each item's latest use's picture (`use`), its creation's (`creation`), and every entry
-(`pictures`). The migration to 0.70.0 adds the section, empty. Since 0.71.0 the reducer keeps a use
-as soon as it reads it (`unknown` until fetched), so a rebuild from the exports (tools/lore-history;
-the usual HTML ones since 0.71.1) gives the past uses, each one it could not keep told the owner
-once (since 0.71.1), and **each start asks once** for every use whose picture is not fetched, by its
-answer's message, with the bounded retries
+text names (exactly, else by every word of it, as the game matches, since 0.72.4, #39), and the
+image a player gave at its creation (`loregame.generated`'s `content`, for `l'immagine`). Each is
+fetched through `photo` and kept as the places' are (failures `unknown`, tried again; another kind
+of media `other`), with who used it or made it usable. A use whose text names several items or none,
+and a GIF or a picture sent as a file (which `photo` does not fetch), are told the owner
+(`ctx.notify`). Since 0.72.0 (#36) a `/usa` answered with a text whose link preview shows a picture
+is a use too: its picture fetched through `photo` (Telegram's copy, MegaBotTron1999's D250), one not
+built yet asked for later as a failed fetch is, one without a picture none, told no one; each such
+entry keeps the preview's `url`. The bot gives such an answer as a message of its own, not a reply:
+since 0.72.1 (#37) it is paired with the one `/usa` waiting in its chat, sent at most 5 seconds
+before it (since 0.72.2), and is none's if several wait. Live only: the exports keep no link
+preview. `state.itemPictures({ item? })` reads them: each item's latest use's picture (`use`), its
+creation's (`creation`), and every entry (`pictures`). The migration to 0.70.0 adds the section,
+empty. Since 0.71.0 the reducer keeps a use as soon as it reads it (`unknown` until fetched), so a
+rebuild from the exports (tools/lore-history; the usual HTML ones since 0.71.1) gives the past uses,
+each one it could not keep told the owner once (since 0.71.1), and **each start asks once** for
+every use whose picture is not fetched, by its answer's message, with the bounded retries
 (`the items' uses' pictures still wanted: <n> asked for at the start`). The creations' pictures are
 not backfilled.
 

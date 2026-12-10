@@ -115,9 +115,10 @@ const folded = (s: string): string => s.normalize('NFC').toLowerCase().replace(/
 
 /**
  * The items a `/usa`'s typed text names, among those `catalogue` knows to be usable (`[usabile]`),
- * in name order: those whose name is the text, in any case; else those whose name holds it (the
- * text may be partial: `pesce` for `un pesce rosso`). None for an empty text. The use is one
- * item's when exactly one matches.
+ * in name order: those whose name is the text, in any case; else, as the game matches (#39), those
+ * whose name holds every word of it, in any order (the text may be partial: `pesce` for
+ * `un pesce rosso`, `pesce grande` for `un pesce rosso grande`). None for an empty text. The use is
+ * one item's when exactly one matches.
  */
 export function usableMatches(
   typed: string,
@@ -129,7 +130,14 @@ export function usableMatches(
     (catalogue[name]?.tags ?? []).includes(USABLE_TAG)
   );
   const exact = usable.filter((name) => folded(name) === text);
-  const found = exact.length > 0 ? exact : usable.filter((name) => folded(name).includes(text));
+  const words = text.split(' ');
+  const found =
+    exact.length > 0
+      ? exact
+      : usable.filter((name) => {
+          const n = folded(name);
+          return words.every((w) => n.includes(w));
+        });
   return found.sort();
 }
 
@@ -140,12 +148,15 @@ const KIND_WORDS: Record<PictureKind, string> = {
   file: 'a picture sent as a file',
 };
 
-/** The owner's notice of a `/usa` whose typed text names no one usable item (#33). */
+/**
+ * The owner's notice of a `/usa` whose typed text names no one usable item (#33): none, or several
+ * (#39), each named.
+ */
 export const unmatchedText = (typed: string, matches: readonly string[]): string =>
   `A /usa of "${typed}" matched ${
     matches.length === 0
       ? 'no item known to be usable'
-      : `${matches.length} items known to be usable (${matches.join(', ')})`
+      : `several usable items (${matches.join(', ')})`
   }: its picture was not kept.`;
 
 /** The owner's notice of an item's picture the account's `photo` cannot fetch (#33). */
