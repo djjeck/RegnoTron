@@ -1,7 +1,6 @@
-import { ANSWER_WINDOW_MS } from '@megabottron1999/turns/turn-parser.ts';
 import { describe, expect, it } from 'vitest';
 import { type Heard } from './bans.ts';
-import { UseWatch } from './uses.ts';
+import { USE_WINDOW_MS, UseWatch } from './uses.ts';
 
 const T = Date.parse('2026-12-10T12:00:00Z');
 const GROUP = '-1001';
@@ -66,13 +65,13 @@ describe("a /usa's standalone answer (#37)", () => {
     w.answer(said('carol', '/usa sasso', T + 100), 'alice');
     expect(w.answer(answer(T + 200), 'alice')).toBeUndefined();
     // Bob's past the window, Carol's not: Carol's.
-    expect(w.answer(answer(T + ANSWER_WINDOW_MS + 50), 'alice')).toMatchObject({ player: 'carol' });
+    expect(w.answer(answer(T + USE_WINDOW_MS + 50), 'alice')).toMatchObject({ player: 'carol' });
     // Bob's alone waiting, past it: none.
-    expect(w.answer(answer(T + ANSWER_WINDOW_MS + 150), 'alice')).toBeUndefined();
+    expect(w.answer(answer(T + USE_WINDOW_MS + 150), 'alice')).toBeUndefined();
     // A preview without a picture, a photo, a text: no answer.
-    const usa = said('bob', '/usa pigna', T + 10 * ANSWER_WINDOW_MS);
+    const usa = said('bob', '/usa pigna', T + 10 * USE_WINDOW_MS);
     w.answer(usa, 'alice');
-    const t = T + 10 * ANSWER_WINDOW_MS;
+    const t = T + 10 * USE_WINDOW_MS;
     expect(w.answer(answer(t, { media: { kind: 'preview', photo: false } }), 'alice')).toBe(
       undefined
     );
@@ -80,6 +79,23 @@ describe("a /usa's standalone answer (#37)", () => {
     expect(w.answer(said('LoreGameBot', 'Ciao.', t), 'alice')).toBeUndefined();
     // Still waiting: the next answer is its.
     expect(w.answer(answer(t), 'alice')).toMatchObject({ command: usa.id });
+  });
+
+  it('pairs a script’s /usa after a burst answered by text, the burst past the window', () => {
+    const w = new UseWatch('LoreGameBot');
+    // A burst of /usa, each answered by a text of the bot's own: none ends its wait.
+    for (let i = 0; i < 7; i++) {
+      const t = T + i * 15_000;
+      w.answer(said(i % 2 === 0 ? 'bob' : 'carol', '/usa sasso', t), 'alice');
+      expect(w.answer(said('LoreGameBot', 'Hai usato un sasso.', t), 'alice')).toBeUndefined();
+    }
+    // The script item's, a few seconds after the last: its answer, three seconds later.
+    const usa = said('dave', '/usa@LoreGameBot pigna', T + 6 * 15_000 + 3_000);
+    w.answer(usa, 'alice');
+    expect(w.answer(answer(T + 6 * 15_000 + 6_000), 'alice')).toMatchObject({
+      player: 'dave',
+      command: usa.id,
+    });
   });
 
   it('ends a /usa’s wait at a reply to it, which it never pairs itself', () => {

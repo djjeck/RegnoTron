@@ -854,15 +854,18 @@ uses' watch (`src/uses.ts`, the parser's own pairing of the bot's standalone ans
 accumulo's, §5.2) pairs it with its `/usa`. Every player's `/usa` heard, bare or `/usa@LoreGameBot`,
 in the group and in private, and the owner's told by a shell player, waits; a reply to it (a photo,
 a refusal) ends its wait; a message of the bot's own whose preview shows a picture, or may once
-built, answers **the one `/usa` waiting in its chat, sent at most two minutes before it** (the
-shell's pairing window, `ANSWER_WINDOW_MS`). With several waiting there it is none's: the bot
-answers a `/usa` in other ways too (a script's text, an audio), which leave the command waiting, so
-their order tells nothing, and a picture given to the wrong item is worse than one missed. With
-none, in the group, it is held a moment for a command heard late, the owner's own heard a few
-milliseconds after its answer (#16, §5.2); in private it is none's too. Each edit of a paired answer
-is its command's. One replying to the `/usa` is paired by its reply, as a photo's. The `/usa` is not
-in the vocabulary, so never one of the owner's turns' answers. Its text is read as any of the bot's
-texts, as before #36, and is taken for no other answer: the grammars read a message from its first
+built, answers **the one `/usa` waiting in its chat, sent at most 5 seconds before it**
+(`USE_WINDOW_MS`, real time; since 0.72.2: 0.72.1 took the shell's pairing window, 2 minutes). With
+several waiting there it is none's: the bot answers a `/usa` in other ways too (a script's text, an
+audio), which never end its wait, so their order tells nothing, and a picture given to the wrong
+item is worse than one missed. A `/usa` older than the window no longer counts as waiting: players
+send them in bursts [M: seven in under two minutes, live], so with two minutes several waited often
+and the pictures were missed, while the answers come in the same second as their command. With none,
+in the group, it is held a moment for a command heard late, the owner's own heard a few milliseconds
+after its answer (#16, §5.2); in private it is none's too. Each edit of a paired answer is its
+command's. One replying to the `/usa` is paired by its reply, as a photo's. The `/usa` is not in the
+vocabulary, so never one of the owner's turns' answers. Its text is read as any of the bot's texts,
+as before #36, and is taken for no other answer: the grammars read a message from its first
 character, here an invisible one. (A script's text that ended as one of the bot's own answers, a
 level-up, could mislead the parser as any text answer could before; none is known.)
 
@@ -1877,16 +1880,16 @@ an item by the game's own picture rather than one drawn for it.
   failure `unknown`, tried again, bounded; a message found to hold no photo `other`, the owner
   told). **A link preview's picture** (since game-bots 0.72.0, #36, §5.13: a `/usa` answered with a
   text whose hidden link Telegram previews, in a message of the bot's own, not a reply, paired since
-  0.72.1 with the one `/usa` waiting in its chat, #37; none kept when several wait) is fetched the
-  same way, through `photo`, which downloads Telegram's copy of the preview's picture
-  (MegaBotTron1999 0.1.128's D250; the page's address is never fetched): `image`, or `unknown` and
-  tried again. One Telegram had not built yet (`pending`) is kept `unknown` and asked for as a
-  failed fetch is, at the first retry (1 min) and the next ones, and at each start while not
-  fetched. A preview found then without a picture is kept as `other`, **told no one**: a preview
-  without a picture is no picture, as a text is (one heard without a picture is not kept at all).
-  **Live only:** the exports keep no link preview (§6.5), so the backfill of the past uses does not
-  find these. A GIF or a picture sent as a file, which `photo` does not fetch, is kept as `other`
-  and **the owner told**
+  0.72.1 with the one `/usa` waiting in its chat, sent at most 5 seconds before it since 0.72.2,
+  #37; none kept when several wait) is fetched the same way, through `photo`, which downloads
+  Telegram's copy of the preview's picture (MegaBotTron1999 0.1.128's D250; the page's address is
+  never fetched): `image`, or `unknown` and tried again. One Telegram had not built yet (`pending`)
+  is kept `unknown` and asked for as a failed fetch is, at the first retry (1 min) and the next
+  ones, and at each start while not fetched. A preview found then without a picture is kept as
+  `other`, **told no one**: a preview without a picture is no picture, as a text is (one heard
+  without a picture is not kept at all). **Live only:** the exports keep no link preview (§6.5), so
+  the backfill of the past uses does not find these. A GIF or a picture sent as a file, which
+  `photo` does not fetch, is kept as `other` and **the owner told**
   (`The picture of <item> shown by a /usa | given at its creation is a GIF | a picture sent as a file …, which cannot be fetched: not kept.`).
   An audio, a text, a script's output is no picture. A notice is never raised for an event played
   back.

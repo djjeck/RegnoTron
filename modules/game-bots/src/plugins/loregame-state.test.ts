@@ -5533,6 +5533,23 @@ describe('the pictures of the items made usable (#33)', () => {
     await run.bot(TEXT, { media: preview });
     await run.fetched();
     expect(run.of('loregame.usePicture')).toHaveLength(4);
+    // A burst of /usa answered by text, which ends no wait; then a script item's, answered by its
+    // preview a few seconds later: the burst is past the window, so it is the only one waiting.
+    run.clock.advance(MIN);
+    for (const player of ['bob', 'carol', 'bob', 'carol', 'bob']) {
+      await run.group(player, '/usa@LoreGameBot sasso');
+      await run.group('LoreGameBot', 'Il sasso non fa niente.');
+      run.clock.advance(15_000);
+    }
+    const script = await run.group('dave', '/usa pigna');
+    run.clock.advance(3_000);
+    const shown = await run.group('LoreGameBot', TEXT, { media: preview });
+    expect(run.of('loregame.usePicture')[4]).toMatchObject({
+      player: { username: 'dave' },
+      typed: 'pigna',
+      command: script,
+      answer: shown,
+    });
     await run.core.stop();
   });
 

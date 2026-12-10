@@ -10,12 +10,13 @@
  * D248 is of the owner's sends): every player's `/usa` heard, bare or addressed to the bot, and the
  * owner's told, waits; a reply to it, whatever it says (a photo, a refusal), ends its wait; a
  * message of the bot's own whose link preview shows a picture, or may once built, answers the one
- * `/usa` waiting in its chat sent at most the shell's pairing window (`ANSWER_WINDOW_MS`, 2 min)
- * before it. With several waiting, it is none's: the bot answers a `/usa` in other ways too (a
- * text, a script's output), which leave it waiting, so its order tells nothing. With none, it is
- * held a moment for a command heard late (#16), in the group; in private too it is none's.
+ * `/usa` waiting in its chat sent at most `USE_WINDOW_MS` (5 s, real time) before it. With several
+ * waiting, it is none's: the bot answers a `/usa` in other ways too (a text, an audio), which never
+ * end its wait, so their order tells nothing; a `/usa` older than the window no longer counts as
+ * waiting, since players send them in bursts (seven in under two minutes, live), and a wider
+ * window would find several waiting often, missing the pictures. With none, it is held a moment
+ * (2 s, 5 messages) for a command heard late (#16), in the group; in private it is none's.
  */
-import { ANSWER_WINDOW_MS } from '@megabottron1999/turns/turn-parser.ts';
 import { AnswerWatch, type Asked, type LateAnswer, type PlayerAnswer } from '#src/answer-watch.ts';
 import { type Heard } from '#src/bans.ts';
 import { previewPictureOf, USE_COMMAND } from '#src/generators.ts';
@@ -28,6 +29,12 @@ export interface UseAnswer extends PlayerAnswer<PreviewPicture> {
   /** The `/usa`'s message id in its chat. */
   command: string;
 }
+
+/**
+ * How long after a `/usa` its standalone answer may come (ms, real time): live, in the same second
+ * [M]. The shell's pairing window (2 min) would hold the `/usa`s answered otherwise too long.
+ */
+export const USE_WINDOW_MS = 5_000;
 
 /** How many paired answers a watch remembers, for their edits. */
 const KEPT_ANSWERS = 500;
@@ -44,7 +51,7 @@ export class UseWatch extends AnswerWatch<PreviewPicture> {
       // answers. A message of the bot's own is an answer only with a preview's picture.
       parse: (_, m) => (m.replyTo === undefined ? (previewPictureOf(m) ?? undefined) : undefined),
       ownerless: () => false,
-      alone: ANSWER_WINDOW_MS,
+      alone: USE_WINDOW_MS,
     });
   }
 
