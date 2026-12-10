@@ -90,13 +90,15 @@ formatting. Address every error before marking a sub-task complete.
   plugin's channel, as its config, and the game bots' turn commands (`/avventura`), named in each
   parser's spec (`turnCommands`, the shell's bot-os.md D70), which a shell `player` plays (README,
   "Configuration the game needs").
-- **The shell** is the submodule, pinned to a tag of MegaBotTron1999 (now `v0.1.125`, D224: state a
+- **The shell** is the submodule, pinned to a tag of MegaBotTron1999 (now `v0.1.128`, D224: state a
   fold kept in the store; D227: queries run on the live state, their answers copied; D246, D247: an
   export's media without a caption kept and described, JSON and HTML, for a replay; D248: a turn
-  parser pairs its bot's answers as its spec's `pair` says, and holds a bot message that pairs with
-  no send a moment for one told late), or to a commit past it when the modules need a change not
-  tagged yet. Never edit it here: a change to the shell is made in its repository, and the pin is
-  bumped here (with `npm install` for the lockfile) in a commit of its own.
+  parser pairs its bot's answers as its spec's `pair` says, which it must declare, and holds a bot
+  message that pairs with no send a moment for one told late; D250: a message's link preview, its
+  `url` and whether it has a picture, which `photo` fetches), or to a commit past it when the
+  modules need a change not tagged yet. Never edit it here: a change to the shell is made in its
+  repository, and the pin is bumped here (with `npm install` for the lockfile) in a commit of its
+  own.
 - **@InventoryBot is read elsewhere:** its parser plugin, `inventorybot`, and its grammar live in
   [InventoryBotTron](https://github.com/djjeck/InventoryBotTron); nothing here imports it.
 - A module's version lives only in its module version, bumped in its commit; nothing is tagged.
