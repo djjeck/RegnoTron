@@ -14,6 +14,7 @@ import {
   discoveriesView,
   discoveryOf,
   foldReadiness,
+  FORWARDED_EVENT,
   freshness,
   held,
   type Holding,
@@ -85,6 +86,7 @@ describe('the loregame state', () => {
       'loregame.sightings',
       'loregame.creations',
       'loregame.amendCreation',
+      'loregame.forwarded',
       'loregame.neutral',
       'loregame.market',
       'loregame.investments',
@@ -544,7 +546,7 @@ describe('the accumulo', () => {
       { type: 'accumuloReady', payload: { count: 11, max: 20, via: 'turn' } },
       { type: 'accumuloDrift', payload: { kind: 'early', counted: 11, said: null, max: 20 } },
       // Its drop, the first seen in the game, and so its discovery (#22).
-      { type: 'itemsDiscovered', payload: { items: [expect.objectContaining({ via: 'drop' })] } },
+      { type: 'itemsCatalogued', payload: { items: [expect.objectContaining({ via: 'drop' })] } },
       { type: 'discovery', payload: expect.objectContaining({ kind: 'item', via: 'drop' }) },
     ]);
     const e2 = lore('sure');
@@ -2681,5 +2683,45 @@ describe('a player reference, as the reducer reads it (game-bots 0.67.0)', () =>
     expect(Object.keys(s.players)).toEqual(['1000']);
     // An unknown owner's event: theirs, no reference.
     expect(reduceState(initialState(), mine(null)).owner.player).toBeNull();
+  });
+});
+
+describe('an item a forwarded creation names (§6)', () => {
+  const iso = new Date(T).toISOString();
+  const forwarded = (fields: Record<string, unknown>): BusEvent =>
+    ({ type: FORWARDED_EVENT, t: T, ...fields }) as unknown as BusEvent;
+
+  it('is catalogued as forwarded, at the message’s time, unless listed; never discovered', () => {
+    const s0 = initialState();
+    const e = forwarded({ item: 'un vaso di coccio', rarity: 'B2', at: '2026-11-01T09:30:00Z' });
+    const s1 = reduceState(s0, e);
+    expect(s1.catalogue).toEqual({
+      'un vaso di coccio': {
+        rarity: 'B2',
+        tags: [],
+        first: '2026-11-01T09:30:00.000Z',
+        via: 'forwarded',
+      },
+    });
+    expect(s1.discoveries).toBe(s0.discoveries);
+    expect(announce(s0, s1, e)).toEqual([
+      {
+        type: 'itemsCatalogued',
+        payload: {
+          items: [{ item: 'un vaso di coccio', rarity: 'B2', tags: [], via: 'forwarded' }],
+        },
+      },
+    ]);
+    // Listed already: nothing changes, its rarity included.
+    expect(reduceState(s1, forwarded({ item: 'un vaso di coccio', rarity: 'X', at: iso }))).toBe(
+      s1
+    );
+    // Not an item: nothing.
+    for (const bad of [
+      { item: '', rarity: 'B2', at: iso },
+      { item: 'x', at: iso },
+      { item: 'x', rarity: 'B2', at: 'ieri' },
+    ])
+      expect(reduceState(s0, forwarded(bad))).toBe(s0);
   });
 });

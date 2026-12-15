@@ -112,7 +112,7 @@ describe('the loregame-state node', () => {
       'loregame-state.discovery',
       'loregame-state.created',
       'loregame-state.creationAmended',
-      'loregame-state.itemsDiscovered',
+      'loregame-state.itemsCatalogued',
     ]);
     expect(Object.keys(m.interface.state ?? {})).toEqual([
       'get',
@@ -155,7 +155,11 @@ describe('the loregame-state node', () => {
       // A picture's bytes, by its id.
       'media',
     ]);
-    expect(Object.keys(m.interface.actions ?? {})).toEqual(['sent', 'amendCreation']);
+    expect(Object.keys(m.interface.actions ?? {})).toEqual([
+      'sent',
+      'amendCreation',
+      'catalogueForwarded',
+    ]);
     expect(m.config?.parse({})).toEqual({ pin: ['inventory.held', 'owner.as_of'] });
     const run = await bootState(dir);
     expect(run.core.graphProblems()).toEqual([]);
@@ -3281,12 +3285,120 @@ describe('the catalogue, every item seen in the game (§6)', () => {
       },
       'un sasso': { rarity: 'B2', tags: [], first: at(), via: 'shop' },
     });
-    expect(run.of('loregame-state.itemsDiscovered').map((e) => e['items'])).toEqual([
+    expect(run.of('loregame-state.itemsCatalogued').map((e) => e['items'])).toEqual([
       [{ item: 'una pigna', rarity: 'B1', tags: [], via: 'drop' }],
       [{ item: 'un mestolo', rarity: 'M2', tags: ['equipaggiabile 🗡'], via: 'inventory' }],
       [{ item: 'un sasso', rarity: 'B2', tags: [], via: 'shop' }],
     ]);
     await run.core.stop();
+  });
+
+  it('adds the item a forwarded creation names, a fact of its log, and no discovery', async () => {
+    const d = path.join(dir, 'forwarded');
+    const run = await bootState(d, { group: true });
+    const made = '2026-11-01T09:30:00.000Z';
+    const lantern = { item: 'la lanterna di vetro', rarity: 'X', at: made };
+    // bob's drop: an item the catalogue lists already.
+    const turn = await run.group('bob', '/lore');
+    await run.group('LoreGameBot', gain('una pigna [B1]'), { replyTo: turn });
+    const pigna = (run.read('catalogue') as Catalogue)['una pigna'];
+
+    expect(run.act('catalogueForwarded', lantern)).toEqual({ ok: true, added: true });
+    expect(run.act('catalogueForwarded', { ...lantern, item: 'una pigna' })).toEqual({
+      ok: true,
+      added: false,
+    });
+    await run.settle();
+    // Forwarded again: nothing logged.
+    expect(run.act('catalogueForwarded', { ...lantern, at: '2026-11-02T10:00:00Z' })).toEqual({
+      ok: true,
+      added: false,
+    });
+    // Refused, nothing written: no name, no rarity, no time.
+    expect(run.act('catalogueForwarded', { ...lantern, item: '' })).toMatchObject({ ok: false });
+    expect(run.act('catalogueForwarded', { item: 'un vaso', at: made })).toMatchObject({
+      ok: false,
+    });
+    expect(run.act('catalogueForwarded', { item: 'un vaso', rarity: 'X', at: 'ieri' })).toEqual({
+      ok: false,
+      error: 'not a time',
+    });
+    await run.settle();
+    const catalogue = run.read('catalogue') as Catalogue;
+    expect(catalogue['la lanterna di vetro']).toEqual({
+      rarity: 'X',
+      tags: [],
+      first: made,
+      via: 'forwarded',
+    });
+    expect(catalogue['una pigna']).toEqual(pigna);
+    expect(catalogue['un vaso']).toBeUndefined();
+    expect(run.of('loregame-state.forwarded')).toEqual([
+      expect.objectContaining({ ...lantern, t: run.clock.now() }),
+    ]);
+    expect(run.of('loregame-state.itemsCatalogued').map((e) => e['items'])).toEqual([
+      [{ item: 'una pigna', rarity: 'B1', tags: [], via: 'drop' }],
+      [{ item: 'la lanterna di vetro', rarity: 'X', tags: [], via: 'forwarded' }],
+    ]);
+    // No discovery: it owns the item for no one.
+    expect(run.read('discovery', { kind: 'item', name: 'la lanterna di vetro' })).toBeNull();
+    expect(run.of('loregame-state.discovery').map((e) => e['name'])).toEqual(['una pigna']);
+
+    // carol drops it: discovered by her; its rarity as told now, its first and via kept.
+    run.clock.advance(MIN);
+    const hers = await run.group('carol', '/lore');
+    await run.group('LoreGameBot', gain('la lanterna di vetro [R+]'), { replyTo: hers });
+    expect(run.read('discovery', { kind: 'item', name: 'la lanterna di vetro' })).toMatchObject({
+      via: 'drop',
+      by: { username: 'carol' },
+    });
+    expect((run.read('catalogue') as Catalogue)['la lanterna di vetro']).toEqual({
+      rarity: 'R+',
+      tags: [],
+      first: made,
+      via: 'forwarded',
+    });
+    await run.core.stop();
+
+    // Rebuilt from the log (a history of no event): the fact read back, at its place in the log.
+    startAt(d, '2026-10-01T00:00:00.000Z');
+    const again = await bootState(d, { group: true });
+    await again.settle();
+    expect((again.read('catalogue') as Catalogue)['la lanterna di vetro']).toEqual({
+      rarity: 'R+',
+      tags: [],
+      first: made,
+      via: 'forwarded',
+    });
+    expect(again.read('discovery', { kind: 'item', name: 'la lanterna di vetro' })).toMatchObject({
+      by: { username: 'carol' },
+    });
+    // Nothing announced of a rebuild.
+    expect(again.of('loregame-state.itemsCatalogued')).toEqual([]);
+    await again.core.stop();
+  });
+
+  it('keeps a forwarded item never seen otherwise across a rebuild, and refuses it stopped', async () => {
+    const d = path.join(dir, 'forwarded-alone');
+    const run = await bootState(d, { group: true });
+    const lamp = { item: 'una lampada spenta', rarity: 'B3', at: '2026-11-05T08:00:00.000Z' };
+    expect(run.act('catalogueForwarded', lamp)).toEqual({ ok: true, added: true });
+    await run.settle();
+    await run.core.stop();
+    expect(run.act('catalogueForwarded', { ...lamp, item: 'un altro' })).toEqual({
+      ok: false,
+      error: 'not running',
+    });
+    startAt(d, '2026-10-01T00:00:00.000Z');
+    const again = await bootState(d, { group: true });
+    await again.settle();
+    expect(again.read('catalogue')).toEqual({
+      'una lampada spenta': { rarity: 'B3', tags: [], first: lamp.at, via: 'forwarded' },
+    });
+    // Listed already: nothing written again.
+    expect(again.act('catalogueForwarded', lamp)).toEqual({ ok: true, added: false });
+    expect(again.of('loregame-state.forwarded')).toEqual([]);
+    await again.core.stop();
   });
 
   it('is seeded from the items the state held, by the migration to 0.39.0', async () => {

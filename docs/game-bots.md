@@ -1343,15 +1343,26 @@ It is a floor, not the truth, while the turns are all it reads:
   one known), when it was `first` seen and how (`via`: `drop`, anyone's turn; `level-up`;
   `inventory`, anyone's listing; `gift`; `place`, a place's requirements or what an arrival
   consumed; `shop`; `generated`, an item a generator made or gave; `recipe`, one a recipe takes or
-  gives). **`loregame-state.itemsDiscovered`** announces the items seen for the first time (`items`,
-  each `item`, `rarity`, `tags`, `via`), from live news alone. The migration to 0.39.0 seeded it
-  from the items the state held: every inventory, the places, the shop's history. Replayed
-  (`npm run lore-check`), the owner's exports catalogue 719 items over their whole span, the game
-  before its reset of 17 August 2026 included (§5.9: its items were discarded), and **361 since the
-  reset** (`--since 2026-08-17`): 212 first seen made by a generator (most items are players' own,
-  dropped afterwards), 113 in a drop, 16 in an inventory, 8 in a gift, 4 at a place, 4 in the shop,
-  3 in a recipe, 1 in a level-up; 8 of them generators. A state that started after the reset holds
-  no item of before it.
+  gives; `forwarded`, below). **A forwarded creation:** a player can make an item with a `/genera…`
+  command in their private chat with @LoreGameBot, which the state never sees, then forward the
+  bot's creation message to another bot (a consumer's attribution flow).
+  `actions.catalogueForwarded({ item, rarity, at })` adds it: its exact name, its rarity as the
+  message tells it, and the message's original time (ISO). A new entry is `via: forwarded`, `first`
+  that time, its rarity, no tags; later sightings update its rarity and tags as any entry's, and
+  `first` and `via` stay. It is a dated fact of the node's own event log
+  (`loregame-state.forwarded`), read back with the parser's events by the catch-up, so a rebuild
+  from the log and the exports (§6.5) keeps it. An item the catalogue lists already changes nothing
+  and logs nothing (`{ ok: true, added: false }`), so a caller may replay all it knows; an invalid
+  input is refused (`{ ok: false, error }`), nothing written. It is **no discovery** (§6.6).
+  **`loregame-state.itemsCatalogued`** announces the items new to the catalogue (`items`, each
+  `item`, `rarity`, `tags`, `via`), a forwarded one included, from live news alone. The migration to
+  0.39.0 seeded it from the items the state held: every inventory, the places, the shop's history.
+  Replayed (`npm run lore-check`), the owner's exports catalogue 719 items over their whole span,
+  the game before its reset of 17 August 2026 included (§5.9: its items were discarded), and **361
+  since the reset** (`--since 2026-08-17`): 212 first seen made by a generator (most items are
+  players' own, dropped afterwards), 113 in a drop, 16 in an inventory, 8 in a gift, 4 at a place, 4
+  in the shop, 3 in a recipe, 1 in a level-up; 8 of them generators. A state that started after the
+  reset holds no item of before it.
 - **The pictures** (§6.2): each place's and each guardian's, kept once, at its first sight.
 - **The guardians** (§6.7): each one seen made or fought this season, with its level, its pictures,
   and its author (its creation's).
@@ -1758,6 +1769,8 @@ that reads more reaches the past too.
   profile both read is given the log's.
 - **Nothing is announced** of the rebuild but one `loregame-state.changed`, the catch-up's: history,
   not news (MegaBotTron1999's D83).
+- **The node's own facts** in its log, the forwarded creations (§6, `loregame-state.forwarded`), are
+  read with the log's events, each at its place in it: a rebuild keeps them as the live state did.
 - **The same exports give the same state:** a rebuild is a function of the history, the log and the
   amendments. A history that does not fit (another format) is left in the store, logged, and the
   state is as it was. To undo one, put `state-before-history` back as `state` with the instance
@@ -1778,8 +1791,10 @@ its creation spoils the wait for it to drop; at its discovery, it is in the game
   level-up's reward: `via` `drop` or `level-up`), its first sighting in anyone's inventory listing
   (`inventory`), its first craft (`craft`), its first purchase (`purchase`, the buyer), or its first
   gift (`gift`, the giver, who owned it already, at the gift's time; the receiver is never the first
-  owner). A shop's listing, a generator's outcome and a place's requirements name an item, but own
-  it for no one: no discovery. So an item the shop sells is discovered by its first buyer, and a
+  owner). A shop's listing, a generator's outcome, a place's requirements and a creation message
+  forwarded to another bot (§6, `actions.catalogueForwarded`) name an item, but own it for no one:
+  no discovery. So an item the shop sells is discovered by its first buyer, one made in a private
+  chat by its first owner, the first time it is dropped, listed, crafted, bought or given, and a
   generator the players have owned all season is no news when a turn drops one. Before 0.63.0 a
   purchase and a gift discovered nothing, and a drop could record an item many owned already.
 - **Rarities, classified** (`isSpecialRarity`, `src/rarity.ts`, since 0.63.0): a faction's ladder

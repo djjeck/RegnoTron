@@ -230,6 +230,16 @@ export const CREATIONS_EVENT = `${LOREGAME_PARSER}.creations`;
 export const AMEND_EVENT = `${LOREGAME_PARSER}.amendCreation`;
 
 /**
+ * An item a creation message forwarded to another bot names, added to the catalogue: the node's
+ * `actions.catalogueForwarded`, written to its own log as `FORWARDED_RECORD` and handed to the
+ * reducer as this, live and from the log alike; never published.
+ */
+export const FORWARDED_EVENT = `${LOREGAME_PARSER}.forwarded`;
+
+/** The dated fact of a forwarded creation in the node's own log, read back as `FORWARDED_EVENT`. */
+export const FORWARDED_RECORD = `${LOREGAME_STATE}.forwarded`;
+
+/**
  * A username the state may keep alone, now known to be an id's (game-bots 0.67.0): `{ id,
  * username }`, from the people directory, handed to the reducer by the node, never published. It
  * swaps the username for the id wherever the state keeps it (`relink`). An exception to the player
@@ -265,6 +275,7 @@ export const CONSUMES: readonly string[] = [
   SIGHTINGS_EVENT,
   CREATIONS_EVENT,
   AMEND_EVENT,
+  FORWARDED_EVENT,
   NEUTRAL_EVENT,
   MARKET_EVENT,
   INVESTMENTS_EVENT,
@@ -742,9 +753,19 @@ const shopItemSchema = z.object({
 });
 
 const discoveredVia = z
-  .enum(['drop', 'level-up', 'inventory', 'gift', 'place', 'shop', 'generated', 'recipe'])
+  .enum([
+    'drop',
+    'level-up',
+    'inventory',
+    'gift',
+    'place',
+    'shop',
+    'generated',
+    'recipe',
+    'forwarded',
+  ])
   .describe(
-    'How it was first seen: a turn, a level-up, an inventory, a gift, a place, the shop, a generator, a recipe'
+    'How it was first seen: a turn, a level-up, an inventory, a gift, a place, the shop, a generator, a recipe, a creation message forwarded to another bot'
   );
 const catalogued = z.object({
   rarity: z.string(),
@@ -1991,8 +2012,28 @@ export function catalogueOf(s: LoreState, at: string): LoreState['catalogue'] {
   return found.reduce((c, f) => withCatalogued(c, [f], f.t), {} as LoreState['catalogue']);
 }
 
+const forwardedSchema = z.looseObject({
+  item: z.string().min(1),
+  rarity: z.string().min(1),
+  at: z.string().refine((v) => !Number.isNaN(Date.parse(v))),
+});
+
+/**
+ * An item a forwarded creation names (`FORWARDED_EVENT`): added as `forwarded`, first seen at the
+ * message's original time, with its rarity and no tags, unless the catalogue lists it already. It
+ * is no discovery: it owns the item for no one (§6.6).
+ */
+function withForwarded(state: LoreState, e: BusEvent): LoreState {
+  const f = forwardedSchema.safeParse(e);
+  if (!f.success || ownOf(state.catalogue, f.data.item) !== undefined) return state;
+  const { item, rarity, at } = f.data;
+  const entry: Catalogued = { rarity, tags: [], first: asIso(Date.parse(at)), via: 'forwarded' };
+  return { ...state, catalogue: withKey(state.catalogue, item, entry) };
+}
+
 /** Every item seen in the game, by name (§6). */
 function reduceCatalogue(state: LoreState, e: BusEvent): LoreState {
+  if (e.type === FORWARDED_EVENT) return withForwarded(state, e);
   const found = namedIn(e);
   if (found.length === 0) return state;
   const catalogue = withCatalogued(state.catalogue, found, asIso(e.t));
@@ -4203,7 +4244,7 @@ export function announce(before: LoreState, after: LoreState, e: BusEvent): Anno
     ...announceStats(before, after, e),
     ...announceMarket(before, after, e),
     ...announceShop(before, after),
-    ...announceDiscovered(before, after),
+    ...announceCatalogued(before, after),
     ...announceCreations(before, after, e),
     ...announceDiscoveries(before, after),
   ];
@@ -4368,13 +4409,13 @@ function announceCreations(before: LoreState, after: LoreState, e: BusEvent): An
     .map(([id, c]) => ({ type: 'created', payload: { ...creationView(after, id, c) } }));
 }
 
-/** The items seen for the first time: their name, rarity and tags, and how. */
-function announceDiscovered(before: LoreState, after: LoreState): Announcement[] {
+/** The items new to the catalogue: their name, rarity and tags, and how. */
+function announceCatalogued(before: LoreState, after: LoreState): Announcement[] {
   if (before.catalogue === after.catalogue) return [];
   const found = Object.entries(after.catalogue)
     .filter(([item]) => !Object.hasOwn(before.catalogue, item))
     .map(([item, c]) => ({ item, rarity: c.rarity, tags: c.tags, via: c.via }));
-  return found.length === 0 ? [] : [{ type: 'itemsDiscovered', payload: { items: found } }];
+  return found.length === 0 ? [] : [{ type: 'itemsCatalogued', payload: { items: found } }];
 }
 
 /**

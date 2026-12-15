@@ -56,8 +56,10 @@
  *   `loregame-state.shopChanged` announces a new day's items, or the day's told otherwise, with
  *   those never seen on sale before, live.
  * - **The catalogue** (docs/game-bots.md §6): `state.catalogue()`, every item seen in the game, by
- *   name, its rarity and tags, when and how first seen; `loregame-state.itemsDiscovered` announces
- *   those seen for the first time, live. Seeded, by the migration to 0.39.0, from the state's items.
+ *   name, its rarity and tags, when and how first seen; `actions.catalogueForwarded` adds one a
+ *   creation message forwarded to another bot names, a dated fact of the node's own log (no
+ *   discovery); `loregame-state.itemsCatalogued` announces those new to it, live. Seeded, by the
+ *   migration to 0.39.0, from the state's items.
  * - **The recipes** (docs/game-bots.md §5.14): `state.recipes()` (the game's, each one's level,
  *   what it takes and gives) and `state.recipe({ name, player? })` (one, by a part of its name, with
  *   a player's own: how many items they lack, and which). Added, none known, by the migration to
@@ -213,6 +215,8 @@ import {
   discoveriesView,
   discoveryOf,
   foldReadiness,
+  FORWARDED_EVENT,
+  FORWARDED_RECORD,
   freshness,
   held,
   highWaterOf,
@@ -504,7 +508,7 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     run: (s) => s.shop.seen,
   },
   catalogue: {
-    help: 'Every item seen in the game, by name: its rarity and tags as last told, and when and how it was first seen (drop, level-up, inventory, gift, place, shop, generated)',
+    help: 'Every item seen in the game, by name: its rarity and tags as last told, and when and how it was first seen (drop, level-up, inventory, gift, place, shop, generated, recipe, forwarded)',
     output: z.record(z.string(), z.looseObject({ rarity: z.string(), first: z.string() })),
     run: (s) => s.catalogue,
   },
@@ -910,18 +914,22 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
         .describe(
           "A creation's author amended (#20), or a creation never seen added with its author"
         ),
-      itemsDiscovered: z
+      itemsCatalogued: z
         .object({
           items: z.array(
             z.object({
               item: z.string(),
               rarity: z.string(),
               tags: z.array(z.string()),
-              via: z.string().describe('How: drop, level-up, inventory, gift, place, shop'),
+              via: z
+                .string()
+                .describe(
+                  'How: drop, level-up, inventory, gift, place, shop, generated, recipe, forwarded'
+                ),
             })
           ),
         })
-        .describe('Items seen in the game for the first time'),
+        .describe('Items new to the catalogue'),
     },
     announce,
     migrations: [
@@ -1729,6 +1737,22 @@ const amendOutput = z.union([
   z.object({ ok: z.literal(false), error: z.string() }),
 ]);
 
+/** What `actions.catalogueForwarded` takes: an item a creation message forwarded to a bot names. */
+export const forwardedInput = z.object({
+  item: z.string().min(1).describe("The item's exact name, as the creation message gives it"),
+  rarity: z.string().min(1).describe('Its rarity, as the message tells it'),
+  at: z
+    .string()
+    .refine((v) => !Number.isNaN(Date.parse(v)), 'not a time')
+    .describe("The message's original time (ISO)"),
+});
+export type ForwardedInput = z.infer<typeof forwardedInput>;
+/** What it answers: whether it added the item (not if the catalogue lists it already), or why not. */
+const forwardedOutput = z.union([
+  z.object({ ok: z.literal(true), added: z.boolean() }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
+
 /**
  * What a seed holds: each place's pictures, and each picture's bytes (base64), by id; and each
  * place's requirements as last told in the exports (`as_of`), if any (0.46.0's seeds).
@@ -1901,10 +1925,24 @@ async function create(ctx: PluginContext): Promise<Instance> {
       ...identify(x.entry).map((entry) => ({ entry, at: undefined })),
       x,
     ]) as unknown as LogTail['entries'];
+  /**
+   * The log's entries with the node's own forwarded creations (`FORWARDED_RECORD`), each handed to
+   * the reducer as `FORWARDED_EVENT`, at its place in the log.
+   */
+  const withOwnFacts = (cursor: LogCursor, types: readonly string[] | undefined): LogTail => {
+    const tail = ctx.events.after(
+      cursor,
+      types === undefined ? undefined : { types: [...types, FORWARDED_RECORD] }
+    );
+    const entries = tail.entries.map((x) =>
+      x.entry.type === FORWARDED_RECORD ? { ...x, entry: { ...x.entry, type: FORWARDED_EVENT } } : x
+    ) as LogTail['entries'];
+    return { ...tail, entries };
+  };
   const events = Object.create(ctx.events, {
     after: {
       value: (cursor: LogCursor, options?: { types?: readonly string[] }): LogTail => {
-        const tail = ctx.events.after(cursor, options);
+        const tail = withOwnFacts(cursor, options?.types);
         if (merging === undefined) return { ...tail, entries: identifying(tail.entries) };
         const h = merging;
         merging = undefined;
@@ -2330,6 +2368,21 @@ async function create(ctx: PluginContext): Promise<Instance> {
     return id === undefined ? { ok: false, error: 'no such creation' } : { ok: true, id };
   };
 
+  /**
+   * An item a creation message forwarded to another bot names: written to the node's own log as a
+   * dated fact and handed to the reducer, unless the catalogue lists it already (nothing written).
+   */
+  const catalogueForwarded = (input: unknown): z.infer<typeof forwardedOutput> => {
+    const r = forwardedInput.safeParse(input);
+    if (!r.success) return { ok: false, error: r.error.issues[0]?.message ?? 'not an item' };
+    if (!live) return { ok: false, error: 'not running' };
+    const catalogue = (reads['get']?.({ path: 'catalogue' }) ?? {}) as LoreState['catalogue'];
+    if (Object.hasOwn(catalogue, r.data.item)) return { ok: true, added: false };
+    ctx.record(FORWARDED_RECORD, r.data);
+    deliver?.({ type: FORWARDED_EVENT, t: ctx.clock.now(), ...r.data }, undefined);
+    return { ok: true, added: true };
+  };
+
   const seed = (): void => {
     const kept = ctx.store.read(MEDIA_SEED);
     if (kept === undefined) return;
@@ -2451,7 +2504,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
     interface: {
       ...inner.interface,
       state: { ...inner.interface?.state, media },
-      actions: { ...inner.interface?.actions, amendCreation },
+      actions: { ...inner.interface?.actions, amendCreation, catalogueForwarded },
     },
   };
 }
@@ -2485,6 +2538,11 @@ export const loregameStatePlugin: Plugin = {
           help: "Sets a creation's author (#20): by its id, or its kind and exact name or story text; a creation never seen is added with it. Each change is kept, and no seed or replay overrides it. For an owner's correction, or a proof a consumer checked",
           input: amendInput,
           output: amendOutput,
+        },
+        catalogueForwarded: {
+          help: "Adds an item to the catalogue from a creation message forwarded to another bot: its exact name, its rarity as the message tells it, and the message's original time. Kept as a dated fact of the node's own log, so a rebuild keeps it; an item listed already changes nothing and logs nothing. No discovery: its first owner discovers it",
+          input: forwardedInput,
+          output: forwardedOutput,
         },
       },
     },
