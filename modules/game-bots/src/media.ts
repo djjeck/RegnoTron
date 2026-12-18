@@ -38,7 +38,8 @@ export const MEDIA_EVENT = `${LOREGAME_PARSER}.media`;
  * arrival, a turn's answer (a guardian's, fought), a `/v`; a guardian's creation's confirmation
  * (#31); a player's profile (#31); or the exports (tools/media-seed); an item made usable's (#33):
  * the bot's answer to a `/usa` of it (`use`), or the content its player gave at its creation
- * (`utility`, `/generautilizzo`).
+ * (`utility`, `/generautilizzo`); a guardian's creation message forwarded to another bot, its
+ * photo given by that bot (`forwarded`: a message the account never read, its chat and id empty).
  */
 export const MEDIA_VIA = [
   'creation',
@@ -50,12 +51,13 @@ export const MEDIA_VIA = [
   'profile',
   'use',
   'utility',
+  'forwarded',
 ] as const;
 export type MediaVia = (typeof MEDIA_VIA)[number];
 
 export const mediaSourceSchema = z.object({
-  chat: z.string().describe('The chat of the message it was in'),
-  message: z.string().describe("The message's id"),
+  chat: z.string().describe('The chat of the message it was in; empty for a forwarded one'),
+  message: z.string().describe("The message's id; empty for a forwarded one"),
   via: z.enum(MEDIA_VIA).describe('What the message was'),
   at: z.string().describe('When it was said (ISO)'),
 });

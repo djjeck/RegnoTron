@@ -159,6 +159,7 @@ describe('the loregame-state node', () => {
       'sent',
       'amendCreation',
       'catalogueForwarded',
+      'bestiaryForwarded',
     ]);
     expect(m.config?.parse({})).toEqual({ pin: ['inventory.held', 'owner.as_of'] });
     const run = await bootState(dir);
@@ -4205,6 +4206,152 @@ describe('the guardians and their pictures (#31)', () => {
     const third = await bootState(d, { at: T0 + 6 * 60 * MIN, photos: true });
     expect(third.printed.some((l) => l.includes('0 asked for at the start'))).toBe(true);
     await third.core.stop();
+  });
+
+  it('adds a guardian a forwarded creation names, with its picture, a fact of its log', async () => {
+    const d = path.join(dir, 'guardians-forwarded');
+    const run = await bootState(d, { photos: true });
+    const NINO = 'Nino il Riccio 🦔';
+    const made = '2026-11-05T09:30:00.000Z';
+    const nino = {
+      name: NINO,
+      level: 'L2',
+      at: made,
+      picture: { data: jpeg(11), mime: 'image/jpeg' },
+    };
+    // Gino, made in the group and pictured; Rino fought, its answer no photo.
+    await makeGino(run, jpeg(7));
+    await fought(run, RINO, 6);
+    await run.fetched();
+    expect(guardianMedia(run, RINO)).toMatchObject([{ kind: 'other' }]);
+
+    expect(run.act('bestiaryForwarded', nino)).toEqual({ ok: true, added: true, pictured: true });
+    // Known without a picture: given this one (as JSON carries bytes), its level and times kept.
+    const rino = {
+      name: RINO,
+      level: 'L4',
+      at: made,
+      picture: { data: { $bytes: Buffer.from(jpeg(12)).toString('base64') }, mime: 'image/jpeg' },
+    };
+    expect(run.act('bestiaryForwarded', rino)).toEqual({ ok: true, added: false, pictured: true });
+    await run.settle();
+    // Pictured already, or no picture given: nothing changes, nothing logged.
+    for (const again of [
+      { ...nino, picture: { data: jpeg(13), mime: 'image/jpeg' } },
+      { ...rino, picture: { data: jpeg(14), mime: 'image/jpeg' } },
+      { name: GINO, level: 'L3', at: made, picture: { data: jpeg(15), mime: 'image/jpeg' } },
+      { name: GINO, level: 'L3', at: made },
+    ])
+      expect(run.act('bestiaryForwarded', again)).toEqual({
+        ok: true,
+        added: false,
+        pictured: false,
+      });
+    // Refused, nothing written: no level, no time, no image, bytes not their type.
+    expect(run.act('bestiaryForwarded', { ...nino, name: 'Pino', level: 'tre' })).toEqual({
+      ok: false,
+      error: 'not a level (L<n>)',
+    });
+    expect(run.act('bestiaryForwarded', { ...nino, name: 'Pino', at: 'ieri' })).toEqual({
+      ok: false,
+      error: 'not a time',
+    });
+    const pdf = { data: Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d]), mime: 'application/pdf' };
+    expect(run.act('bestiaryForwarded', { ...nino, name: 'Pino', picture: pdf })).toMatchObject({
+      ok: false,
+    });
+    const png = { data: jpeg(16), mime: 'image/png' };
+    expect(run.act('bestiaryForwarded', { ...nino, name: 'Pino', picture: png })).toMatchObject({
+      ok: false,
+    });
+    await run.settle();
+
+    const source = { chat: '', message: '', via: 'forwarded', at: made };
+    expect(run.read('bestiary', { name: NINO })).toEqual([
+      expect.objectContaining({
+        name: NINO,
+        level: 2,
+        as_of: made,
+        first: made,
+        author: null,
+        confirmation: null,
+        fought: null,
+        picture: {
+          id: mediaIdOf(jpeg(11)),
+          kind: 'image',
+          mime: 'image/jpeg',
+          width: 32,
+          height: 16,
+          source,
+        },
+      }),
+    ]);
+    expect(run.read('bestiary', { name: RINO })).toMatchObject([
+      { level: 6, first: new Date(T0 + MIN).toISOString(), picture: { id: mediaIdOf(jpeg(12)) } },
+    ]);
+    // Its entries by when each was seen: the forwarded message's, earlier, first.
+    expect(guardianMedia(run, RINO)).toMatchObject([{ source }, { kind: 'other' }]);
+    expect(guardianMedia(run, GINO)).toMatchObject([{ id: mediaIdOf(jpeg(7)) }]);
+    expect(run.read('bestiary')).toHaveLength(3);
+    expect(run.read('media', { id: mediaIdOf(jpeg(11)) })).toMatchObject({
+      ok: true,
+      media: { data: jpeg(11), mime: 'image/jpeg' },
+    });
+    // The facts logged: each with its picture's entry, never its bytes.
+    const facts = run.of('loregame-state.guardianForwarded');
+    expect(facts.map((f) => [f['name'], f['level'], f['at'], f['media']])).toEqual([
+      [NINO, 'L2', made, expect.objectContaining({ id: mediaIdOf(jpeg(11)), source })],
+      [RINO, 'L4', made, expect.objectContaining({ id: mediaIdOf(jpeg(12)), source })],
+    ]);
+    expect(facts.every((f) => !('picture' in f))).toBe(true);
+    await run.core.stop();
+    expect(run.act('bestiaryForwarded', { ...nino, name: 'Pino' })).toEqual({
+      ok: false,
+      error: 'not running',
+    });
+
+    // Rebuilt from the log (a history of no event): the facts read back, at their place in it.
+    startAt(d, '2026-10-01T00:00:00.000Z');
+    const again = await bootState(d, { photos: true });
+    await again.settle();
+    expect(again.read('bestiary', { name: NINO })).toMatchObject([
+      { level: 2, first: made, picture: { id: mediaIdOf(jpeg(11)), source } },
+    ]);
+    expect(again.read('bestiary', { name: RINO })).toMatchObject([
+      { level: 6, picture: { id: mediaIdOf(jpeg(12)) } },
+    ]);
+    expect(again.read('media', { id: mediaIdOf(jpeg(12)) })).toMatchObject({
+      ok: true,
+      media: { data: jpeg(12) },
+    });
+    // Known now: nothing written again.
+    expect(again.act('bestiaryForwarded', nino)).toEqual({
+      ok: true,
+      added: false,
+      pictured: false,
+    });
+    expect(again.of('loregame-state.guardianForwarded')).toEqual([]);
+    await again.core.stop();
+  });
+
+  it('refuses a guardian made before the season’s start, and keeps one without a picture', async () => {
+    const d = path.join(dir, 'guardians-forwarded-season');
+    startAt(d, '2026-11-01T00:00:00.000Z');
+    const run = await bootState(d, { group: true });
+    await run.settle();
+    const old = { name: 'Vecchio 🦕', level: 'L9', at: '2026-10-31T23:59:00Z' };
+    expect(run.act('bestiaryForwarded', old)).toEqual({ ok: false, error: 'before the season' });
+    const lamp = { name: 'Lampo ⚡', level: 'L1', at: '2026-11-02T08:00:00Z' };
+    expect(run.act('bestiaryForwarded', lamp)).toEqual({ ok: true, added: true, pictured: false });
+    await run.settle();
+    expect(run.read('bestiary')).toMatchObject([
+      { name: 'Lampo ⚡', level: 1, first: '2026-11-02T08:00:00.000Z', picture: null, media: [] },
+    ]);
+    expect(run.of('loregame-state.guardianForwarded')).toEqual([
+      expect.objectContaining({ ...lamp, t: run.clock.now() }),
+    ]);
+    expect(run.act('bestiaryForwarded', lamp)).toEqual({ ok: true, added: false, pictured: false });
+    await run.core.stop();
   });
 });
 

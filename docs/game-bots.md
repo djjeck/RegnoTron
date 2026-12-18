@@ -1364,8 +1364,8 @@ It is a floor, not the truth, while the turns are all it reads:
   in the shop, 3 in a recipe, 1 in a level-up; 8 of them generators. A state that started after the
   reset holds no item of before it.
 - **The pictures** (§6.2): each place's and each guardian's, kept once, at its first sight.
-- **The guardians** (§6.7): each one seen made or fought this season, with its level, its pictures,
-  and its author (its creation's).
+- **The guardians** (§6.7): each one seen made or fought this season, or whose creation was
+  forwarded to another bot, with its level, its pictures, and its author (its creation's).
 - **Who created what** (§6.4): each thing a generator made this season, by its outcome's message,
   with its author, amendable.
 - **Rebuilt from the exports** (§6.5): a history of every parser event the exports hold, taken at
@@ -1573,10 +1573,11 @@ state, not Telegram:
   kind of media, its source alone), or `unknown` (not fetched: no `photo` edge, or the fetch failed;
   tried again as above, one entry however many tries); `via` `creation`, `arrival`, `v`, `export` (a
   seed), `turn` (a guardian's, fought), `confirmation` (a guardian's, made), `profile` (a player's),
-  `use` (an item's `/usa` answer) or `utility` (an item's creation's content). Without the edge, a
-  place's or a guardian's first sight's source is kept, no bytes (a player's profile seen is in
-  their record, §6.1). A picture that changes is a new entry, the old kept; the same picture seen
-  again is one.
+  `use` (an item's `/usa` answer), `utility` (an item's creation's content) or `forwarded` (a
+  guardian's creation message forwarded to another bot, its photo given by
+  `actions.bestiaryForwarded`, its `chat` and `message` empty, §6.7). Without the edge, a place's or
+  a guardian's first sight's source is kept, no bytes (a player's profile seen is in their record,
+  §6.1). A picture that changes is a new entry, the old kept; the same picture seen again is one.
 - **The bytes** are the state node's files (D149), `sha256-<hex>`, one per picture whatever the
   places showing it; never in `state.json`. `state.media({ id })` answers them as the core's
   `MediaResult` (D153), `{ ok: true, media: { data, mime, width?, height? } | null }` or
@@ -1769,8 +1770,9 @@ that reads more reaches the past too.
   profile both read is given the log's.
 - **Nothing is announced** of the rebuild but one `loregame-state.changed`, the catch-up's: history,
   not news (MegaBotTron1999's D83).
-- **The node's own facts** in its log, the forwarded creations (§6, `loregame-state.forwarded`), are
-  read with the log's events, each at its place in it: a rebuild keeps them as the live state did.
+- **The node's own facts** in its log, the forwarded creations (an item's, §6,
+  `loregame-state.forwarded`; a guardian's, §6.7, `loregame-state.guardianForwarded`), are read with
+  the log's events, each at its place in it: a rebuild keeps them as the live state did.
 - **The same exports give the same state:** a rebuild is a function of the history, the log and the
   amendments. A history that does not fit (another format) is left in the store, logged, and the
   state is as it was. To undo one, put `state-before-history` back as `state` with the instance
@@ -1833,9 +1835,9 @@ its creation spoils the wait for it to drop; at its discovery, it is in the game
 
 ### 6.7 The guardians
 
-Since game-bots 0.68.0 (#31), the state keeps **each guardian seen this season** (`bestiary`,
-`src/bestiary.ts`), by its exact name, emoji and all, so that a consumer can show the game's
-characters with their pictures and their authors.
+The state keeps **each guardian seen this season** (`bestiary`, `src/bestiary.ts`), and each one
+whose creation message was forwarded to another bot, by its exact name, emoji and all, so that a
+consumer can show the game's characters with their pictures and their authors.
 
 - **Seen** when a generator makes it (`loregame.generated` of kind `guardian`: its level, `L<n>`,
   and its confirmation's message, a photo of it with the picture its player gave, §5.13) and when
@@ -1850,16 +1852,37 @@ characters with their pictures and their authors.
   fetched again. Without the `photo` edge, where it was first seen is kept, no bytes. Since 0.69.1
   (#32), a failed fetch is tried again, bounded, and each start asks once for the picture of every
   guardian still without one, from its confirmation, else its latest fight (§6.2).
+- **A forwarded creation:** a player can make a guardian in their private chat with @LoreGameBot,
+  which the state never sees, then forward the bot's creation message, a photo of the guardian, to
+  another bot (a consumer's attribution flow).
+  `actions.bestiaryForwarded({ name, level, at, picture? })` tells the state of it: its exact name,
+  emoji and all; its level, `L<n>`; the message's original time (ISO); and the message's photo, the
+  core's `Media` (`{ data, mime, width?, height? }`, an image; as JSON, `data` is
+  `{ "$bytes": "<base64>" }`). A guardian the bestiary lacks is added: its level, `first` and
+  `as_of` that time, no `confirmation` nor `fought`, and the picture, if given. One it knows keeps
+  its level, `first` and `as_of` (its level set if none was told), and is given the picture if it
+  has none (no image: none kept, or only an `unknown` or an `other` entry); one pictured already is
+  left as it is. The picture is kept as a fetched one is (§6.2): its bytes in the files, its entry
+  `via: forwarded`, its `chat` and `message` empty (a message the account never read), `at` the
+  message's time; it is then the guardian's `picture`, and no fetch is made for it. It answers
+  `{ ok: true, added, pictured }`: whether it added the guardian, and whether it kept the picture as
+  its. It is a dated fact of the node's own event log (`loregame-state.guardianForwarded`: the name,
+  level and time, and the picture's entry, never its bytes), read back with the parser's events by
+  the catch-up, so a rebuild from the log and the exports (§6.5) keeps it. One that changes nothing
+  logs nothing (`{ ok: true, added: false, pictured: false }`), so a caller may replay all it knows;
+  an invalid input is refused (`{ ok: false, error }`), nothing written. It names no author: the
+  guardian's is its creation's.
 - **Its author** is its creation's (§6.4), joined when read: the season's earliest guardian of its
   name, amendable there. One no creation names (made in a private chat the account does not read, or
-  before the record) has none.
-- **The season** bounds it, as the creations: a sighting before `season.since` is not kept, and a
+  before the record) has none, a forwarded one included.
+- **The season** bounds it, as the creations: a sighting before `season.since` is not kept, nor is a
+  forwarded creation made before it (refused, `{ ok: false, error: 'before the season' }`), and a
   new start (a rebuild's) drops those seen only before it.
-- **Read:** `state.bestiary({ name?, author? })`, the earliest first, each guardian known (seen, or
-  only created): `name`, `level`, `as_of`, `first`, `author` (a reference, §6.3; none if not known),
-  `creation` (its creation's id), `picture` (its latest image, whose bytes `state.media({ id })`
-  gives; none if none kept), `media`, `confirmation` and `fought`; `name` one by its exact name,
-  `author` those a player made (their username in any case, or id).
+- **Read:** `state.bestiary({ name?, author? })`, the earliest first, each guardian known (seen,
+  forwarded, or only created): `name`, `level`, `as_of`, `first`, `author` (a reference, §6.3; none
+  if not known), `creation` (its creation's id), `picture` (its latest image, whose bytes
+  `state.media({ id })` gives; none if none kept), `media`, `confirmation` and `fought`; `name` one
+  by its exact name, `author` those a player made (their username in any case, or id).
 - **The migration to 0.68.0** adds it empty and leaves a mark in the node's store
   (`bestiary-backfill`): the next start reads the event log once (the start's read the shell allows)
   for the fights and the guardians made in it, and hands them to the reducer as history. A guardian

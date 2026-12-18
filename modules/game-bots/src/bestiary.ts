@@ -8,6 +8,9 @@
  *   level, `L<n>`, and its confirmation's message, a photo of it with the picture its player gave)
  *   and when a turn fights it (`loregame.playerTurn` with a fight: the enemy the fight line names,
  *   its level, and the bot's answer, whose photo is the enemy's, not the story's [M], §5).
+ * - **A forwarded creation** (`withForwardedGuardian`): a guardian made in a private chat the
+ *   account never reads, whose creation message was forwarded to another bot, with its level and
+ *   that message's photo, the state's `actions.bestiaryForwarded`.
  * - **Names are exact,** emoji and all, as the creations' are: the enemy a fight names is the
  *   guardian its outcome named [M: every enemy fought since 18 Nov 2026 whose creation the state
  *   knew, 15 of 15, by the same name and level].
@@ -182,6 +185,48 @@ export function withGuardianMedia(b: Bestiary, name: string, entry: MediaEntry):
   const media = withMedia(g.media, entry);
   if (media.length === g.media.length && own(b, name) !== undefined) return b;
   return withGuardian(b, name, { ...g, media });
+}
+
+/** A guardian a creation message forwarded to another bot names: its level, and its picture. */
+export interface ForwardedGuardian {
+  name: string;
+  level: number;
+  /** The message's original time (ISO). */
+  at: string;
+  /** Its photo, its bytes in the files: its entry (src/media.ts). */
+  media?: MediaEntry | undefined;
+}
+
+/** A forwarded guardian, as the reducer's event carries it. */
+const forwardedEvent = z.looseObject({
+  name: z.string().min(1),
+  level: z.string().regex(/^L\d+$/u),
+  at: z.string().refine((v) => !Number.isNaN(Date.parse(v))),
+  media: mediaEntrySchema.optional(),
+});
+
+/** The forwarded guardian an event tells of, if it is one. */
+export function forwardedGuardianOf(e: BusEvent): ForwardedGuardian | undefined {
+  const f = forwardedEvent.safeParse(e);
+  if (!f.success) return undefined;
+  const { name, level, at, media } = f.data;
+  const told = { name, level: Number(level.slice(1)), at: new Date(ms(at)).toISOString() };
+  return media === undefined ? told : { ...told, media };
+}
+
+/**
+ * The bestiary with a guardian a forwarded creation names: one it lacks added, its level, `first`
+ * and `as_of` the message's time, its picture if given; one it knows keeps its level, `first` and
+ * `as_of` (its level set, if none was told), and is given the picture if it has none. The same
+ * again changes nothing (the section is the same object).
+ */
+export function withForwardedGuardian(b: Bestiary, f: ForwardedGuardian): Bestiary {
+  const was = own(b, f.name);
+  let next: Guardian = was ?? { ...fresh(f.at), level: f.level };
+  if (next.level === null) next = { ...next, level: f.level, as_of: f.at };
+  if (f.media !== undefined && pictureOf(next) === null)
+    next = { ...next, media: withMedia(next.media, f.media) };
+  return next === was ? b : withGuardian(b, f.name, next);
 }
 
 /**

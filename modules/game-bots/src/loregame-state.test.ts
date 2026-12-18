@@ -16,6 +16,7 @@ import {
   foldReadiness,
   FORWARDED_EVENT,
   freshness,
+  GUARDIAN_FORWARDED_EVENT,
   held,
   type Holding,
   IDENTIFIED_EVENT,
@@ -87,6 +88,7 @@ describe('the loregame state', () => {
       'loregame.creations',
       'loregame.amendCreation',
       'loregame.forwarded',
+      'loregame.guardianForwarded',
       'loregame.neutral',
       'loregame.market',
       'loregame.investments',
@@ -2527,6 +2529,35 @@ describe('the guardians (#31)', () => {
     const later = { type: SEASON_EVENT, t: T, since: iso(T + 2 * MIN) } as BusEvent;
     expect(reduce(s, later).bestiary).toEqual({});
     expect(reduce(s, { ...later, since: null }).bestiary).toBe(s.bestiary);
+  });
+
+  it('takes one a forwarded creation names, by its message’s time, none before the season', () => {
+    const since = { type: SEASON_EVENT, t: T, since: iso(T) } as BusEvent;
+    const s0 = reduce(initialState(), since);
+    const forwarded = (at: number, o: Record<string, unknown> = {}): BusEvent =>
+      ({
+        type: GUARDIAN_FORWARDED_EVENT,
+        t: T + 60 * MIN,
+        name: 'Nino 🦔',
+        level: 'L2',
+        at: iso(at),
+        ...o,
+      }) as unknown as BusEvent;
+    const s = reduce(s0, forwarded(T + MIN));
+    expect(stateSchema.safeParse(s).success).toBe(true);
+    expect(s.bestiary['Nino 🦔']).toEqual({
+      level: 2,
+      as_of: iso(T + MIN),
+      first: iso(T + MIN),
+      confirmation: null,
+      fought: null,
+      media: [],
+    });
+    // No creation names it: no author.
+    expect(bestiaryOf(s)).toMatchObject([{ name: 'Nino 🦔', author: null, picture: null }]);
+    expect(reduce(s, forwarded(T + 2 * MIN))).toBe(s);
+    expect(reduce(s0, forwarded(T - MIN))).toBe(s0);
+    expect(reduce(s0, forwarded(T, { level: 'due' }))).toBe(s0);
   });
 });
 

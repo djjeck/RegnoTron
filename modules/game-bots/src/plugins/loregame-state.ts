@@ -89,9 +89,11 @@
  * - **The guardians** (#31, docs/game-bots.md §6.7, src/bestiary.ts): `bestiary`, each guardian
  *   seen made or fought this season, by its exact name: its level, where it was seen, its pictures
  *   (fetched once, from its confirmation, else a turn that fought it). `state.bestiary({ name?,
- *   author? })` reads them, each with its author (its creation's) and latest picture. Added, empty,
- *   by the migration to 0.68.0, which leaves `bestiary-backfill`: the next start reads the log
- *   once for them. Each start asks again for the pictures they lack (#32).
+ *   author? })` reads them, each with its author (its creation's) and latest picture.
+ *   `actions.bestiaryForwarded` adds one a creation message forwarded to another bot names, or
+ *   gives one known its picture, from that message's photo, a dated fact of the node's own log.
+ *   Added, empty, by the migration to 0.68.0, which leaves `bestiary-backfill`: the next start
+ *   reads the log once for them. Each start asks again for the pictures they lack (#32).
  * - **Profile pictures** (#31, docs/game-bots.md §6.1, src/profile-picture.ts): each player's
  *   `picture`, as the profiles the account reads show it (a profile is a photo, its picture the
  *   player's): fetched through `photo` at each profile heard live that carries one, or none as of a
@@ -157,6 +159,7 @@ import {
   type Instance,
   type LogCursor,
   type LogTail,
+  mediaField,
   type MediaResult,
   mediaResultSchema,
   type PeopleReader,
@@ -178,6 +181,7 @@ import {
   type Bestiary,
   BESTIARY_EVENT,
   BESTIARY_TYPES,
+  pictureOf,
   pictureSourceOf,
   sightingsInLog,
 } from '#src/bestiary.ts';
@@ -218,6 +222,8 @@ import {
   FORWARDED_EVENT,
   FORWARDED_RECORD,
   freshness,
+  GUARDIAN_FORWARDED_EVENT,
+  GUARDIAN_FORWARDED_RECORD,
   held,
   highWaterOf,
   holdersOf,
@@ -1754,6 +1760,44 @@ const forwardedOutput = z.union([
 ]);
 
 /**
+ * What `actions.bestiaryForwarded` takes: a guardian a creation message forwarded to a bot names,
+ * and that message's photo, the core's `Media` (D153): its bytes and type, an image.
+ */
+export const guardianForwardedInput = z.object({
+  name: z
+    .string()
+    .min(1)
+    .describe("The guardian's exact name, emoji and all, as the creation message gives it"),
+  level: z
+    .string()
+    .regex(/^L\d+$/u, 'not a level (L<n>)')
+    .describe('Its level, L<n>, as the message tells it'),
+  at: z
+    .string()
+    .refine((v) => !Number.isNaN(Date.parse(v)), 'not a time')
+    .describe("The message's original time (ISO)"),
+  picture: mediaField({ kinds: ['image'] })
+    .describe("The message's photo, the guardian's picture: its bytes and type")
+    .optional(),
+});
+export type GuardianForwardedInput = z.infer<typeof guardianForwardedInput>;
+/**
+ * What it answers: whether it added the guardian (not if the bestiary knows it already), and
+ * whether it kept the picture as the guardian's (not if it has one already, or none was given);
+ * or why not.
+ */
+const guardianForwardedOutput = z.union([
+  z.object({ ok: z.literal(true), added: z.boolean(), pictured: z.boolean() }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
+
+/** The node's own facts in its log, by their record's type: the reducer's event each is read as. */
+const OWN_FACTS: Readonly<Record<string, string>> = {
+  [FORWARDED_RECORD]: FORWARDED_EVENT,
+  [GUARDIAN_FORWARDED_RECORD]: GUARDIAN_FORWARDED_EVENT,
+};
+
+/**
  * What a seed holds: each place's pictures, and each picture's bytes (base64), by id; and each
  * place's requirements as last told in the exports (`as_of`), if any (0.46.0's seeds).
  */
@@ -1926,17 +1970,19 @@ async function create(ctx: PluginContext): Promise<Instance> {
       x,
     ]) as unknown as LogTail['entries'];
   /**
-   * The log's entries with the node's own forwarded creations (`FORWARDED_RECORD`), each handed to
-   * the reducer as `FORWARDED_EVENT`, at its place in the log.
+   * The log's entries with the node's own facts, the forwarded creations: an item's
+   * (`FORWARDED_RECORD`) handed to the reducer as `FORWARDED_EVENT`, a guardian's
+   * (`GUARDIAN_FORWARDED_RECORD`) as `GUARDIAN_FORWARDED_EVENT`, each at its place in the log.
    */
   const withOwnFacts = (cursor: LogCursor, types: readonly string[] | undefined): LogTail => {
     const tail = ctx.events.after(
       cursor,
-      types === undefined ? undefined : { types: [...types, FORWARDED_RECORD] }
+      types === undefined ? undefined : { types: [...types, ...Object.keys(OWN_FACTS)] }
     );
-    const entries = tail.entries.map((x) =>
-      x.entry.type === FORWARDED_RECORD ? { ...x, entry: { ...x.entry, type: FORWARDED_EVENT } } : x
-    ) as LogTail['entries'];
+    const entries = tail.entries.map((x) => {
+      const type = Object.hasOwn(OWN_FACTS, x.entry.type) ? OWN_FACTS[x.entry.type] : undefined;
+      return type === undefined ? x : { ...x, entry: { ...x.entry, type } };
+    }) as LogTail['entries'];
     return { ...tail, entries };
   };
   const events = Object.create(ctx.events, {
@@ -2383,6 +2429,64 @@ async function create(ctx: PluginContext): Promise<Instance> {
     return { ok: true, added: true };
   };
 
+  /**
+   * A guardian a creation message forwarded to another bot names, with that message's photo:
+   * written to the node's own log as a dated fact and handed to the reducer, unless it changes
+   * nothing (nothing written): one the bestiary knows, with a level, and a picture already or none
+   * given. The picture's bytes are kept in the files first, its entry in the fact. One made before
+   * the season's start is refused, as the bestiary keeps none.
+   */
+  const bestiaryForwarded = (input: unknown): z.infer<typeof guardianForwardedOutput> => {
+    const r = guardianForwardedInput.safeParse(input);
+    if (!r.success) return { ok: false, error: r.error.issues[0]?.message ?? 'not a guardian' };
+    if (!live) return { ok: false, error: 'not running' };
+    const { name, picture } = r.data;
+    const at = new Date(Date.parse(r.data.at)).toISOString();
+    const season = reads['get']?.({ path: 'season' }) as LoreState['season'] | undefined;
+    const since = season?.since ?? null;
+    if (since !== null && Date.parse(at) < Date.parse(since))
+      return { ok: false, error: 'before the season' };
+    const kept = bestiary();
+    const was = Object.hasOwn(kept, name) ? kept[name] : undefined;
+    const given =
+      picture !== undefined && (was === undefined || pictureOf(was) === null) ? picture : undefined;
+    if (was !== undefined && was.level !== null && given === undefined)
+      return { ok: true, added: false, pictured: false };
+    let media: MediaEntry | undefined;
+    if (given !== undefined) {
+      const { data, mime } = given;
+      const id = mediaIdOf(data);
+      const file = mediaFileOf(id) as string;
+      try {
+        if (ctx.store.files.info(file) === undefined)
+          ctx.store.files.write(file, data, { type: mime });
+      } catch (e) {
+        ctx.log.warn(`the picture of guardian ${name}, forwarded: not kept: ${message(e)}`);
+        return { ok: false, error: `its picture not kept: ${message(e)}` };
+      }
+      const size = imageSize(data);
+      const width = given.width ?? size?.width;
+      const height = given.height ?? size?.height;
+      media = {
+        id,
+        kind: 'image',
+        mime,
+        ...(width === undefined ? {} : { width }),
+        ...(height === undefined ? {} : { height }),
+        source: { chat: '', message: '', via: 'forwarded', at },
+      };
+    }
+    const fact = {
+      name,
+      level: r.data.level,
+      at: r.data.at,
+      ...(media === undefined ? {} : { media }),
+    };
+    ctx.record(GUARDIAN_FORWARDED_RECORD, fact);
+    deliver?.({ type: GUARDIAN_FORWARDED_EVENT, t: ctx.clock.now(), ...fact }, undefined);
+    return { ok: true, added: was === undefined, pictured: given !== undefined };
+  };
+
   const seed = (): void => {
     const kept = ctx.store.read(MEDIA_SEED);
     if (kept === undefined) return;
@@ -2504,7 +2608,12 @@ async function create(ctx: PluginContext): Promise<Instance> {
     interface: {
       ...inner.interface,
       state: { ...inner.interface?.state, media },
-      actions: { ...inner.interface?.actions, amendCreation, catalogueForwarded },
+      actions: {
+        ...inner.interface?.actions,
+        amendCreation,
+        catalogueForwarded,
+        bestiaryForwarded,
+      },
     },
   };
 }
@@ -2543,6 +2652,11 @@ export const loregameStatePlugin: Plugin = {
           help: "Adds an item to the catalogue from a creation message forwarded to another bot: its exact name, its rarity as the message tells it, and the message's original time. Kept as a dated fact of the node's own log, so a rebuild keeps it; an item listed already changes nothing and logs nothing. No discovery: its first owner discovers it",
           input: forwardedInput,
           output: forwardedOutput,
+        },
+        bestiaryForwarded: {
+          help: "Adds a guardian to the bestiary from a creation message forwarded to another bot: its exact name, its level (L<n>), the message's original time, and the message's photo, its picture, if given. One the bestiary lacks is added (first and as_of that time); one it knows keeps its level and times, and is given the picture if it has none. Kept as a dated fact of the node's own log, so a rebuild keeps it; one that changes nothing logs nothing. One made before the season's start is refused. Its author stays its creation's",
+          input: guardianForwardedInput,
+          output: guardianForwardedOutput,
         },
       },
     },

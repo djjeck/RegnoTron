@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type Bestiary,
   bestiarySince,
+  forwardedGuardianOf,
   type Guardian,
   guardianSightingOf,
   guardiansOf,
@@ -11,6 +12,7 @@ import {
   pictureSourceOf,
   type Sighting,
   sightingsInLog,
+  withForwardedGuardian,
   withGuardianMedia,
   withSighting,
 } from './bestiary.ts';
@@ -272,5 +274,66 @@ describe('the guardians, as read', () => {
       )
     ).toEqual(['Lia 🦎']);
     expect(guardiansOf(b, [gino, lia], { authored: [] })).toEqual([]);
+  });
+});
+
+describe('a guardian a forwarded creation names', () => {
+  /** Its photo's entry, as the state keeps one given with it. */
+  const given = (n: number, at: number): MediaEntry => ({
+    ...image(n, at, 'forwarded'),
+    source: { chat: '', message: '', via: 'forwarded', at: iso(at) },
+  });
+  const forwarded = (o: Record<string, unknown>): BusEvent =>
+    ({ type: 'loregame.guardianForwarded', t: T, ...o }) as unknown as BusEvent;
+
+  it('is read from its event: its level a number, its time ISO; none if not one', () => {
+    expect(forwardedGuardianOf(forwarded({ name: GINO, level: 'L3', at: '2026-11-20' }))).toEqual({
+      name: GINO,
+      level: 3,
+      at: '2026-11-20T00:00:00.000Z',
+    });
+    const media = given(1, T);
+    expect(forwardedGuardianOf(forwarded({ name: GINO, level: 'L12', at: iso(T), media }))).toEqual(
+      { name: GINO, level: 12, at: iso(T), media }
+    );
+    for (const bad of [
+      { name: '', level: 'L3', at: iso(T) },
+      { name: GINO, level: '3', at: iso(T) },
+      { name: GINO, level: 'L3', at: 'ieri' },
+    ])
+      expect(forwardedGuardianOf(forwarded(bad))).toBeUndefined();
+  });
+
+  it('is added if new; a known one keeps its level and times, and is given a picture it lacks', () => {
+    const one = given(1, T - 60 * MIN);
+    let b = withForwardedGuardian({}, { name: GINO, level: 3, at: iso(T - 60 * MIN), media: one });
+    expect(b[GINO]).toEqual({
+      level: 3,
+      as_of: iso(T - 60 * MIN),
+      first: iso(T - 60 * MIN),
+      confirmation: null,
+      fought: null,
+      media: [one],
+    });
+    // Pictured already: the same section, whatever picture or level it is told.
+    expect(withForwardedGuardian(b, { name: GINO, level: 5, at: iso(T), media: given(2, T) })).toBe(
+      b
+    );
+    // Fought, its picture not fetched: its level and times stay, the picture given is its.
+    b = withSighting({}, seen(fought('Rino 🦏', 6, T)));
+    b = withGuardianMedia(b, 'Rino 🦏', { ...image(9, T), id: null, kind: 'unknown' });
+    const two = given(2, T - 10 * MIN);
+    const rino = { name: 'Rino 🦏', level: 4, at: iso(T - 10 * MIN) };
+    expect(withForwardedGuardian(b, rino)).toBe(b);
+    b = withForwardedGuardian(b, { ...rino, media: two });
+    expect(b['Rino 🦏']).toMatchObject({ level: 6, as_of: iso(T), first: iso(T) });
+    expect(pictureOf(of(b, 'Rino 🦏'))).toEqual(two);
+    // Known with no level told: given this one, as of the message's time.
+    const unknown = withGuardianMedia({}, GINO, { ...image(9, T), id: null, kind: 'unknown' });
+    const levelled = withForwardedGuardian(unknown, { name: GINO, level: 3, at: iso(T - MIN) });
+    expect(levelled[GINO]).toMatchObject({ level: 3, as_of: iso(T - MIN), first: iso(T) });
+    // Named by players: an own property whatever the name.
+    const proto = withForwardedGuardian({}, { name: '__proto__', level: 1, at: iso(T) });
+    expect(Object.hasOwn(proto, '__proto__')).toBe(true);
   });
 });

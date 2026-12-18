@@ -73,9 +73,11 @@ import {
   bestiaryEventSchema,
   bestiarySchema,
   bestiarySince,
+  forwardedGuardianOf,
   guardianSightingOf,
   guardiansOf,
   type GuardianView,
+  withForwardedGuardian,
   withGuardianMedia,
   withSighting,
 } from '#src/bestiary.ts';
@@ -240,6 +242,21 @@ export const FORWARDED_EVENT = `${LOREGAME_PARSER}.forwarded`;
 export const FORWARDED_RECORD = `${LOREGAME_STATE}.forwarded`;
 
 /**
+ * A guardian a creation message forwarded to another bot names, added to the bestiary or given its
+ * picture: the node's `actions.bestiaryForwarded`, written to its own log as
+ * `GUARDIAN_FORWARDED_RECORD` and handed to the reducer as this, live and from the log alike; never
+ * published.
+ */
+export const GUARDIAN_FORWARDED_EVENT = `${LOREGAME_PARSER}.guardianForwarded`;
+
+/**
+ * The dated fact of a forwarded guardian in the node's own log, read back as
+ * `GUARDIAN_FORWARDED_EVENT`: its name, level and time, and its picture's entry (its bytes in the
+ * files), if it was given one.
+ */
+export const GUARDIAN_FORWARDED_RECORD = `${LOREGAME_STATE}.guardianForwarded`;
+
+/**
  * A username the state may keep alone, now known to be an id's (game-bots 0.67.0): `{ id,
  * username }`, from the people directory, handed to the reducer by the node, never published. It
  * swaps the username for the id wherever the state keeps it (`relink`). An exception to the player
@@ -276,6 +293,7 @@ export const CONSUMES: readonly string[] = [
   CREATIONS_EVENT,
   AMEND_EVENT,
   FORWARDED_EVENT,
+  GUARDIAN_FORWARDED_EVENT,
   NEUTRAL_EVENT,
   MARKET_EVENT,
   INVESTMENTS_EVENT,
@@ -2141,8 +2159,9 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
 
 /**
  * The guardians (#31, src/bestiary.ts): each made (a generator's outcome) or fought (any player's
- * turn), live or replayed; those a backfill found in the log. Before the season's start, none; a
- * new start drops those seen only before it.
+ * turn), live or replayed; those a backfill found in the log; one a creation message forwarded to
+ * another bot names, by the message's time. Before the season's start, none; a new start drops
+ * those seen only before it.
  */
 function reduceBestiary(state: LoreState, e: BusEvent): LoreState {
   const since = state.season.since;
@@ -2151,6 +2170,12 @@ function reduceBestiary(state: LoreState, e: BusEvent): LoreState {
     bestiary === state.bestiary ? state : { ...state, bestiary };
   if (e.type === SEASON_EVENT)
     return keep(bestiarySince(state.bestiary, typeof e['since'] === 'string' ? e['since'] : null));
+  if (e.type === GUARDIAN_FORWARDED_EVENT) {
+    const f = forwardedGuardianOf(e);
+    return f === undefined || !inSeason(f.at)
+      ? state
+      : keep(withForwardedGuardian(state.bestiary, f));
+  }
   if (e.type === BESTIARY_EVENT) {
     const r = bestiaryEventSchema.safeParse(e);
     if (!r.success) return state;
