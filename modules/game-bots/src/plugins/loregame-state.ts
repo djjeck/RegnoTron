@@ -56,10 +56,10 @@
  *   `loregame-state.shopChanged` announces a new day's items, or the day's told otherwise, with
  *   those never seen on sale before, live.
  * - **The catalogue** (docs/game-bots.md §6): `state.catalogue()`, every item seen in the game, by
- *   name, its rarity and tags, when and how first seen; `actions.catalogueForwarded` adds one a
- *   creation message forwarded to another bot names, a dated fact of the node's own log (no
- *   discovery); `loregame-state.itemsCatalogued` announces those new to it, live. Seeded, by the
- *   migration to 0.39.0, from the state's items.
+ *   name, its rarity and tags, when and how first seen, and when the game itself first saw it
+ *   (`seen`); `actions.catalogueForwarded` adds one a creation message forwarded to another bot
+ *   names, a dated fact of the node's own log (no discovery), not seen by the game until a later
+ *   sighting; `loregame-state.itemsCatalogued` announces those new to it, live.
  * - **The recipes** (docs/game-bots.md §5.14): `state.recipes()` (the game's, each one's level,
  *   what it takes and gives) and `state.recipe({ name, player? })` (one, by a part of its name, with
  *   a player's own: how many items they lack, and which). Added, none known, by the migration to
@@ -212,6 +212,7 @@ import {
   banOf,
   bestiaryOf,
   catalogueOf,
+  catalogueSeen,
   CONSUMES,
   creationOf,
   CREATIONS_EVENT,
@@ -514,8 +515,11 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     run: (s) => s.shop.seen,
   },
   catalogue: {
-    help: 'Every item seen in the game, by name: its rarity and tags as last told, and when and how it was first seen (drop, level-up, inventory, gift, place, shop, generated, recipe, forwarded)',
-    output: z.record(z.string(), z.looseObject({ rarity: z.string(), first: z.string() })),
+    help: 'Every item seen in the game, by name: its rarity and tags as last told, when and how it was first seen (drop, level-up, inventory, gift, place, shop, generated, recipe, forwarded), and when the game itself first saw it (seen: by any sighting but a forwarded creation; null for a forwarded one not seen since)',
+    output: z.record(
+      z.string(),
+      z.looseObject({ rarity: z.string(), first: z.string(), seen: z.string().nullable() })
+    ),
     run: (s) => s.catalogue,
   },
   recipes: {
@@ -932,6 +936,10 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
                 .describe(
                   'How: drop, level-up, inventory, gift, place, shop, generated, recipe, forwarded'
                 ),
+              seen: z
+                .string()
+                .nullable()
+                .describe('When the game itself saw it: none for a forwarded one'),
             })
           ),
         })
@@ -1639,6 +1647,21 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
           ...kept,
           state: { ...kept.state, item_pictures: kept.state['item_pictures'] ?? {} },
         });
+      },
+      // 0.75.0 keeps when the game itself first saw each catalogued item (`seen`): an entry kept
+      // without it is given it from what the state holds (`catalogueSeen`), its `first` unless
+      // forwarded; a forwarded one, the earliest time the state names it elsewhere, else none. A
+      // migration, not a rebuild (a new `reducerVersion`): the log alone would lose what the
+      // exports' history gave. The state kept before a rebuild is given it as the state is.
+      (store: Store) => {
+        for (const doc of [STATE_DOC, BEFORE_HISTORY]) {
+          const kept = store.read<{ state?: Partial<LoreState> }>(doc);
+          if (kept?.state?.catalogue === undefined) continue;
+          store.write(doc, {
+            ...kept,
+            state: { ...kept.state, catalogue: catalogueSeen(kept.state) },
+          });
+        }
       },
     ],
     queries: resolving(QUERIES, people),
@@ -2649,7 +2672,7 @@ export const loregameStatePlugin: Plugin = {
           output: amendOutput,
         },
         catalogueForwarded: {
-          help: "Adds an item to the catalogue from a creation message forwarded to another bot: its exact name, its rarity as the message tells it, and the message's original time. Kept as a dated fact of the node's own log, so a rebuild keeps it; an item listed already changes nothing and logs nothing. No discovery: its first owner discovers it",
+          help: "Adds an item to the catalogue from a creation message forwarded to another bot: its exact name, its rarity as the message tells it, and the message's original time. Kept as a dated fact of the node's own log, so a rebuild keeps it; an item listed already changes nothing and logs nothing. No discovery: its first owner discovers it; and not seen by the game (seen null) until a later sighting",
           input: forwardedInput,
           output: forwardedOutput,
         },

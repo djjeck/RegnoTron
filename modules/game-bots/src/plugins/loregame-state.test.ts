@@ -622,7 +622,7 @@ describe("the bot's health, kept by 0.50.0", () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.50.1's migration (and those after it), which run again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 14 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 15 }));
     const migrated = await bootState(dir2);
     expect(migrated.read('health')).toMatchObject({
       state: 'up',
@@ -2341,7 +2341,7 @@ describe("a sighting before the season's start (#25)", () => {
     };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 8 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 9 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B3: { first: iso(T0 + 2 * H), last: iso(T0 + 2 * H) },
@@ -2368,7 +2368,7 @@ describe('the steps seen, kept by 0.57 by when last (#19)', () => {
     kept.state.players.bob.steps_seen = { B1: when };
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 11 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 12 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'players.bob.steps_seen' })).toEqual({
       B1: { first: when, last: when },
@@ -2399,7 +2399,7 @@ describe('people, kept by 0.66 by both an id and a username (#17)', () => {
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
     // Back before 0.67.0's migration, which runs again.
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
     const migrated = await bootState(dir2, { group: true, ids: true });
     expect(migrated.read('get', { path: 'owner.player' })).toEqual({ id: OWNER_ID });
     expect(migrated.read('get', { path: 'players.bob' })).toMatchObject({ turns: 1 });
@@ -3248,7 +3248,10 @@ describe('the shop, the same for every player (§5.12)', () => {
 });
 
 describe('the catalogue, every item seen in the game (§6)', () => {
-  type Catalogue = Record<string, { rarity: string; tags: string[]; first: string; via: string }>;
+  type Catalogue = Record<
+    string,
+    { rarity: string; tags: string[]; first: string; via: string; seen: string | null }
+  >;
 
   it('keeps each item the first time it is seen anywhere, and announces it', async () => {
     const run = await bootState(path.join(dir, 'cat'), { group: true });
@@ -3276,20 +3279,24 @@ describe('the catalogue, every item seen in the game (§6)', () => {
       ['dave, oggi nel negozio:', '- 🛒 un mestolo [M2] 400₭', '- 🛒 un sasso [B2] 50₭'].join('\n')
     );
     const catalogue = run.read('catalogue') as Catalogue;
+    const t1 = new Date(Date.parse(t0) + MIN).toISOString();
     expect(catalogue).toEqual({
-      'una pigna': { rarity: 'B1', tags: [], first: t0, via: 'drop' },
-      'un mestolo': {
-        rarity: 'M2',
-        tags: [],
-        first: new Date(Date.parse(t0) + MIN).toISOString(),
-        via: 'inventory',
-      },
-      'un sasso': { rarity: 'B2', tags: [], first: at(), via: 'shop' },
+      'una pigna': { rarity: 'B1', tags: [], first: t0, via: 'drop', seen: t0 },
+      'un mestolo': { rarity: 'M2', tags: [], first: t1, via: 'inventory', seen: t1 },
+      'un sasso': { rarity: 'B2', tags: [], first: at(), via: 'shop', seen: at() },
     });
     expect(run.of('loregame-state.itemsCatalogued').map((e) => e['items'])).toEqual([
-      [{ item: 'una pigna', rarity: 'B1', tags: [], via: 'drop' }],
-      [{ item: 'un mestolo', rarity: 'M2', tags: ['equipaggiabile 🗡'], via: 'inventory' }],
-      [{ item: 'un sasso', rarity: 'B2', tags: [], via: 'shop' }],
+      [{ item: 'una pigna', rarity: 'B1', tags: [], via: 'drop', seen: t0 }],
+      [
+        {
+          item: 'un mestolo',
+          rarity: 'M2',
+          tags: ['equipaggiabile 🗡'],
+          via: 'inventory',
+          seen: t1,
+        },
+      ],
+      [{ item: 'un sasso', rarity: 'B2', tags: [], via: 'shop', seen: at() }],
     ]);
     await run.core.stop();
   });
@@ -3331,6 +3338,7 @@ describe('the catalogue, every item seen in the game (§6)', () => {
       tags: [],
       first: made,
       via: 'forwarded',
+      seen: null,
     });
     expect(catalogue['una pigna']).toEqual(pigna);
     expect(catalogue['un vaso']).toBeUndefined();
@@ -3338,17 +3346,22 @@ describe('the catalogue, every item seen in the game (§6)', () => {
       expect.objectContaining({ ...lantern, t: run.clock.now() }),
     ]);
     expect(run.of('loregame-state.itemsCatalogued').map((e) => e['items'])).toEqual([
-      [{ item: 'una pigna', rarity: 'B1', tags: [], via: 'drop' }],
-      [{ item: 'la lanterna di vetro', rarity: 'X', tags: [], via: 'forwarded' }],
+      [expect.objectContaining({ item: 'una pigna', via: 'drop' })],
+      [{ item: 'la lanterna di vetro', rarity: 'X', tags: [], via: 'forwarded', seen: null }],
     ]);
     // No discovery: it owns the item for no one.
     expect(run.read('discovery', { kind: 'item', name: 'la lanterna di vetro' })).toBeNull();
     expect(run.of('loregame-state.discovery').map((e) => e['name'])).toEqual(['una pigna']);
 
-    // carol drops it: discovered by her; its rarity as told now, its first and via kept.
+    // carol drops it: discovered by her, seen by the game then; its rarity as told now, its first
+    // and via kept. dave drops one later: seen stays.
     run.clock.advance(MIN);
+    const dropped = new Date(run.clock.now()).toISOString();
     const hers = await run.group('carol', '/lore');
     await run.group('LoreGameBot', gain('la lanterna di vetro [R+]'), { replyTo: hers });
+    run.clock.advance(MIN);
+    const his = await run.group('dave', '/lore');
+    await run.group('LoreGameBot', gain('la lanterna di vetro [R+]'), { replyTo: his });
     expect(run.read('discovery', { kind: 'item', name: 'la lanterna di vetro' })).toMatchObject({
       via: 'drop',
       by: { username: 'carol' },
@@ -3358,6 +3371,7 @@ describe('the catalogue, every item seen in the game (§6)', () => {
       tags: [],
       first: made,
       via: 'forwarded',
+      seen: dropped,
     });
     await run.core.stop();
 
@@ -3370,6 +3384,7 @@ describe('the catalogue, every item seen in the game (§6)', () => {
       tags: [],
       first: made,
       via: 'forwarded',
+      seen: dropped,
     });
     expect(again.read('discovery', { kind: 'item', name: 'la lanterna di vetro' })).toMatchObject({
       by: { username: 'carol' },
@@ -3394,11 +3409,69 @@ describe('the catalogue, every item seen in the game (§6)', () => {
     const again = await bootState(d, { group: true });
     await again.settle();
     expect(again.read('catalogue')).toEqual({
-      'una lampada spenta': { rarity: 'B3', tags: [], first: lamp.at, via: 'forwarded' },
+      'una lampada spenta': {
+        rarity: 'B3',
+        tags: [],
+        first: lamp.at,
+        via: 'forwarded',
+        seen: null,
+      },
     });
     // Listed already: nothing written again.
     expect(again.act('catalogueForwarded', lamp)).toEqual({ ok: true, added: false });
     expect(again.of('loregame-state.forwarded')).toEqual([]);
+    await again.core.stop();
+  });
+
+  it('gives each entry kept before 0.75.0 when the game saw it, from what the state holds', async () => {
+    const d = path.join(dir, 'seen-migration');
+    const run = await bootState(d, { group: true });
+    const t0 = new Date(run.clock.now()).toISOString();
+    const turn = await run.group('bob', '/lore');
+    await run.group('LoreGameBot', gain('una pigna [B1]'), { replyTo: turn });
+    const made = '2026-11-01T09:30:00.000Z';
+    for (const item of ['la lanterna di vetro', 'un vaso blu'])
+      expect(run.act('catalogueForwarded', { item, rarity: 'X', at: made })).toMatchObject({
+        added: true,
+      });
+    // carol drops the vaso: discovered by her, held by her.
+    run.clock.advance(MIN);
+    const dropped = new Date(run.clock.now()).toISOString();
+    const hers = await run.group('carol', '/lore');
+    await run.group('LoreGameBot', gain('un vaso blu [X]'), { replyTo: hers });
+    await run.settle();
+    await run.core.stop();
+    const docs = path.join(d, 'data', 'instances', 'loregame-state');
+    const file = fs.readdirSync(docs).find((f) => f.startsWith('state')) as string;
+    const kept = JSON.parse(fs.readFileSync(path.join(docs, file), 'utf8'));
+    // As 0.74.0 kept it: no entry with `seen`.
+    const unseen = (catalogue: Record<string, Record<string, unknown>>) =>
+      Object.fromEntries(
+        Object.entries(catalogue).map(([item, c]) => {
+          const { seen: _, ...rest } = c;
+          return [item, rest];
+        })
+      );
+    kept.state.catalogue = unseen(kept.state.catalogue);
+    fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
+    fs.writeFileSync(path.join(docs, 'state-before-history.json'), JSON.stringify(kept));
+    const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    const again = await bootState(d, { group: true });
+    const catalogue = again.read('catalogue') as Catalogue;
+    expect(catalogue['una pigna']).toMatchObject({ via: 'drop', seen: t0 });
+    expect(catalogue['un vaso blu']).toMatchObject({
+      via: 'forwarded',
+      first: made,
+      seen: dropped,
+    });
+    expect(catalogue['la lanterna di vetro']).toMatchObject({ via: 'forwarded', seen: null });
+    // The state kept before a rebuild, given it as the state is; nothing announced.
+    const before = JSON.parse(
+      fs.readFileSync(path.join(docs, 'state-before-history.json'), 'utf8')
+    );
+    expect(before.state.catalogue).toEqual(catalogue);
+    expect(again.of('loregame-state.itemsCatalogued')).toEqual([]);
     await again.core.stop();
   });
 
@@ -3432,9 +3505,22 @@ describe('the catalogue, every item seen in the game (§6)', () => {
         tags: ['usabile'],
         first: '2026-11-01T00:00:00.000Z',
         via: 'place',
+        seen: '2026-11-01T00:00:00.000Z',
       },
-      'una pigna': { rarity: 'B1', tags: [], first: '2026-11-06T00:00:00.000Z', via: 'shop' },
-      'un sasso': { rarity: 'B1', tags: [], first: new Date(T0).toISOString(), via: 'drop' },
+      'una pigna': {
+        rarity: 'B1',
+        tags: [],
+        first: '2026-11-06T00:00:00.000Z',
+        via: 'shop',
+        seen: '2026-11-06T00:00:00.000Z',
+      },
+      'un sasso': {
+        rarity: 'B1',
+        tags: [],
+        first: new Date(T0).toISOString(),
+        via: 'drop',
+        seen: new Date(T0).toISOString(),
+      },
     });
     await again.core.stop();
   });
@@ -4047,7 +4133,7 @@ describe('the guardians and their pictures (#31)', () => {
     delete kept.state.bestiary;
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
     const photo = (message: string, n: number) => ({
       chat: GROUP,
       message,
@@ -4516,7 +4602,7 @@ describe('the players’ profile pictures (#31)', () => {
     delete kept.state.players.bob.picture;
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 3 }));
     const again = await bootState(d, { group: true });
     expect(again.read('get', { path: 'players.bob' })).toMatchObject({ turns: 1, picture: null });
     await again.core.stop();
@@ -4669,7 +4755,7 @@ describe('who created what (#20)', () => {
     delete kept.state.creations;
     fs.writeFileSync(path.join(docs, file), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 10 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 11 }));
     const migrated = await bootState(d);
     expect(migrated.read('creations')).toEqual([]);
     // Not running: an amendment says so.
@@ -4926,7 +5012,7 @@ describe('a reset of the game (#28)', () => {
     kept.state.season = { since: '2026-11-06T00:00:00.000Z' };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 7 }));
     const migrated = await bootState(d);
     expect(migrated.read('get', { path: 'season' })).toEqual({
       since: '2026-11-06T00:00:00.000Z',
@@ -4951,7 +5037,7 @@ describe('who discovered what (#22), kept by 0.60', () => {
     delete kept.state.discoveries;
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 9 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 10 }));
     const migrated = await bootState(d);
     // Added empty, then (0.63.0) each item an inventory holds found by its holder: the owner's.
     expect(migrated.read('discoveries')).toMatchObject([
@@ -4991,7 +5077,7 @@ describe('an item owned before, kept by 0.62 as found by a later drop', () => {
     };
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 7 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 8 }));
     const migrated = await bootState(d);
     expect(migrated.read('discovery', { kind: 'item', name: generatore })).toEqual({
       kind: 'item',
@@ -5242,7 +5328,7 @@ describe('a generator’s flow (#27)', () => {
       delete p['flow'];
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 6 }));
     const migrated = await bootState(d, { group: true });
     expect(migrated.read('get', { path: 'owner.flow' })).toBeNull();
     expect(migrated.read('get', { path: 'players.bob.flow' })).toBeNull();
@@ -5359,7 +5445,7 @@ describe('the migration to 0.67.0: every player by reference', () => {
       })
     );
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 4 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 5 }));
     const again = await bootState(d);
     await again.settle();
     expect(again.read('get', { path: 'owner.player' })).toEqual({ username: 'alice' });
@@ -6029,7 +6115,7 @@ describe('the pictures of the items made usable (#33)', () => {
     delete kept.state.item_pictures;
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const meta = JSON.parse(fs.readFileSync(path.join(docs, '_meta.json'), 'utf8'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 1 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: meta.version - 2 }));
     const migrated = await bootState(d);
     expect(migrated.read('itemPictures')).toEqual([]);
     await migrated.core.stop();

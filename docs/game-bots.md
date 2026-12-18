@@ -1343,26 +1343,30 @@ It is a floor, not the truth, while the turns are all it reads:
   one known), when it was `first` seen and how (`via`: `drop`, anyone's turn; `level-up`;
   `inventory`, anyone's listing; `gift`; `place`, a place's requirements or what an arrival
   consumed; `shop`; `generated`, an item a generator made or gave; `recipe`, one a recipe takes or
-  gives; `forwarded`, below). **A forwarded creation:** a player can make an item with a `/genera…`
-  command in their private chat with @LoreGameBot, which the state never sees, then forward the
-  bot's creation message to another bot (a consumer's attribution flow).
+  gives; `forwarded`, below), and when the game itself first saw it (`seen`), by any of those
+  sightings but a forwarded creation: an entry's `first` unless forwarded, `null` for a forwarded
+  one the game has not seen since. **A forwarded creation:** a player can make an item with a
+  `/genera…` command in their private chat with @LoreGameBot, which the state never sees, then
+  forward the bot's creation message to another bot (a consumer's attribution flow).
   `actions.catalogueForwarded({ item, rarity, at })` adds it: its exact name, its rarity as the
   message tells it, and the message's original time (ISO). A new entry is `via: forwarded`, `first`
-  that time, its rarity, no tags; later sightings update its rarity and tags as any entry's, and
-  `first` and `via` stay. It is a dated fact of the node's own event log
-  (`loregame-state.forwarded`), read back with the parser's events by the catch-up, so a rebuild
+  that time, its rarity, no tags, `seen: null`: the item may never have been in a chat the state
+  reads, so a consumer offering it to anyone but its author waits for `seen`. Its first sighting
+  after sets `seen` to that sighting's time, and no later one moves it; sightings update its rarity
+  and tags as any entry's, and `first` and `via` stay. It is a dated fact of the node's own event
+  log (`loregame-state.forwarded`), read back with the parser's events by the catch-up, so a rebuild
   from the log and the exports (§6.5) keeps it. An item the catalogue lists already changes nothing
   and logs nothing (`{ ok: true, added: false }`), so a caller may replay all it knows; an invalid
   input is refused (`{ ok: false, error }`), nothing written. It is **no discovery** (§6.6).
   **`loregame-state.itemsCatalogued`** announces the items new to the catalogue (`items`, each
-  `item`, `rarity`, `tags`, `via`), a forwarded one included, from live news alone. The migration to
-  0.39.0 seeded it from the items the state held: every inventory, the places, the shop's history.
-  Replayed (`npm run lore-check`), the owner's exports catalogue 719 items over their whole span,
-  the game before its reset of 17 August 2026 included (§5.9: its items were discarded), and **361
-  since the reset** (`--since 2026-08-17`): 212 first seen made by a generator (most items are
-  players' own, dropped afterwards), 113 in a drop, 16 in an inventory, 8 in a gift, 4 at a place, 4
-  in the shop, 3 in a recipe, 1 in a level-up; 8 of them generators. A state that started after the
-  reset holds no item of before it.
+  `item`, `rarity`, `tags`, `via`, `seen`), a forwarded one included, from live news alone; a
+  forwarded entry seen later is no new item, and is not announced. Replayed (`npm run lore-check`),
+  the owner's exports catalogue 719 items over their whole span, the game before its reset of 17
+  August 2026 included (§5.9: its items were discarded), and **361 since the reset**
+  (`--since 2026-08-17`): 212 first seen made by a generator (most items are players' own, dropped
+  afterwards), 113 in a drop, 16 in an inventory, 8 in a gift, 4 at a place, 4 in the shop, 3 in a
+  recipe, 1 in a level-up; 8 of them generators. A state that started after the reset holds no item
+  of before it.
 - **The pictures** (§6.2): each place's and each guardian's, kept once, at its first sight.
 - **The guardians** (§6.7): each one seen made or fought this season, or whose creation was
   forwarded to another bot, with its level, its pictures, and its author (its creation's).

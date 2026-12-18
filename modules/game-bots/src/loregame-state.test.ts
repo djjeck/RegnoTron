@@ -7,6 +7,7 @@ import {
   AMEND_EVENT,
   banOf,
   bestiaryOf,
+  catalogueSeen,
   CONSUMES,
   creationOf,
   CREATIONS_EVENT,
@@ -2732,6 +2733,7 @@ describe('an item a forwarded creation names (§6)', () => {
         tags: [],
         first: '2026-11-01T09:30:00.000Z',
         via: 'forwarded',
+        seen: null,
       },
     });
     expect(s1.discoveries).toBe(s0.discoveries);
@@ -2739,7 +2741,9 @@ describe('an item a forwarded creation names (§6)', () => {
       {
         type: 'itemsCatalogued',
         payload: {
-          items: [{ item: 'un vaso di coccio', rarity: 'B2', tags: [], via: 'forwarded' }],
+          items: [
+            { item: 'un vaso di coccio', rarity: 'B2', tags: [], via: 'forwarded', seen: null },
+          ],
         },
       },
     ]);
@@ -2754,5 +2758,168 @@ describe('an item a forwarded creation names (§6)', () => {
       { item: 'x', rarity: 'B2', at: 'ieri' },
     ])
       expect(reduceState(s0, forwarded(bad))).toBe(s0);
+  });
+
+  it('is seen by the game at its first sighting after, which no later one moves', () => {
+    const vaso = 'un vaso di coccio';
+    const at = '2026-11-01T09:30:00.000Z';
+    const s1 = reduceState(initialState(), forwarded({ item: vaso, rarity: 'B1', at }));
+    // Dropped as told: seen then, its rarity and tags as they were, its first and via kept.
+    const s2 = reduceState(s1, gain(vaso));
+    expect(s2.catalogue[vaso]).toEqual({
+      rarity: 'B1',
+      tags: [],
+      first: at,
+      via: 'forwarded',
+      seen: iso,
+    });
+    expect(announce(s1, s2, gain(vaso)).filter((a) => a.type === 'itemsCatalogued')).toEqual([]);
+    // Later: its rarity told otherwise, seen kept; told the same, nothing changes.
+    const later = T + 60 * 60_000;
+    const s3 = reduceState(
+      s2,
+      turn(
+        { kind: 'gain', bot: 'LoreGameBot', item: vaso, rarity: 'R+', tags: [], sure: true },
+        later
+      )
+    );
+    expect(s3.catalogue[vaso]).toMatchObject({ rarity: 'R+', seen: iso });
+    expect(
+      reduceState(
+        s3,
+        turn(
+          { kind: 'gain', bot: 'LoreGameBot', item: vaso, rarity: 'R+', tags: [], sure: true },
+          later
+        )
+      ).catalogue
+    ).toBe(s3.catalogue);
+    // An item new, not forwarded: seen when first.
+    expect(reduceState(initialState(), gain('una pigna')).catalogue['una pigna']).toEqual({
+      rarity: 'B1',
+      tags: [],
+      first: iso,
+      via: 'drop',
+      seen: iso,
+    });
+  });
+});
+
+describe('the catalogue kept without when the game saw each item (catalogueSeen)', () => {
+  const hour = (h: number) =>
+    new Date(Date.parse('2026-11-01T00:00:00Z') + h * 3_600_000).toISOString();
+  const entry = (via: string, first: string) => ({ rarity: 'B1', tags: [], first, via });
+  const holding = (date: string | null): Holding => ({
+    qty: 1,
+    exact: true,
+    date,
+    via: 'listing',
+    rarity: 'B1',
+    tags: [],
+  });
+
+  it('sees an entry not forwarded at its first; a forwarded one at the earliest the state names it', () => {
+    const base = initialState();
+    const bob = initialPlayer(hour(0));
+    const kept = {
+      ...base,
+      catalogue: {
+        'una pigna': entry('drop', hour(1)),
+        'un vaso': entry('forwarded', hour(2)),
+        'una lampada': entry('forwarded', hour(2)),
+        'un mestolo': entry('forwarded', hour(30)),
+        'un ramo': entry('forwarded', hour(2)),
+        'una rapa': entry('forwarded', hour(2)),
+        'il brodo': entry('forwarded', hour(2)),
+        'un sasso': entry('forwarded', hour(2)),
+        'una spada': entry('forwarded', hour(2)),
+        'un segreto': entry('forwarded', hour(2)),
+        'un tappo': { ...entry('forwarded', hour(2)), seen: hour(9) },
+      },
+      discoveries: {
+        items: {
+          'un vaso': { at: hour(8), by: null, via: 'drop' as const, chat: null, message: null },
+        },
+        recipes: {
+          zuppa: {
+            at: hour(7),
+            by: null,
+            chat: null,
+            message: null,
+            recipe: 'La zuppa',
+            item: 'una lampada',
+            rarity: 'L1',
+            story: null,
+          },
+        },
+      },
+      inventory: {
+        held: 2,
+        items: { 'un vaso': holding(hour(5)), 'un sasso': holding(null) },
+        listed: null,
+      },
+      players: {
+        bob: {
+          ...bob,
+          inventory: { held: 1, items: { 'una spada': holding(hour(4)) }, listed: null },
+        },
+      },
+      shop: {
+        ...base.shop,
+        seen: {
+          'un mestolo': {
+            rarity: 'B1',
+            tags: [],
+            first: '2026-11-02',
+            last: '2026-11-02',
+            days: 1,
+          },
+        },
+      },
+      places: {
+        B2: {
+          name: 'Il Bosco',
+          level: 3,
+          items: [{ item: 'un ramo', rarity: 'B1', tags: [], level: null }],
+          guardians: [],
+          exits: [],
+          as_of: hour(12),
+          requirements_as_of: hour(11),
+          media: [],
+        },
+      },
+      recipes: {
+        'La zuppa': {
+          level: 1,
+          ingredients: [{ item: 'una rapa', rarity: 'B1', tags: [], qty: 1 }],
+          made: { item: 'il brodo', rarity: 'L1', tags: [] },
+          as_of: hour(6),
+        },
+      },
+    } as unknown as LoreState;
+    expect(catalogueSeen(kept)).toEqual({
+      'una pigna': { ...entry('drop', hour(1)), seen: hour(1) },
+      // Its inventory's, before its discovery.
+      'un vaso': { ...entry('forwarded', hour(2)), seen: hour(5) },
+      // A recipe's discovery, the item it gave.
+      'una lampada': { ...entry('forwarded', hour(2)), seen: hour(7) },
+      // The shop's day, before its first: at its first.
+      'un mestolo': { ...entry('forwarded', hour(30)), seen: hour(30) },
+      'un ramo': { ...entry('forwarded', hour(2)), seen: hour(11) },
+      'una rapa': { ...entry('forwarded', hour(2)), seen: hour(6) },
+      'il brodo': { ...entry('forwarded', hour(2)), seen: hour(6) },
+      // Held, no time told: at its first.
+      'un sasso': { ...entry('forwarded', hour(2)), seen: hour(2) },
+      'una spada': { ...entry('forwarded', hour(2)), seen: hour(4) },
+      // Named nowhere else: not seen.
+      'un segreto': { ...entry('forwarded', hour(2)), seen: null },
+      // Given it already: kept.
+      'un tappo': { ...entry('forwarded', hour(2)), seen: hour(9) },
+    });
+    // A state with no sections to name it: each forwarded one not seen.
+    expect(catalogueSeen({ catalogue: kept.catalogue })).toMatchObject({
+      'un vaso': { seen: null },
+      'una pigna': { seen: hour(1) },
+    });
+    expect(catalogueSeen({})).toEqual({});
   });
 });

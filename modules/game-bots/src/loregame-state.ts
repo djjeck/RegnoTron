@@ -790,6 +790,12 @@ const catalogued = z.object({
   tags: z.array(z.string()),
   first: z.string().describe('First seen'),
   via: discoveredVia,
+  seen: z
+    .string()
+    .nullable()
+    .describe(
+      'When the game itself first saw it, by any sighting but a forwarded creation: its first, unless forwarded; none for a forwarded one not seen since'
+    ),
 });
 export type Catalogued = z.infer<typeof catalogued>;
 
@@ -1978,8 +1984,9 @@ function namedIn(e: BusEvent): Named[] {
 }
 
 /**
- * The catalogue after `found`, seen at `at`: an item new is added, one known takes the rarity and
- * tags told now; one told without its rarity (a gift's, at times) is added only if new, with none.
+ * The catalogue after `found`, seen at `at`: an item new is added, seen then; one known takes the
+ * rarity and tags told now, and is seen then if it was not (one only forwarded); one told without
+ * its rarity (a gift's, at times) is added only if new, with none.
  */
 export function withCatalogued(
   catalogue: LoreState['catalogue'],
@@ -1991,11 +1998,15 @@ export function withCatalogued(
     if (f.item === '') continue;
     const was = ownOf(next, f.item);
     if (was === undefined) {
-      next = withKey(next, f.item, { rarity: f.rarity, tags: f.tags, first: at, via: f.via });
+      const entry = { rarity: f.rarity, tags: f.tags, first: at, via: f.via, seen: at };
+      next = withKey(next, f.item, entry);
       continue;
     }
-    if (f.rarity === '' || (was.rarity === f.rarity && sameTags(was.tags, f.tags))) continue;
-    next = withKey(next, f.item, { ...was, rarity: f.rarity, tags: f.tags });
+    const seen = was.seen ?? at;
+    const told = f.rarity !== '' && (was.rarity !== f.rarity || !sameTags(was.tags, f.tags));
+    if (!told && seen === was.seen) continue;
+    const now = told ? { rarity: f.rarity, tags: f.tags } : {};
+    next = withKey(next, f.item, { ...was, ...now, seen });
   }
   return next;
 }
@@ -2030,6 +2041,44 @@ export function catalogueOf(s: LoreState, at: string): LoreState['catalogue'] {
   return found.reduce((c, f) => withCatalogued(c, [f], f.t), {} as LoreState['catalogue']);
 }
 
+/**
+ * The catalogue with when the game itself first saw each entry kept without it (the migration to
+ * 0.75.0): one first seen otherwise than forwarded, at its `first`; a forwarded one at the earliest
+ * time the state's discoveries, inventories, shop, places or recipes name it, never before its
+ * `first` (at it where they tell no time), else none. An entry with `seen` is kept as it is.
+ */
+export function catalogueSeen(s: Partial<LoreState>): LoreState['catalogue'] {
+  const named = new Map<string, number>();
+  const name = (item: string, at: string | null): void => {
+    const t = at === null ? Number.NaN : Date.parse(at);
+    const ms = Number.isNaN(t) ? Number.NEGATIVE_INFINITY : t;
+    named.set(item, Math.min(named.get(item) ?? Number.POSITIVE_INFINITY, ms));
+  };
+  const discoveries = s.discoveries ?? initialDiscoveries();
+  for (const [item, d] of Object.entries(discoveries.items)) name(item, d.at);
+  for (const d of Object.values(discoveries.recipes)) name(d.item, d.at);
+  const inventories = [s.inventory, ...Object.values(s.players ?? {}).map((p) => p.inventory)];
+  for (const inv of inventories)
+    for (const [item, h] of Object.entries(inv?.items ?? {})) name(item, h.date);
+  for (const [item, x] of Object.entries(s.shop?.seen ?? {}))
+    name(item, `${x.first}T00:00:00.000Z`);
+  for (const p of Object.values(s.places ?? {}))
+    for (const i of p.items) name(i.item, p.requirements_as_of ?? p.as_of);
+  for (const r of Object.values(s.recipes ?? {}))
+    for (const i of [...r.ingredients, ...(r.made === null ? [] : [r.made])]) name(i.item, r.as_of);
+  const seenOf = (item: string, c: Catalogued): string | null => {
+    if (c.via !== 'forwarded') return c.first;
+    const t = named.get(item);
+    return t === undefined ? null : asIso(Math.max(t, Date.parse(c.first)));
+  };
+  return Object.fromEntries(
+    Object.entries(s.catalogue ?? {}).map(([item, c]) => [
+      item,
+      Object.hasOwn(c, 'seen') ? c : { ...c, seen: seenOf(item, c) },
+    ])
+  );
+}
+
 const forwardedSchema = z.looseObject({
   item: z.string().min(1),
   rarity: z.string().min(1),
@@ -2045,7 +2094,8 @@ function withForwarded(state: LoreState, e: BusEvent): LoreState {
   const f = forwardedSchema.safeParse(e);
   if (!f.success || ownOf(state.catalogue, f.data.item) !== undefined) return state;
   const { item, rarity, at } = f.data;
-  const entry: Catalogued = { rarity, tags: [], first: asIso(Date.parse(at)), via: 'forwarded' };
+  const first = asIso(Date.parse(at));
+  const entry: Catalogued = { rarity, tags: [], first, via: 'forwarded', seen: null };
   return { ...state, catalogue: withKey(state.catalogue, item, entry) };
 }
 
@@ -4434,12 +4484,12 @@ function announceCreations(before: LoreState, after: LoreState, e: BusEvent): An
     .map(([id, c]) => ({ type: 'created', payload: { ...creationView(after, id, c) } }));
 }
 
-/** The items new to the catalogue: their name, rarity and tags, and how. */
+/** The items new to the catalogue: their name, rarity and tags, how, and when the game saw them. */
 function announceCatalogued(before: LoreState, after: LoreState): Announcement[] {
   if (before.catalogue === after.catalogue) return [];
   const found = Object.entries(after.catalogue)
     .filter(([item]) => !Object.hasOwn(before.catalogue, item))
-    .map(([item, c]) => ({ item, rarity: c.rarity, tags: c.tags, via: c.via }));
+    .map(([item, c]) => ({ item, rarity: c.rarity, tags: c.tags, via: c.via, seen: c.seen }));
   return found.length === 0 ? [] : [{ type: 'itemsCatalogued', payload: { items: found } }];
 }
 
