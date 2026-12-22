@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { announce, reduce } from '#test/refs.ts';
 import { accumuloReading } from './accumulo.ts';
 import { BESTIARY_EVENT } from './bestiary.ts';
+import { type DiscoveryVia } from './discoveries.ts';
 import {
   AMEND_EVENT,
   banOf,
@@ -17,6 +18,7 @@ import {
   foldReadiness,
   FORWARDED_EVENT,
   freshness,
+  groupFound,
   GUARDIAN_FORWARDED_EVENT,
   held,
   type Holding,
@@ -1984,14 +1986,16 @@ describe('who discovered what (#22)', () => {
       }),
       ev('gift', 9, { playerName: 'erin', kind: 'item', item: 'un dono', qty: 1, to: 'bob' }),
     ].reduce(reduce, initialState());
-    expect(s.discoveries.items['un sasso']).toEqual({
+    const sasso = {
       at: at(0),
       by: { id: '2000' },
       via: 'drop',
       chat: '-1001',
       message: '9',
       place: null,
-    });
+    };
+    // In a group: its first ownership there is itself.
+    expect(s.discoveries.items['un sasso']).toEqual({ ...sasso, group: sasso });
     expect(s.discoveries.items['una pigna']).toMatchObject({
       by: { username: 'dave' },
       via: 'inventory',
@@ -2133,6 +2137,14 @@ describe('who discovered what (#22)', () => {
           chat: '-1001',
           message: '9',
           place: null,
+          group: {
+            at: at(6),
+            by: { id: '3000' },
+            via: 'drop',
+            chat: '-1001',
+            message: '9',
+            place: null,
+          },
         },
       },
     ]);
@@ -2302,6 +2314,7 @@ describe('an item, discovered by its first owner', () => {
           }),
         },
       },
+      // As 0.62 kept them: no `group`.
       discoveries: {
         items: {
           // Recorded by a later drop: the earliest owner wins.
@@ -2324,10 +2337,11 @@ describe('an item, discovered by its first owner', () => {
           },
         },
         recipes: {},
-      },
+      } as unknown as LoreState['discoveries'],
     };
     const d = ownedFound(s);
-    const none = { chat: null, message: null, place: null };
+    // No group ownership known: the migration to 0.76.0, after it, looks for one.
+    const none = { chat: null, message: null, place: null, group: null };
     expect(d.items).toEqual({
       [GENERATORE]: { at: at(10), by: { username: 'dave' }, via: 'purchase', ...none },
       'un faro': s.discoveries.items['un faro'],
@@ -2349,6 +2363,168 @@ describe('an item, discovered by its first owner', () => {
       by: { id: '1000' },
       via: 'level-up',
     });
+  });
+
+  it('keeps its first ownership in a group: each way of owning one, never a shop listing or a forwarded creation', () => {
+    const DM = '@LoreGameBot';
+    const item = 'una conchiglia';
+    // Found in a private chat first: no group ownership yet.
+    const s = [season(0), { ...drop(1, 'alice', '1000', item, 'B1'), chat: DM }].reduce(
+      reduce,
+      initialState()
+    );
+    const discovered = s.discoveries.items[item];
+    expect(discovered).toMatchObject({ at: at(1), chat: DM, via: 'drop', group: null });
+    const ways: [DiscoveryVia, BusEvent][] = [
+      ['drop', drop(10, 'bob', '2000', item, 'B1')],
+      [
+        'drop',
+        ev('used', 10, {
+          player: 'bob',
+          item: 'una lampada',
+          found: [{ item, rarity: 'B1', tags: [], level: null }],
+        }),
+      ],
+      [
+        'level-up',
+        ev('levelUp', 10, {
+          player: 'bob',
+          level: 5,
+          items: [{ item, qty: 1, rarity: 'B1', tags: [] }],
+        }),
+      ],
+      ['inventory', listing(10, 'bob', item, 'B1')],
+      [
+        'craft',
+        ev('recipeMade', 10, {
+          playerName: 'bob',
+          used: [],
+          made: { item, qty: 1, rarity: 'L1', tags: [], level: null },
+          answer: '10',
+        }),
+      ],
+      ['purchase', purchase(10, 'bob', item, 'B1')],
+      ['gift', gift(10, item)],
+    ];
+    for (const [via, e] of ways) {
+      const after = reduce(s, e);
+      // The discovery as it was, its first ownership in a group set; no news.
+      const group = after.discoveries.items[item]?.group;
+      expect(after.discoveries.items[item]).toEqual({ ...discovered, group });
+      expect(group).toMatchObject({ at: at(10), via, chat: '-1001' });
+      // (A craft's recipe is a discovery of its own.)
+      expect(
+        discoveries(s, e).filter((a) => (a.payload as { kind: string }).kind === 'item')
+      ).toEqual([]);
+      // A later one in a group moves it not.
+      const later = reduce(after, drop(20, 'dave', '4000', item, 'B1'));
+      expect(later.discoveries.items[item]).toBe(after.discoveries.items[item]);
+    }
+    // A shop listing in the group, a forwarded creation: no ownership.
+    const forwarded = {
+      type: FORWARDED_EVENT,
+      t: T + 10 * MIN,
+      item,
+      rarity: 'X',
+      at: at(10),
+    } as unknown as BusEvent;
+    for (const e of [shop(10, [{ item, rarity: 'B1' }]), forwarded])
+      expect(reduce(s, e).discoveries).toBe(s.discoveries);
+  });
+
+  it('is given its first ownership in a group, by the migration to 0.76.0, from what the state keeps', () => {
+    const base = reduce(initialState(), season(0));
+    const DM = '@LoreGameBot';
+    const discovery = (min: number, chat: string | null, via: DiscoveryVia = 'drop') => ({
+      at: at(min),
+      by: { id: '2000' },
+      via,
+      chat,
+      message: String(min),
+      place: null,
+    });
+    /** A recipe's first craft, of `item`. */
+    const crafted = (min: number, chat: string, recipe: string, item: string) => {
+      const { via: _, ...d } = discovery(min, chat);
+      return { ...d, recipe, item, rarity: 'L1', story: null };
+    };
+    const held = (min: number): Holding => ({
+      qty: 1,
+      exact: true,
+      date: at(min),
+      via: 'listing',
+      rarity: 'B1',
+      tags: [],
+    });
+    const s: LoreState = {
+      ...base,
+      players: {
+        // Their latest listing, in the group.
+        dave: {
+          ...initialPlayer(at(0)),
+          listing: {
+            chat: '-1001',
+            message: '30',
+            items: { 'un ramo': held(30), 'un fico': held(30) },
+            cut: false,
+          },
+        },
+        // Theirs, in private.
+        erin: {
+          ...initialPlayer(at(0)),
+          listing: { chat: DM, message: '25', items: { 'un vaso': held(25) }, cut: false },
+        },
+        frank: { ...initialPlayer(at(0)), listing: null },
+      },
+      // As 0.75 kept them: no `group`.
+      discoveries: {
+        items: {
+          'un sasso': discovery(5, '-1001'),
+          'una conchiglia': discovery(5, DM),
+          'un ramo': discovery(5, DM),
+          'un fico': discovery(5, null, 'inventory'),
+          'un vaso': discovery(5, DM),
+        },
+        recipes: {
+          // Crafted in the group: the item it gave, the crafter's.
+          'La zuppa': {
+            ...crafted(20, '-1001', 'La zuppa', 'una conchiglia'),
+            by: { username: 'carol' },
+          },
+          // In private: none.
+          'Il brodo': crafted(8, DM, 'Il brodo', 'un vaso'),
+        },
+      } as unknown as LoreState['discoveries'],
+    };
+    const d = groupFound(s).items;
+    // In a group: itself.
+    expect(d['un sasso']?.group).toEqual(discovery(5, '-1001'));
+    // A recipe's first craft in a group.
+    expect(d['una conchiglia']?.group).toEqual({
+      at: at(20),
+      by: { username: 'carol' },
+      via: 'craft',
+      chat: '-1001',
+      message: '20',
+      place: null,
+    });
+    // A page of a player's latest listing in a group, theirs at its time; told nowhere, the same.
+    for (const name of ['un ramo', 'un fico'])
+      expect(d[name]?.group).toEqual({
+        at: at(30),
+        by: { username: 'dave' },
+        via: 'inventory',
+        chat: '-1001',
+        message: '30',
+        place: null,
+      });
+    // In private alone: none.
+    expect(d['un vaso']?.group).toBeNull();
+    // Each given one: nothing more to find.
+    const given = { ...s, discoveries: groupFound(s) };
+    expect(groupFound(given)).toBe(given.discoveries);
+    // A state without them: none.
+    expect(groupFound({})).toEqual({ items: {}, recipes: {} });
   });
 });
 

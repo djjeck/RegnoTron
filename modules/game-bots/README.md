@@ -404,16 +404,23 @@ It reads **`/generaricetta`** (since 0.62.0, #24): a recipe created is a creatio
 accepted at its outcome, the preview's edits read. Each discovery keeps its `place` too, and a
 craft's recipe is named by its story when the recipes listed do not tell it.
 
-It keeps **who discovered what** this season (the section `discoveries`, docs/game-bots.md §6.6,
-since 0.61.0): each item's first drop for anyone, first sighting in an inventory listing, or first
-craft, and each recipe's first craft, with the item it gave and its story (the bot's `e …` line),
-each with who found it and when. `state.discoveries({ kind?, since?, player? })` and
+It keeps **who discovered what** this season (the section `discoveries`, docs/game-bots.md §6.6):
+**an item is discovered by its first owner**, whatever its rarity: its first drop for anyone, first
+sighting in an inventory listing, first craft, first purchase (the buyer, `via` `purchase`) or first
+gift (the giver, `gift`), a shop's listing never; and each recipe's first craft, with the item it
+gave and its story (the bot's `e …` line), each with who found it and when. Each item's discovery
+also keeps **its first ownership in a group chat** (`group`, by the same rules, with the same
+fields): the discovery itself when it happened in a group; `null` for one in a private chat until
+the item's first ownership in a group, which no later one moves, and which is no new discovery. A
+group chat is a Telegram chat with a negative id, or an IRC channel (`isGroupChat`,
+`src/discoveries.ts`). `state.discoveries({ kind?, since?, player? })` and
 `state.discovery({ kind, name })` read them; `loregame-state.discovery` announces each, from live
-news. The migration to 0.61.0 starts it empty; a rebuild from the exports fills it. Since 0.63.0
-**an item is discovered by its first owner**, whatever its rarity: a purchase (the buyer, `via`
-`purchase`) and a gift (the giver, `gift`) count too, a shop's listing never; the migration to
+news. The migration to 0.61.0 starts it empty; a rebuild from the exports fills it. The migration to
 0.63.0 finds each item an inventory holds by its holder, when the state last set it, unless found
-earlier. `src/rarity.ts` classifies rarities (`isSpecialRarity`: neither a ladder's step, `B<n>`,
+earlier. The migration to 0.76.0 gives each item's discovery its `group`: itself if it happened in a
+group, else the earliest group ownership the state keeps with its chat (a recipe's first craft, a
+page of a player's latest inventory listing), else `null`; a history taken again gives the exact
+one. `src/rarity.ts` classifies rarities (`isSpecialRarity`: neither a ladder's step, `B<n>`,
 `M<n>`, `N<n>`, nor a craft's, `L<n>`), for other repositories; the discoveries do not use it.
 
 It keeps **the guardians** (the section `bestiary`, docs/game-bots.md §6.7): each guardian seen made

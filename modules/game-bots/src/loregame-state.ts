@@ -30,8 +30,8 @@
  *   not when) we count it so, or it stops being full without a use seen. The bot's word wins.
  *
  * - **The training** (src/training.ts): the owner's success in any chat (`loregame.training`, and
- *   `loregame.answer` where the shell's parser pairs it, which since game-bots 0.71.2 is in the
- *   group too: the two start the same cooldown) starts its cooldown in the readiness. Every player's
+ *   `loregame.answer` where the shell's parser pairs it, in the group too: the two start the same
+ *   cooldown) starts its cooldown in the readiness. Every player's
  *   trainings are kept with the players (§6.1 of docs/game-bots.md).
  *
  * - **Levels and XP** (§5.4, §6.1): a level-up is an event of its own (`loregame.levelUp`), whatever
@@ -46,7 +46,7 @@
  *   mechanics (src/accumulo.ts); and the facts this state knows besides, folded in by
  *   `foldReadiness`: the owner's ban holds every command until it ends, and the bot's answer to the
  *   owner's `/accumulo` in any chat (`loregame.accumulo`, beside the shell's `loregame.answer` for
- *   the same message, in the group too since game-bots 0.71.2: the two agree, a use the success
+ *   the same message, in the group too: the two agree, a use the success
  *   in both, and the fold takes both as one) uses it (a use: the turn's rest ended) or withdraws its unlock (not full, or under the level):
  *   never a time, only the bot's line on a turn unlocks it again; any player's shop listing uses
  *   `/negozio`, ready again at midnight in Italy (`resetsAt`); and the bot `down` holds every
@@ -102,7 +102,9 @@ import {
   type DiscoveryView,
   foundSince,
   initialDiscoveries,
+  type ItemOwnership,
   linkedDiscoverers,
+  withGroupsKnown,
   withItemsFound,
   withRecipeFound,
 } from '#src/discoveries.ts';
@@ -388,7 +390,7 @@ const FLOW_HOLD = 'flow';
  * `suspect` (mostly a slow bot, and a send then confirms an outage sooner) nor `catching-up` (only
  * a reply to a command sent since it spoke again ends it, so a hold would wait on other players).
  * The owner's answer to `/accumulo` or `/allenati` is often the shell's `loregame.answer` too, which
- * the shell's model reduces (in private, and in the group since game-bots 0.71.2): the two agree,
+ * the shell's model reduces (in private, and in the group): the two agree,
  * and a success at one time, or a lock, twice is once.
  */
 export function foldReadiness(r: ReadinessState, e: BusEvent): ReadinessState {
@@ -994,7 +996,7 @@ export const stateSchema = z.object({
       "Who created what this season (#20), by id (the outcome's `<chat>/<message>`): each thing a generator made, its author"
     ),
   discoveries: discoveriesSchema.describe(
-    "Who discovered what this season (#22): each item's first owner (its first drop, inventory sighting, craft, purchase or gift), each recipe's first craft"
+    "Who discovered what this season: each item's first owner (its first drop, inventory sighting, craft, purchase or gift) and its first owner in a group chat, each recipe's first craft"
   ),
   bestiary: bestiarySchema.describe(
     'The guardians seen made or fought this season (#31), by exact name: each one’s level, where it was seen, and its pictures'
@@ -2238,11 +2240,11 @@ function reduceBestiary(state: LoreState, e: BusEvent): LoreState {
 }
 
 /**
- * Who discovered what this season (#22, src/discoveries.ts): an item's first drop for anyone (a
- * turn's gain, what a used item found, a level-up's reward), its first sighting in an inventory
- * listing, its first craft, its first purchase (the buyer's) or gift (the giver's): its first owner;
- * a recipe's first craft, with the item it gave and its story. Before the season's start, none; a
- * new start drops those before it.
+ * Who discovered what this season (src/discoveries.ts): an item's first drop for anyone (a turn's
+ * gain, what a used item found, a level-up's reward), its first sighting in an inventory listing,
+ * its first craft, its first purchase (the buyer's) or gift (the giver's): its first owner, and its
+ * first owner in a group chat; a recipe's first craft, with the item it gave and its story. Before
+ * the season's start, none; a new start drops those before it.
  */
 function reduceDiscoveries(state: LoreState, e: BusEvent): LoreState {
   const keep = (discoveries: Discoveries): LoreState =>
@@ -2317,6 +2319,40 @@ export function ownedFound(s: LoreState): Discoveries {
       });
     }
   return next;
+}
+
+/**
+ * The discoveries with each item's kept without its first ownership in a group given it (the
+ * migration to 0.76.0, `withGroupsKnown`): the discovery itself if it happened in a group chat; else
+ * the earliest ownership of the item in a group the state keeps with its chat, a recipe's first
+ * craft (the item it gave, the crafter's) or a page of a player's latest inventory listing (each
+ * item it listed, theirs, at the page's time); else none.
+ */
+export function groupFound(s: Partial<LoreState>): Discoveries {
+  const discoveries = s.discoveries ?? initialDiscoveries();
+  const inGroups: { item: string; owned: ItemOwnership }[] = [];
+  for (const r of Object.values(discoveries.recipes)) {
+    const { recipe: _, item, rarity: __, story: ___, ...o } = r;
+    inGroups.push({ item, owned: { ...o, via: 'craft' } });
+  }
+  for (const [key, p] of Object.entries(s.players ?? {})) {
+    const l = p.listing;
+    if (l === null) continue;
+    for (const [item, h] of Object.entries(l.items))
+      if (h.date !== null)
+        inGroups.push({
+          item,
+          owned: {
+            at: h.date,
+            by: refOfKey(key),
+            via: 'inventory',
+            chat: l.chat,
+            message: l.message,
+            place: null,
+          },
+        });
+  }
+  return withGroupsKnown(discoveries, inGroups);
 }
 
 /**
@@ -4340,7 +4376,7 @@ function linksOf(before: LoreState, after: LoreState, e: BusEvent): [string, str
   return links;
 }
 
-/** The discoveries this season (#22), the earliest first: of a kind, since a time, by a discoverer. */
+/** The discoveries this season, the earliest first: of a kind, since a time, by a discoverer. */
 export function discoveriesView(s: LoreState, filter: DiscoveriesFilter = {}): DiscoveryView[] {
   const player = filter.player === undefined ? undefined : (keyOfQuery(s, filter.player) ?? '');
   return discoveriesOf(s.discoveries, { ...filter, player });
@@ -4354,7 +4390,10 @@ export function discoveryOf(
   return discoveriesView(s, { kind: ref.kind }).find((d) => d.name === ref.name) ?? null;
 }
 
-/** Each discovery new (`discovery`), from live news alone. */
+/**
+ * Each discovery new (`discovery`), from live news alone: an item's first ownership in a group,
+ * after one in a private chat, is no new discovery.
+ */
 function announceDiscoveries(before: LoreState, after: LoreState): Announcement[] {
   if (before.discoveries === after.discoveries) return [];
   const fresh = (kind: 'item' | 'recipe'): string[] => {

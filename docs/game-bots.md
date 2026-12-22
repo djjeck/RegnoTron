@@ -1375,7 +1375,7 @@ It is a floor, not the truth, while the turns are all it reads:
 - **Rebuilt from the exports** (§6.5): a history of every parser event the exports hold, taken at
   the next start with the log, the amendments and pictures kept.
 - **Who discovered what** (§6.6): each item's and recipe's first turning up in the game this season,
-  with who found it.
+  with who found it, and each item's first ownership in a group chat.
 - **Their profile** (§5.5), and who they are (`owner.player`: the account's id once told, else their
   username, §6.3), as with every player's (§6.1).
 - **Items and players are named by players**, anything, `__proto__` included.
@@ -1787,26 +1787,39 @@ that reads more reaches the past too.
 
 ### 6.6 Who discovered what
 
-Since game-bots 0.61.0 (#22), the state keeps **when each item and recipe first turned up in the
-game this season, and who found it** (`discoveries`, `src/discoveries.ts`): the moment it is
-discovered, not the moment it is created (§6.4). A consumer that reports the news of a new item at
-its creation spoils the wait for it to drop; at its discovery, it is in the game already.
+The state keeps **when each item and recipe first turned up in the game this season, and who found
+it** (`discoveries`, `src/discoveries.ts`): the moment it is discovered, not the moment it is
+created (§6.4). A consumer that reports the news of a new item at its creation spoils the wait for
+it to drop; at its discovery, it is in the game already.
 
-- **An item is discovered by its first owner,** whoever that is, whatever its rarity (since 0.63.0):
-  its first drop for anyone, its author included (a turn's gain, an item a used one found, a
-  level-up's reward: `via` `drop` or `level-up`), its first sighting in anyone's inventory listing
-  (`inventory`), its first craft (`craft`), its first purchase (`purchase`, the buyer), or its first
-  gift (`gift`, the giver, who owned it already, at the gift's time; the receiver is never the first
-  owner). A shop's listing, a generator's outcome, a place's requirements and a creation message
-  forwarded to another bot (§6, `actions.catalogueForwarded`) name an item, but own it for no one:
-  no discovery. So an item the shop sells is discovered by its first buyer, one made in a private
-  chat by its first owner, the first time it is dropped, listed, crafted, bought or given, and a
-  generator the players have owned all season is no news when a turn drops one. Before 0.63.0 a
-  purchase and a gift discovered nothing, and a drop could record an item many owned already.
-- **Rarities, classified** (`isSpecialRarity`, `src/rarity.ts`, since 0.63.0): a faction's ladder
-  step (`B<n>`, `M<n>`, `N<n>`) or a craft's (`L<n>`) is no special item's; any other (`X`, the
-  generators', `R+`, a letter alone, none told) is. The discoveries do not use it; other
-  repositories import it as `@regnotron/game-bots/rarity.ts`.
+- **An item is discovered by its first owner,** whoever that is, whatever its rarity: its first drop
+  for anyone, its author included (a turn's gain, an item a used one found, a level-up's reward:
+  `via` `drop` or `level-up`), its first sighting in anyone's inventory listing (`inventory`), its
+  first craft (`craft`), its first purchase (`purchase`, the buyer), or its first gift (`gift`, the
+  giver, who owned it already, at the gift's time; the receiver is never the first owner). A shop's
+  listing, a generator's outcome, a place's requirements and a creation message forwarded to another
+  bot (§6, `actions.catalogueForwarded`) name an item, but own it for no one: no discovery. So an
+  item the shop sells is discovered by its first buyer, one made in a private chat by its first
+  owner, the first time it is dropped, listed, crafted, bought or given, and a generator the players
+  have owned all season is no news when a turn drops one.
+- **Its first ownership in a group chat** (`group`): discoveries happen in a private chat with
+  @LoreGameBot too (an item first seen in a private inventory listing, first dropped on a private
+  turn), and a consumer that offers items to players hides one until the game has shown it in a
+  group, so that other players are not spoiled. Each item's discovery keeps the item's first
+  ownership in a group chat, by the same rules as a discovery (a drop, a level-up, an inventory
+  listing, a craft, a purchase, a gift; never a shop listing, a generator's outcome, a place's
+  requirements or a forwarded creation), with the same fields: `at`, `by`, `chat`, `message`,
+  `place`, `via`. A discovery in a group is its own (`group` equal to it); one in a private chat has
+  `group: null` until the item's first ownership in a group, which sets it; no later one moves it,
+  and an earlier one told out of order wins, as with the discovery. It is no new discovery: not
+  announced. **A group chat** (`isGroupChat`) is a Telegram chat with a negative id (a group's, a
+  supergroup's) or an IRC channel (`#…`), as the state names chats, live and in a history of the
+  exports (§6.5); a private chat is the bot's `@username` or a positive id, and a discovery that
+  names no chat is in none.
+- **Rarities, classified** (`isSpecialRarity`, `src/rarity.ts`): a faction's ladder step (`B<n>`,
+  `M<n>`, `N<n>`) or a craft's (`L<n>`) is no special item's; any other (`X`, the generators', `R+`,
+  a letter alone, none told) is. The discoveries do not use it; other repositories import it as
+  `@regnotron/game-bots/rarity.ts`.
 - **A recipe is discovered** the first time anyone crafts it (`loregame.recipeMade`, §5.14): its
   `recipe`, as the state knows it by what it took or gave (`recipeMadeOf`: the bot's answer names
   none; none if no one recipe fits), the `item` it gave and its `rarity`, and its `story`.
@@ -1814,19 +1827,22 @@ its creation spoils the wait for it to drop; at its discovery, it is in the game
   alone; none if not known), `chat` and `message` (the bot's answer, or its listing). Items are kept
   by their exact name, recipes by theirs (else, unknown, the item they gave's); the earliest
   discovery wins, so a replay out of order keeps the first. A discoverer known by username alone is
-  known by their id instead once the state links the two (§6.3). `place` (since 0.62.0, #24): the
-  game's place it happened at, a drop's turn's own, else the player's `location` as the state knew
-  it then; none if not known. It cannot be worked out later: a player's place moves at their next
-  turn.
-- **A craft's recipe** is the one the recipes listed tell (`recipeMadeOf`), else (since 0.62.0) the
-  recipe created whose description the craft recites exactly.
+  known by their id instead once the state links the two (§6.3), in an item's `group` too. `place`:
+  the game's place it happened at, a drop's turn's own, else the player's `location` as the state
+  knew it then; none if not known. It cannot be worked out later: a player's place moves at their
+  next turn. An item's entry has `via` and `group` besides (above).
+- **A craft's recipe** is the one the recipes listed tell (`recipeMadeOf`), else the recipe created
+  whose description the craft recites exactly.
 - **The season** bounds it, as the creations (§6.4): one before `season.since` is not kept, and a
   new start drops those before it (a reset's drops nothing, §6.1).
 - **Reads:** `state.discoveries({ kind?, since?, player? })`, the earliest first, each discoverer by
-  the username the state last saw them with; `state.discovery({ kind, name })`, one.
-  **`loregame-state.discovery`** announces each, from live news alone (its `kind`, `name` and entry,
-  its `via` included: a consumer tells a purchase's from a drop's by it).
-- **Backfilled** by a rebuild from the exports (§6.5); the migration to 0.61.0 starts it empty.
+  the username the state last saw them with; `state.discovery({ kind, name })`, one; an item's with
+  its `group`. **`loregame-state.discovery`** announces each, from live news alone (its `kind`,
+  `name` and entry, its `via` included: a consumer tells a purchase's from a drop's by it; an item's
+  `group`, itself or `null`). An item's first ownership in a group after one in a private chat is no
+  new discovery, and is not announced: a consumer that waits for it reads the discovery again.
+- **Backfilled** by a rebuild from the exports (§6.5), `group` included: it follows from the fold,
+  so a rebuild from the log and a history gives it again. The migration to 0.61.0 starts it empty.
   **The migration to 0.63.0** (`ownedFound`) finds each item an inventory the state keeps holds (the
   owner's and every player's) by its holder, at the time the state last set that holding, this
   season's alone, unless found earlier: the earliest ownership the state still knows of, since a
@@ -1835,7 +1851,15 @@ its creation spoils the wait for it to drop; at its discovery, it is in the game
   message or place (the state kept none) and announces nothing. It is a migration, not a rebuild (a
   new `reducerVersion`): the state's log alone would lose what a history of the exports (§6.5) and
   the seeds gave it. For the exact first owners, a history taken again (§6.5, tools/lore-history)
-  rebuilds the state, its discoveries by this rule.
+  rebuilds the state, its discoveries by this rule. **The migration to 0.76.0** (`groupFound`) gives
+  each item's discovery kept without a group ownership its `group`: one whose `chat` is a group,
+  itself; any other, the earliest ownership of the item in a group the state still keeps with its
+  chat, a recipe's first craft (the item it gave, the crafter's, `craft`) or a page of a player's
+  latest inventory listing (each item it listed, theirs at the page's time, `inventory`, no place),
+  else `null`. The state keeps no chat with an inventory's holdings, the catalogue or the shop's
+  history, so those tell none. It announces nothing, and the state kept before a rebuild is given it
+  as the state is. It is a migration, not a rebuild, for the same reason; a history taken again
+  gives the exact one.
 
 ### 6.7 The guardians
 

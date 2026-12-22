@@ -78,14 +78,15 @@
  *   kept, never overridden by a seed or a replay); `loregame-state.created` and `creationAmended`
  *   announce them. A seed of the exports' (tools/creations-seed, `creations-seed` in its store) is
  *   taken at the next start. Added, empty, by the migration to 0.59.0.
- * - **Who discovered what** (#22, docs/game-bots.md §6.6, src/discoveries.ts): `discoveries`, the
+ * - **Who discovered what** (docs/game-bots.md §6.6, src/discoveries.ts): `discoveries`, the
  *   season's: each item's first owner (its first drop for anyone, sighting in an inventory, craft,
- *   purchase, or gift, the giver's), and each recipe's first craft (the item it gave, its story),
- *   with who and when.
+ *   purchase, or gift, the giver's) and its first owner in a group chat (`group`), and each
+ *   recipe's first craft (the item it gave, its story), with who and when.
  *   `state.discoveries({ kind?, since?, player? })` and `state.discovery({ kind, name })` read them;
  *   `loregame-state.discovery` announces each, from live news alone. Added, empty, by the migration
  *   to 0.61.0: a rebuild from the exports fills it. The migration to 0.63.0 finds each item an
- *   inventory holds by its holder, when the state last set it, unless found earlier (`ownedFound`).
+ *   inventory holds by its holder, when the state last set it, unless found earlier (`ownedFound`);
+ *   the migration to 0.76.0 gives each its `group` from what the state keeps (`groupFound`).
  * - **The guardians** (#31, docs/game-bots.md §6.7, src/bestiary.ts): `bestiary`, each guardian
  *   seen made or fought this season, by its exact name: its level, where it was seen, its pictures
  *   (fetched once, from its confirmation, else a turn that fought it). `state.bestiary({ name?,
@@ -187,7 +188,11 @@ import {
 } from '#src/bestiary.ts';
 import { companiesFromNames, type CompanyPage, type Gone, idOf, purged } from '#src/companies.ts';
 import { CREATION_KINDS, creationSchema } from '#src/creations.ts';
-import { itemDiscoverySchema, recipeDiscoverySchema } from '#src/discoveries.ts';
+import {
+  itemDiscoverySchema,
+  itemOwnershipSchema,
+  recipeDiscoverySchema,
+} from '#src/discoveries.ts';
 import {
   BEFORE_HISTORY,
   HISTORY,
@@ -223,6 +228,7 @@ import {
   FORWARDED_EVENT,
   FORWARDED_RECORD,
   freshness,
+  groupFound,
   GUARDIAN_FORWARDED_EVENT,
   GUARDIAN_FORWARDED_RECORD,
   held,
@@ -301,24 +307,37 @@ interface Store {
 /** Every item the owner holds, with its count: kept until the state changes (`src/kept.ts`). */
 const heldKept = keptByState((s: LoreState, _: undefined) => held(s));
 
+/** A discovery as the queries answer it: an item's with its first ownership in a group chat. */
+const discoveryOutput = z.looseObject({
+  kind: z.string(),
+  name: z.string(),
+  at: z.string(),
+  group: itemOwnershipSchema
+    .nullable()
+    .optional()
+    .describe(
+      "An item's first ownership in a group chat: the discovery itself if in a group; null while every one was in a private chat"
+    ),
+});
+
 /** The state's queries (MegaBotTron1999's D227): each on the live state, its answer copied. */
 const QUERIES: Record<string, StateQuery<Kept>> = {
   discoveries: {
-    help: "Who discovered what this season (#22), the earliest first: each item's first drop for anyone, first sighting in an inventory, or first craft, first purchase (the buyer), or first gift (the giver); each recipe's first craft, the item it gave and its story; of a kind, at or after a time, by a discoverer (username or id)",
+    help: "Who discovered what this season, the earliest first: each item's first drop for anyone, first sighting in an inventory, or first craft, first purchase (the buyer), or first gift (the giver), and its first such ownership in a group chat (group: the discovery itself if in a group; null while every one was in a private chat); each recipe's first craft, the item it gave and its story; of a kind, at or after a time, by a discoverer (username or id)",
     input: z.object({
       kind: z.enum(['item', 'recipe']).optional(),
       since: z.string().optional().describe('At or after (ISO)'),
       player: z.string().optional().describe('The discoverer: their id, or username in any case'),
     }),
-    output: z.array(z.looseObject({ kind: z.string(), name: z.string(), at: z.string() })),
+    output: z.array(discoveryOutput),
     run: keptByState((s: LoreState, input: Parameters<typeof discoveriesView>[1]) =>
       discoveriesView(s, input)
     ),
   },
   discovery: {
-    help: "One discovery (#22): an item's by its exact name, a recipe's by its name (else the item it gave's); none if not discovered this season",
+    help: "One discovery: an item's by its exact name, with its first ownership in a group chat (group), a recipe's by its name (else the item it gave's); none if not discovered this season",
     input: z.object({ kind: z.enum(['item', 'recipe']), name: z.string() }),
-    output: z.looseObject({ kind: z.string(), name: z.string(), at: z.string() }).nullable(),
+    output: discoveryOutput.nullable(),
     run: keptByState((s: LoreState, input: Parameters<typeof discoveryOf>[1]) =>
       discoveryOf(s, input)
     ),
@@ -896,13 +915,16 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
           kind: z.enum(['item', 'recipe']),
           name: z.string().describe("The item's exact name, or the recipe's (else its item's)"),
           via: itemDiscoverySchema.shape.via.optional().describe("An item's: how"),
+          group: itemDiscoverySchema.shape.group
+            .optional()
+            .describe("An item's: its first ownership in a group chat, none if in a private one"),
           ...recipeDiscoverySchema
             .pick({ recipe: true, item: true, rarity: true, story: true })
             .partial()
             .describe("A recipe's: the recipe, the item it gave, its story").shape,
         })
         .describe(
-          "A thing first turned up in the game (#22): an item's first owner (its first drop, inventory sighting, craft, purchase or gift; `via` says which); a recipe's first craft"
+          "A thing first turned up in the game: an item's first owner (its first drop, inventory sighting, craft, purchase or gift; `via` says which); a recipe's first craft. An item's first ownership in a group chat after one in a private chat is no new discovery"
         ),
       created: creationSchema
         .extend({
@@ -1660,6 +1682,21 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
           store.write(doc, {
             ...kept,
             state: { ...kept.state, catalogue: catalogueSeen(kept.state) },
+          });
+        }
+      },
+      // 0.76.0 keeps each item's first ownership in a group chat (`group`): a discovery kept
+      // without it is given it from what the state holds (`groupFound`), itself if it happened in a
+      // group; else the earliest group ownership the state keeps with its chat, else none. A
+      // migration, not a rebuild (a new `reducerVersion`): the log alone would lose what the
+      // exports' history gave. The state kept before a rebuild is given it as the state is.
+      (store: Store) => {
+        for (const doc of [STATE_DOC, BEFORE_HISTORY]) {
+          const kept = store.read<{ state?: Partial<LoreState> }>(doc);
+          if (kept?.state?.discoveries === undefined) continue;
+          store.write(doc, {
+            ...kept,
+            state: { ...kept.state, discoveries: groupFound(kept.state) },
           });
         }
       },
