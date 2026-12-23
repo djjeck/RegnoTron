@@ -64,7 +64,9 @@ formatting. Address every error before marking a sub-task complete.
   messages). Nothing about anyone's strategy, alliances or automation. Use made-up players (Alfa,
   Bravo, Juno, `alice`) and `example.net`. Before every commit, scan the change for tokens, keys,
   long numbers that could be ids, and names, and run gitleaks:
-  `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.28.0 git /repo --no-banner -v`.
+  `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.28.0 git /repo --no-banner -v`. Without
+  Docker, the same version's binary does it, on Windows under WSL: `gitleaks git . --no-banner -v`
+  (`--log-opts=-<n>` for the last n commits alone).
 - **Test data is synthetic.** Tests and fixtures are made up, never copied from a real chat, log or
   export; tests never read real exports. `tools/lore-check`, `tools/market-seed`,
   `tools/media-seed`, `tools/sightings-seed`, `tools/creations-seed` and `tools/lore-history` replay
@@ -133,5 +135,9 @@ formatting. Address every error before marking a sub-task complete.
   `norelec-classic`), not kept as old code paths. A new message form gets a test line in
   `modules/norelec/src/game/parse-line.test.ts` and, if it spans lines, a fixture in
   `modules/norelec/test/bot-messages.ts` ([docs/bot-protocol.md](docs/bot-protocol.md) §5).
+- **A bot's answer is often a message of its own, not a reply:** @LoreGameBot answers many commands
+  so. A parser pairs an answer with its command through its spec's `pair` (the shell's D248), never
+  by `replyTo` alone, and its tests send the answer as the bot does: standalone, with other messages
+  in between.
 - **Docs** say once at the top the date they describe ("Documented as of"); the game changes often,
   and whoever notices a change updates the doc and its date.
