@@ -20,6 +20,8 @@ The turns of the group's game bots, read on the turn plugins of `@megabottron199
   as the profiles show it (#31);
 - `src/skills.ts`: the `/abilita` menu (`parseSkillMenu`); `src/equipment.ts`: the answers to
   `/equipaggia` (`parseEquip`); `src/stats.ts`: a player's stats now, and their mismatches;
+- `src/walk.ts`: the game's rules of moving, a pure walk up a player's ladder and down it and back,
+  crafting what they lack from the recipes it is given; `src/reach.ts` walks it with the state's;
 - `src/answer-watch.ts`: whose answer a message of the bot's own is, in the group, where it replies
   to no command (`AnswerWatch`, which the accumulo's, the training's, the gifts' and the market's
   watches are), an answer heard before its command held a moment and paired late (`takeLate`);
@@ -27,10 +29,9 @@ The turns of the group's game bots, read on the turn plugins of `@megabottron199
   `epiclorelec`), `loregame-state`, the state plugin on @LoreGameBot's turns (with the owner's
   readiness), and `epiclorelec-ready`, @EpicLorelecBot's readiness state.
 
-@InventoryBot's parser, the plugin `inventorybot`, is no longer here: it is the module
-`inventorybot` of [InventoryBotTron](https://github.com/djjeck/InventoryBotTron), beside its
-grammar, with the same plugin id and the same `inventorybot.turn` events. This module imports no
-other.
+@InventoryBot's parser, the plugin `inventorybot`, is the module `inventorybot` of
+[InventoryBotTron](https://github.com/djjeck/InventoryBotTron), beside its grammar, with the same
+plugin id and the same `inventorybot.turn` events. This module imports no other.
 
 It plays nothing. The bots are described in [docs/game-bots.md](../../docs/game-bots.md).
 
@@ -277,11 +278,15 @@ by anyone, and the state keeps which have been (`state.guardians()`), as refusal
 arrivals tell; a neutralizing ticket (`loregame.neutral`) opens the neutral ladder for 10 hours a
 ticket (a player of `Il Neutrale` needs none, and a ticket's player is asked no guardian there).
 `state.trip({ to })` plans a trip before it is made: the way, and what each step takes of the
-player; `state.reach({ player? })` tells how far a player can climb now: from where they are (back
+player; `state.reach({ player? })` tells how far a player can move now: from where they are (back
 from the neutral ladder first), up their faction's ladder, each step's level, guardians and items
-taken from a copy of their inventory, re-entered steps paid again; K (`reached`), the step they stop
-at (`next`, with what they would lack), `top`, or why it cannot be told (`unknown`)
-(docs/game-bots.md §5.9, §6).
+taken from a copy of their inventory, re-entered steps paid again, an item not held crafted from the
+state's recipes; K (`reached`), the step they stop at (`next`, each item it takes classified, and
+what they would lack), `top`, or why it cannot be told (`unknown`); and `down`, the deepest step of
+their own ladder they can walk down to and back up from. It is the walk of `src/walk.ts` (pure,
+exported for consumers: `walkUp`, `walkDown`, `recipesForWalk`, `ladderOfAlignment`), which owns the
+game's rules of moving and takes the places, guardians, recipes and player as plain data, so a
+consumer that knows more recipes than the state walks with its own (docs/game-bots.md §5.9, §6).
 
 **The pictures.** An arrival, a `/v` and a season's creation card (its generator's outcome) are a
 photo of the place; `loregame.travel` and `loregame.generated` carry the answer's message id
@@ -554,7 +559,7 @@ which depend on the time asked, are worked out at each call.
 | `actions.catalogueForwarded({ item, rarity, at })`                               | Adds an item to the catalogue from a creation message forwarded to another bot (`via: forwarded`, `first` the message's time, `seen: null`), a fact of the node's log; no discovery: `{ ok: true, added }` (`added: false`, listed already, nothing logged) or `{ ok: false, error }`                                                                                                                                                 |
 | `actions.bestiaryForwarded({ name, level, at, picture? })`                       | Adds a guardian to the bestiary from a creation message forwarded to another bot (`level` `L<n>`; `picture` the message's photo, the core's `Media`, an image), or gives one known without a picture this one, a fact of the node's log; its author stays its creation's: `{ ok: true, added, pictured }` (both false: nothing changed, nothing logged) or `{ ok: false, error }` (`before the season` for one made before its start) |
 | `state.trip({ to, player?, at? })`                                               | A trip planned: its way, each step's level, items and guardians (made or not), and whether it is open                                                                                                                                                                                                                                                                                                                                 |
-| `state.reach({ player? })`                                                       | How far a player can climb now: K (`reached`), the step they stop at (`next`, what they would lack), `top`, or why not known (`unknown`)                                                                                                                                                                                                                                                                                              |
+| `state.reach({ player? })`                                                       | How far a player can move now: K (`reached`), the step they stop at (`next`, each item classified, what they would lack), `top`, or why not known (`unknown`); the recipes it crafted (`crafted`); how deep down their ladder they can go and come back (`down`)                                                                                                                                                                      |
 | `state.holders({ item })`                                                        | Who holds an item, by its exact name, with how many                                                                                                                                                                                                                                                                                                                                                                                   |
 | `state.ban({ player? })`                                                         | A player's ban (the owner's unless named): `{ until, since }`                                                                                                                                                                                                                                                                                                                                                                         |
 | `state.bans()`                                                                   | Every banned player, with their ban                                                                                                                                                                                                                                                                                                                                                                                                   |

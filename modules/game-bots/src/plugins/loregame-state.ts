@@ -41,7 +41,8 @@
  *   the next start where those held are older, or none), `state.guardians()` (the places a guardian has been made at,
  *   by anyone, as told), `state.trip({ to, player?, at? })` (a trip planned before it is made:
  *   its way, and what each step takes of the player, src/trips.ts) and `state.reach({ player? })`
- *   (how far a player can climb now, src/reach.ts).
+ *   (how far a player can move now, up their ladder and down it and back, src/reach.ts, the walk
+ *   of src/walk.ts with the state's recipes).
  * - **The market** (docs/game-bots.md §5.11): `state.market()` (the companies there are, by id, each
  *   its name and latest value; and the bot's updates' schedule as their times teach it, the next
  *   due, those missed), `state.marketHistory({ company?, since?, until? })` (each company's values
@@ -581,7 +582,7 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
       tripOf(s, input.to, input.at === undefined ? Date.now() : Date.parse(input.at), input.player),
   },
   reach: {
-    help: "How far a player (the owner unless named) can climb now: from where they are (back to their faction's ladder first, if on the neutral one), up it a step at a time, each step's level (unchecked when theirs or its is unknown), guardians made and items taken from a copy of their inventory. `reached` is K, the highest step of their ladder they can be at; `next` the step they stopped at, with what they would lack; `top` when no place above is known; `unknown` why the walk could not be told (player, alignment, location, way back, requirements, guardian)",
+    help: "How far a player (the owner unless named) can move now: from where they are (back to their faction's ladder first, if on the neutral one), up it a step at a time, each step's level (a place's step, unchecked when theirs is unknown), guardians made and items taken from a copy of their inventory, an item not held crafted from the state's recipes. `reached` is K, the highest step of their ladder they can be at; `next` the step they stopped at, each item it takes classified (`needs`: held-exact, held-floor, craftable or missing, each sure or not) and what they would lack; `top` when no place above is known; `unknown` why the walk could not be told (player, alignment, location, way back, requirements, guardian); `crafted` the recipes the walk made. `down`: on their own ladder, the deepest step they can walk down to and back up from (`deepest`, each step paid again), the depth that fails (`next`) and why not told (`unknown`, off ladder among them). What a craftable item says a recipe gives is the game's secret, as `made`",
     input: z.object({ player: z.string().optional() }),
     output: z.looseObject({
       player: playerRefSchema.nullable(),
@@ -593,6 +594,16 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
       next: z.looseObject({ code: z.string() }).nullable(),
       top: z.boolean(),
       unknown: z.string().nullable(),
+      crafted: z.array(z.string()),
+      down: z
+        .looseObject({
+          deepest: z.object({ code: z.string(), step: z.number() }).nullable(),
+          path: z.array(z.string()),
+          next: z.looseObject({ code: z.string(), depth: z.number() }).nullable(),
+          bottom: z.boolean(),
+          unknown: z.string().nullable(),
+        })
+        .nullable(),
     }),
     run: keptByState((s: LoreState, input: { player?: string }) => reachOf(s, input.player)),
   },

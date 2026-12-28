@@ -46,6 +46,7 @@ function state(o: {
   listed?: boolean;
   places?: Record<string, ReturnType<typeof place>>;
   guardians?: Record<string, boolean>;
+  recipes?: LoreState['recipes'];
 }): LoreState {
   const s = initialState();
   const p = initialPlayer(AT);
@@ -80,6 +81,7 @@ function state(o: {
     },
     places: o.places ?? PLACES,
     guardians: o.guardians ?? { B1: true, B2: true },
+    recipes: o.recipes ?? {},
   };
 }
 
@@ -227,5 +229,41 @@ describe('how far a player can climb', () => {
     expect(
       reachOf(state({ held: { 'un sasso': { qty: 0, exact: false } } }), 'bob').next
     ).toMatchObject({ unsure: [item('un sasso')] });
+  });
+
+  it('crafts with the state’s recipes, and tells how deep they can go and come back', () => {
+    // Two leaves make a stone; a recipe whose item is the game's secret still is not crafted.
+    const recipes = {
+      'La pietra': {
+        level: 1,
+        ingredients: [{ item: 'una foglia', rarity: 'B1', tags: [], qty: 2 }],
+        made: { item: 'un sasso', rarity: 'B1', tags: [] },
+        as_of: AT,
+      },
+      'Il segreto': { level: 1, ingredients: [], made: null, as_of: AT },
+    };
+    const r = reachOf(state({ held: { 'una foglia': { qty: 2 } }, recipes }), 'bob');
+    expect(r).toMatchObject({
+      path: ['B2'],
+      crafted: ['La pietra'],
+      next: {
+        code: 'B3',
+        needs: [
+          { item: 'un sasso', held: 'missing', sure: true },
+          { item: 'una pigna', held: 'missing', sure: true },
+        ],
+      },
+      down: { deepest: null, bottom: true, unknown: null },
+    });
+    // At B3: down to B2 and back takes a stone each way, and B3's cone; to B1, a third stone.
+    const held = { 'un sasso': { qty: 2 }, 'una pigna': { qty: 1 } };
+    expect(reachOf(state({ at: 'B3', held }), 'bob').down).toMatchObject({
+      deepest: { code: 'B2', step: 2 },
+      path: ['B2', 'B3'],
+      next: { depth: 1, code: 'B3', lacking: [item('un sasso')] },
+    });
+    // Off their ladder, there is no way down it to tell; without a place, no down at all.
+    expect(reachOf(state({ at: 'N3' }), 'bob').down).toMatchObject({ unknown: 'off ladder' });
+    expect(reachOf(state({ at: 'X' }), 'bob')).toMatchObject({ unknown: 'location', down: null });
   });
 });

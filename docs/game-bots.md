@@ -1,6 +1,6 @@
 # The game bots RegnoTron reads
 
-Documented as of 10 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
+Documented as of 28 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
 has other game bots, each with its own game played one turn at a time. RegnoTron reads the turns of
 two of them, @LoreGameBot and @EpicLorelecBot, in `modules/game-bots/`: their reply grammars
 (`src/replies.ts`) and their parser plugins in `src/plugins/`. @InventoryBot's parser, the plugin
@@ -527,6 +527,10 @@ The game's places ("stagioni") ask a level and items to enter, consumed at the a
   than that misleads: the items change as players generate (an item added for a faction's place at a
   season the game picks), so each place's are as last told, and an arrival tells them anew (what it
   consumed is what the place takes; nothing consumed, nothing).
+- **A place's level:** a player whose profile level is below a place's step cannot enter it, up or
+  down: a place of step N asks level N [owner]. Every place whose level was told asked its step's
+  [M: 8 of 8 in the owner's export of October–November 2026], so a place whose level was never told
+  (an arrival's alone) is taken to ask its step's.
 - **The ladders:** the places are three ladders, the good's `B1`, `B2`, …, the evil's `M1`, …, and
   the neutral `N1`, …; each place leads to the step before and after it in its own (`/v`'s exits,
   every one in the exports), and some neutral places to the same step of the factions' ladders:
@@ -1284,26 +1288,59 @@ It is a floor, not the truth, while the turns are all it reads:
   (not one of `Il Neutrale`), whether `Neutralizzato` holds; `ok` is true, false (something known
   lacking), or none (a step it cannot tell: a place whose requirements were never told, a guardian
   not known, an inventory not listed).
-- **How far a player can climb** (`state.reach({ player? })`, `src/reach.ts`): from where a player
-  is (the owner unless named), up their faction's ladder (`Bene` `B`, `Male` `M`, `Neutrale` `N`,
-  from their `alignment`), a step at a time. A player below the highest place they reached (gone
-  down to play a lower place's turns) walks up from where they are, **each step entered again taking
-  its items again**, so one who spent them is stuck lower; a faction's player on the neutral ladder
-  walks back first, the shortest way through the exits told and the ladders' steps (`N1` to `B1`,
-  `N2` to `B2`, `N3` through `N2`), each place on the way entered as any other (a neutral one asks
-  no guardian of them; neutrality is not checked, as its end throws them out to their own ladder
-  anyway). Each step needs its level (**not checked where the player's is unknown**: few profiles
-  are read, and where they stand bounds it; a place whose level was never told asks its step's, as
-  every place told does [M: 8 of 8 in the owner's export of October–November 2026]), each guardian
-  it asks made, and its items, one each, from a copy of their inventory. The answer: `player`,
-  `ladder`, `from`, `level`, `path` (the places entered), `reached` (K: `{ code, step }`, the
-  highest step of their ladder they can be at now; none if they cannot get back to it), `next`
-  (where the walk stopped: `code`, `name`, `level` (`level_told` false when its step's), `level_ok`,
-  `lacking`, the items it takes they would lack after the walk, `unsure`, those of them the state
-  cannot be sure of, `guardians`, those known not made), `top` (no place known above K), `unknown`
-  (why it could not be told: `player`, `alignment`, `location`, `way back`, `requirements`, a step
-  never told, or `guardian`, one not known made) and `unsure` (the items taken whose count is not
-  exact).
+- **How far a player can move** (`state.reach({ player? })`, `src/reach.ts`): the walk below over
+  the state's places, guardians made and recipes, for a player (the owner unless named): their
+  faction's ladder (`Bene` `B`, `Male` `M`, `Neutrale` `N`, from their `alignment`), their
+  `location`, their profile's `level` and their inventory (whole once listed). The answer: `player`,
+  `ladder`, `from`, `level`, the walk up's fields (its `unknown` also `player` or `alignment`, not
+  known) and `down`, the walk down and back (none without the player, their alignment or a place of
+  a ladder).
+- **The walk** (`src/walk.ts`, pure, exported for consumers: `walkUp(world, walker)`,
+  `walkDown(world, walker)`): the game's rules of moving (§5.9), over plain data in the shapes the
+  state's queries answer. `world` is `places` (`state.places()`), `guardians` (`state.guardians()`)
+  and `recipes`, tried in order, each `{ name, made, ingredients }` (`made` the item it gives, each
+  ingredient `{ item, qty }`): `recipesForWalk(state.recipes())` gives the state's own whose item
+  given and counts are known, and a consumer that knows more recipes than the state (from other
+  sources) passes its own. `walker` is `{ ladder, at, level, items, whole }`: their ladder
+  (`ladderOfAlignment` reads a profile's alignment), their place's code, their level (none if not
+  known), their inventory's items (each `qty` and `exact`: a count not exact is a floor only) and
+  whether it was listed whole (an item it does not name, they hold none of).
+  - **Each place entered takes its items,** one each, from one copy of the inventory, again when
+    entered again, so a player below the highest place they reached (gone down to play a lower
+    place's turns) who spent them is stuck lower. Each step needs its level (§5.9: as told, else its
+    step's; **not checked where the player's is unknown**: few profiles are read, and where they
+    stand bounds it), each guardian it asks made (by anyone; a neutral place asks none of a
+    faction's player), and its items.
+  - **An item not held is crafted** from a recipe that gives it: its ingredients, as many of each as
+    it takes, drawn from the same copy, each held or crafted in turn through chains of recipes (one
+    whose item is already being crafted down the chain is not tried), so an ingredient spent on one
+    need is not there for another; a craft gives one of its item (§5.14). Held items go first, then
+    the recipes in order, the first that can be made.
+  - **Up** (`walkUp`): from where they are, a faction's player on the neutral ladder walking back
+    first, the shortest way through the exits told and the ladders' steps (`N1` to `B1`, `N2` to
+    `B2`, `N3` through `N2`; neutrality is not checked, as its end throws them out to their own
+    ladder anyway), then up a step at a time: `path` (the places entered), `reached` (K:
+    `{ code, step }`, the highest step of their ladder they can be at now; none if they cannot get
+    back to it), `next` (where it stopped), `top` (no place known above K), `unknown` (why it could
+    not be told: `location`, not a ladder's place; `way back`, none known; `requirements`, a step
+    never told; `guardian`, one not known made), `unsure` (the items taken that it is not sure they
+    have: held per a floor, or crafted from one) and `crafted` (the recipes made, in order).
+  - **Down and back** (`walkDown`): on their own ladder alone, the deepest step D below theirs, S,
+    that they can walk down to (S−1, …, D) and back up from (D+1, …, S, S entered again), each depth
+    walked from the whole copy, from S−1 down until one fails: `deepest` (D; none if not even S−1
+    and back), `path` (D's walk), `next` (the depth that fails, `depth`, and where its walk
+    stopped), `bottom` (no place known below D), `unknown` (as up's, or `off ladder`), `unsure` and
+    `crafted`.
+  - **A step stopped at** (`next`): `code`, `name`, `level` (`level_told` false when its step's),
+    `level_ok`, `needs` (each item it takes, as the place lists it, with `held`: `held-exact`,
+    `held-floor`, `craftable` from what they hold, or `missing`; `sure`, that it rests on exact
+    counts alone: never a floor's, a craft's when every ingredient's count is exact, a missing
+    item's when its count is exact or a whole listing names none of it, and so for each ingredient
+    of the recipes that give it; `crafts`, the recipes made for it), `lacking` (the missing ones),
+    `unsure` (those of them not sure), `guardians` (those known not made) and `sure` (they surely
+    cannot enter it: their level too low, a guardian not made, or an item surely missing). **What a
+    craftable item tells a recipe gives is the game's secret,** as `made` is: for choosing alone,
+    never shown to players.
 - **The shop** (§5.12, `shop`): its `day` (the date in Italy, when it changes), its `sagra` and its
   `items` (each `item`, `rarity`, `tags`, `price`), as the day's latest listing told, whoever's (one
   for every player); the items each player has bought that day, apart (`bought`, by player, as their
