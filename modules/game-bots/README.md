@@ -511,16 +511,16 @@ the reply lost: it changes no count, and marks the inventory `uncertain` in `sta
 **Its queries are cheap to ask again** (MegaBotTron1999's D227, its plugin guide's rules 2.5 to
 2.7): the shell runs a query on the live state and copies its answer, and each query that works its
 answer out (`reach`, `recipes`, `recipe`, `player`, `stat`, `profile`, `profilePicture`,
-`inventory`, `holders`, `creations`, `creation`, `bestiary`, `itemPictures`, `discoveries`,
-`discovery`, `mark`, `ban`, `market`, `marketHistory`, `investments`, `held`, `count`) keeps it by
-the state's identity and its input (`src/kept.ts`), until the state changes: its reducer returns a
-new state for a change and never changes the one it is handed, and no query changes it. A query that
-names a player by username (`player`, `mark`, `ban`, `stat`, `profile`, `profilePicture`,
-`inventory`, `investments`, `shop`, `recipe`, `trip`, `reach`, `creations`, `bestiary`,
-`discoveries`) is asked by the id the account's people directory gives it, at query time, unless the
-state still keeps that player by the username. Those that hand a section back as it is (`places`,
-`catalogue`, `shopSeen`, …) cost nothing to answer; `shop` and `trip`, which depend on the time
-asked, are worked out at each call.
+`inventory`, `players`, `holders`, `creations`, `creation`, `bestiary`, `itemPictures`,
+`discoveries`, `discovery`, `mark`, `ban`, `market`, `marketHistory`, `investments`, `held`,
+`count`) keeps it by the state's identity and its input (`src/kept.ts`), until the state changes:
+its reducer returns a new state for a change and never changes the one it is handed, and no query
+changes it. A query that names a player by username (`player`, `mark`, `ban`, `stat`, `profile`,
+`profilePicture`, `inventory`, `investments`, `shop`, `recipe`, `trip`, `reach`, `creations`,
+`bestiary`, `discoveries`) is asked by the id the account's people directory gives it, at query
+time, unless the state still keeps that player by the username. Those that hand a section back as it
+is (`places`, `catalogue`, `shopSeen`, …) cost nothing to answer; `shop` and `trip`, which depend on
+the time asked, are worked out at each call.
 
 | Interface                                                                        | Answers                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -547,6 +547,7 @@ asked, are worked out at each call.
 | `actions.bestiaryForwarded({ name, level, at, picture? })`                       | Adds a guardian to the bestiary from a creation message forwarded to another bot (`level` `L<n>`; `picture` the message's photo, the core's `Media`, an image), or gives one known without a picture this one, a fact of the node's log; its author stays its creation's: `{ ok: true, added, pictured }` (both false: nothing changed, nothing logged) or `{ ok: false, error }` (`before the season` for one made before its start) |
 | `state.trip({ to, player?, at? })`                                               | A trip planned: its way, each step's level, items and guardians (made or not), and whether it is open                                                                                                                                                                                                                                                                                                                                 |
 | `state.reach({ player? })`                                                       | How far a player can move now: K (`reached`), the step they stop at (`next`, each item classified, what they would lack), `top`, or why not known (`unknown`); the recipes it crafted (`crafted`); how deep down their ladder they can go and come back (`down`)                                                                                                                                                                      |
+| `state.players()`                                                                | Every player the state knows of, the owner first, each by reference (their id, else their username)                                                                                                                                                                                                                                                                                                                                   |
 | `state.holders({ item })`                                                        | Who holds an item, by its exact name, with how many                                                                                                                                                                                                                                                                                                                                                                                   |
 | `state.ban({ player? })`                                                         | A player's ban (the owner's unless named): `{ until, since }`                                                                                                                                                                                                                                                                                                                                                                         |
 | `state.bans()`                                                                   | Every banned player, with their ban                                                                                                                                                                                                                                                                                                                                                                                                   |

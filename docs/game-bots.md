@@ -1657,7 +1657,8 @@ username is looked up when shown, never stored beside the id:
   `state.player({ name })`, `mark({ name })`, `ban`, `stat`, `profile`, `inventory`, `investments`,
   `shop`, `recipe`, `trip`, `reach`, `creations` and `discoveries` (`player`). A username the
   directory does not know (the account has not seen them since the instance started) finds a player
-  kept by id only by their id. `state.holders` answers each holder's `player` alone.
+  kept by id only by their id. `state.holders` answers each holder's `player` alone, and
+  `state.players()` each player known, the owner first.
 - **The migration to 0.67.0** translates the state kept (and the state kept before a rebuild, and a
   creations seed waiting in the store): each person by their id where the state knew it (an id it
   kept them by, or the username a player kept by id had last), else by their username alone; each

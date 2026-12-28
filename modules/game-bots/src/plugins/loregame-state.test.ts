@@ -144,6 +144,7 @@ describe('the loregame-state node', () => {
       'recipe',
       'trip',
       'reach',
+      'players',
       'holders',
       'count',
       'health',
@@ -1829,6 +1830,8 @@ describe('the inventory, as /zaino and /i list it', () => {
       { player: { username: 'bob' }, qty: 7, exact: true },
       { player: { username: 'alice' }, qty: 2, exact: true },
     ]);
+    // Every player known, the owner first.
+    expect(run.read('players')).toEqual([{ username: 'alice' }, { username: 'bob' }]);
     // An empty inventory has no pages: it is whole.
     const carols = await run.group('carol', '/zaino');
     await run.group('LoreGameBot', 'carol, il tuo inventario è vuoto!', { replyTo: carols });

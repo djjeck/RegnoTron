@@ -27,7 +27,8 @@
  *   word that it is full (`ready`), and the `drift` between the two.
  *   `loregame-state.accumuloReady`, `accumuloUsed` and `accumuloDrift` announce each change from
  *   live news.
- * - **The players** (`state.player({ name })`): every player's turns the account reads, the
+ * - **The players** (`state.player({ name })`, and `state.players()`, each one known by reference):
+ *   every player's turns the account reads, the
  *   owner's included, kept by reference (their id, else their username alone): their name and level in the game, their turns seen, those a
  *   "too soon" told of (played in their private chat, which the account does not read), their rest,
  *   their accumulo, their trainings, their XP and level-ups, their last profile
@@ -265,6 +266,7 @@ import {
   placesOf,
   type Player,
   playerOf,
+  playersKnown,
   profileOf,
   profilePictureOf,
   recipeOf,
@@ -606,6 +608,11 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
         .nullable(),
     }),
     run: keptByState((s: LoreState, input: { player?: string }) => reachOf(s, input.player)),
+  },
+  players: {
+    help: 'Every player the state knows of, the owner first (if known), each by reference (their id, else their username): showing their username is the caller’s',
+    output: z.array(playerRefSchema),
+    run: keptByState((s: LoreState) => playersKnown(s)),
   },
   holders: {
     help: 'Who holds an item, by its exact name: each player the state knows of (the owner too), with how many and whether it is exact, most first',

@@ -3841,6 +3841,15 @@ export function keyOfQuery(s: LoreState, player?: string): string | null {
   return keyIn(s, player) ?? player;
 }
 
+/** Every player the state knows of, by reference: the owner first (if known), then the others. */
+export function playersKnown(s: LoreState): PlayerRef[] {
+  const owner = ownerKey(s);
+  const others = Object.keys(s.players)
+    .filter((key) => key !== owner)
+    .map(refOfKey);
+  return s.owner.player === null ? others : [s.owner.player, ...others];
+}
+
 /** Who holds an item, by its name, as the state knows: each player (the owner too) and how many. */
 export function holdersOf(s: LoreState, item: string): Holder[] {
   const out: Holder[] = [];
