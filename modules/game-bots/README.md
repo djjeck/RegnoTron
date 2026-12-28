@@ -17,7 +17,7 @@ The turns of the group's game bots, read on the turn plugins of `@megabottron199
   whose they are (`TrainingWatch`) and its cooldown of a day (`TRAINING_MECHANICS`);
 - `src/profile.ts`: @LoreGameBot's profile, the answer to `/info` and `/me` (`parseProfile`), and
   its levels' XP (`xpForLevel`, `levelForXp`); `src/profile-picture.ts`: a player's profile picture
-  as the profiles show it (#31);
+  as the profiles show it;
 - `src/skills.ts`: the `/abilita` menu (`parseSkillMenu`); `src/equipment.ts`: the answers to
   `/equipaggia` (`parseEquip`); `src/stats.ts`: a player's stats now, and their mismatches;
 - `src/walk.ts`: the game's rules of moving, a pure walk up a player's ladder and down it and back,
@@ -35,7 +35,7 @@ plugin id and the same `inventorybot.turn` events. This module imports no other.
 
 It plays nothing. The bots are described in [docs/game-bots.md](../../docs/game-bots.md).
 
-**People by reference (0.67.0).** Every event and every state names a person by a player reference
+**People by reference.** Every event and every state names a person by a player reference
 (`src/player-ref.ts`): `{ id }`, their stable Telegram id, whenever it is known, else `{ username }`
 alone, while no connector has seen them; **never both, never neither** (`playerRefSchema` and
 `PlayerRef` refuse it). A username is looked up when shown, in the shell's people directory
@@ -43,21 +43,16 @@ alone, while no connector has seen them; **never both, never neither** (`playerR
 owner while the account knows neither), a gift's `to`, a company's `leader` and its members'
 `player`. The state swaps a username it keeps alone for the id once the people directory gives it
 (`loregame.identified`, its own, never published), or a rename (`loregame.renamed`, which pairs the
-two as what it tells) moves it. **Breaking (since 0.56.0's `playerName` and `playerId`):** read
-`player.id`, else `player.username`; `toName`/`toId` are `to`, `leaderName`/`leaderId` are `leader`;
+two as what it tells) moves it. A consumer reads `player.id`, else `player.username`;
 `state.holders` answers each holder's `player` alone; `actions.amendCreation` takes `player`. The
-state and the log read the new form alone: an instance's existing event log must be migrated to it
-before the node reads it again; the node's own migration translates the state it keeps
+state and the log read references alone: an event naming a person otherwise is refused, and the
+node's own migration translates a state kept otherwise (docs/game-bots.md §6.3).
+
+**The parser's own stores by id.** The bans and the flows the parser keeps across restarts, and the
+inventory listings it remembers, key each person by their id whenever it is known (the sender's, the
+account's own, the people directory's), else by their username alone, swapped for the id once known;
+a store kept by username is re-keyed at the parser's start and as people are heard. No event changes
 (docs/game-bots.md §6.3).
-
-**The parser's own stores by id (0.67.1).** The bans and the flows the parser keeps across restarts,
-and the inventory listings it remembers, key each person by their id whenever it is known (the
-sender's, the account's own, the people directory's), else by their username alone, swapped for the
-id once known; a store kept by 0.67.0 is re-keyed at the parser's start and as people are heard. No
-event changes (docs/game-bots.md §6.3).
-
-An instance that ran `inventorybot` from this module (0.1.0) moved it to InventoryBotTron by the
-steps in this README's git history (game-bots 0.1.1).
 
 ## Configuration
 
@@ -126,9 +121,7 @@ beside the turn, ticked by default, with its mechanics:
   waiting in the group, any player's (the player tells it each send, through the state), and the
   parser's pairing (below) gives the shell's parser the same send: both events are published, each
   declared the command's answer, the readiness records the answer, and the turns are free in the
-  state at once. The player sees the answer at its next look, within seconds (before 0.71.2 the
-  shell's parser paired none of the group's, and the player waited its two minutes for an answer,
-  the core telling the owner the command went unanswered);
+  state at once. The player sees the answer at its next look, within seconds;
 - **a use by hand** counts too, in private or in the group, `/acc` included: it is not ready again
   until the next turn's line.
 
@@ -148,17 +141,17 @@ default:
 
 Nothing else is to configure: the player's checklist offers both, and its chat-out edge follows.
 
-**Pairing the answers (0.71.2, MegaBotTron1999's D248).** The shell's parser pairs a message of the
-bot's that replies to one of the owner's sends with it; one that replies to none, each parser's spec
-says (`pair`). `loregame` pairs it with the send its own watches paired it with: an answer to
-`/accumulo` or to `/allenati`, given the oldest command waiting in its chat, every player's it heard
-counted (so another player's answer, the same words, is none of the owner's), within the watch's
-wait (`src/answer-watch.ts`); the watches hear each message, and each send a player tells, before
-the shell's parser, so that it pairs as they did, an answer heard before its send was told (#16)
-included. Any other message: in private, the chat's last send, unanswered and at most two minutes
-older (`firstInPrivate`, the rule before D248); in the group, none. `epiclorelec` pairs by
-`firstInPrivate`: its "too soon" replies to the command, and in private the first message after a
-turn answers it. Neither warns at load that it declares no pairing.
+**Pairing the answers (MegaBotTron1999's D248).** The shell's parser pairs a message of the bot's
+that replies to one of the owner's sends with it; one that replies to none, each parser's spec says
+(`pair`). `loregame` pairs it with the send its own watches paired it with: an answer to `/accumulo`
+or to `/allenati`, given the oldest command waiting in its chat, every player's it heard counted (so
+another player's answer, the same words, is none of the owner's), within the watch's wait
+(`src/answer-watch.ts`); the watches hear each message, and each send a player tells, before the
+shell's parser, so that it pairs as they did, an answer heard before its send was told included. Any
+other message: in private, the chat's last send, unanswered and at most two minutes older
+(`firstInPrivate`); in the group, none. `epiclorelec` pairs by `firstInPrivate`: its "too soon"
+replies to the command, and in private the first message after a turn answers it. Neither warns at
+load that it declares no pairing.
 
 **What it logs.** While an owner's `/accumulo` or `/allenati` waits for its answer, the parser logs
 (the instance's output) the send it waits for and each message of the bot's in that chat: its id,
@@ -168,8 +161,8 @@ account; the account's own echo) waits for one answer.
 
 **Profiles.** Any profile of the bot's (`/info`, `/me`, `/info <username>`), in any chat, is
 published as `loregame.profile` for the player its first line names (docs/game-bots.md §5.5): every
-line read, one it cannot read kept in `unread`; since 0.69.0 with its message's id (`message`) and
-what the message carries besides its text (`media`: `photo`, the player's profile picture, #31).
+line read, one it cannot read kept in `unread`; with its message's id (`message`) and what the
+message carries besides its text (`media`: `photo`, the player's profile picture).
 
 **The inventory.** `/zaino` and `/i` are published as `loregame.inventory`, a page at a time: the
 first from the message, each turned from its edit (MegaBotTron1999's D144), with which page it is
@@ -198,43 +191,42 @@ state keeps one list, the day's, with each player's purchases apart, and every i
 sale; `loregame-state.shopChanged` announces a new day's items, or the day's told otherwise, with
 those never seen on sale before (docs/game-bots.md §5.12, §6).
 
-**`/negozio`** (`/shop`) is among the bot's commands the parser names (since 0.51.0), and the state
-declares it ready again at midnight in Italy (`resetsAt`, MegaBotTron1999's D165): any player's
-listing, in any chat, holds it until then, since the shop has nothing new to say before. A shell
-`player` bound to the state lists it, ticked by default (it is not interactive): one with no command
-list in its config now plays it, once a day, soon after midnight. **It needs MegaBotTron1999 0.1.67
-or later**, whose manifests know `resetsAt`.
+**`/negozio`** (`/shop`) is among the bot's commands the parser names, and the state declares it
+ready again at midnight in Italy (`resetsAt`, MegaBotTron1999's D165): any player's listing, in any
+chat, holds it until then, since the shop has nothing new to say before. A shell `player` bound to
+the state lists it, ticked by default (it is not interactive): one with no command list in its
+config plays it, once a day, soon after midnight. **It needs MegaBotTron1999 0.1.67 or later**,
+whose manifests know `resetsAt`.
 
 **The generators.** A generator's confirmation, replying to its player's command, and its outcome, a
 message of its own, are paired by the name it repeats (a story's, or an item made usable, by the
-oldest waiting in its chat, a story's of its place first, a player's latest only: since 0.63.1), and
-published as `loregame.generated`: every `/genera…` command's outcome the season's exports hold,
-with its author (docs/game-bots.md §5.13). The generator leaves its player's inventory, what it made
-or gave enters it, its reward and cost move their coins, a guardian made is recorded at their place,
-and a season made takes its faction's season generators. The moving box opened (`/usa`) is
-`loregame.used`: the box out, what it held in (docs/game-bots.md §5.13, §6).
+oldest waiting in its chat, a story's of its place first, a player's latest only), and published as
+`loregame.generated`: every `/genera…` command's outcome the season's exports hold, with its author
+(docs/game-bots.md §5.13). The generator leaves its player's inventory, what it made or gave enters
+it, its reward and cost move their coins, a guardian made is recorded at their place, and a season
+made takes its faction's season generators. The moving box opened (`/usa`) is `loregame.used`: the
+box out, what it held in (docs/game-bots.md §5.13, §6).
 
-**Generator flows** (since 0.66.0, #27). While a player is in a `/genera…` flow, the bot takes their
-messages, from any chat, as its input, a command too. `generatorStepOf(message)`
-(`src/generators.ts`, pure, exported for consumers) reads any message of the bot's as a step of a
-flow: `{ flow, flows, step, ends, outcome }` (`flow` the command's kind, none for a format several
-flows share, `flows` those it may be of; `step` one of `prompt`, `picker`, `retry`, `progress`,
+**Generator flows.** While a player is in a `/genera…` flow, the bot takes their messages, from any
+chat, as its input, a command too. `generatorStepOf(message)` (`src/generators.ts`, pure, exported
+for consumers) reads any message of the bot's as a step of a flow:
+`{ flow, flows, step, ends, outcome }` (`flow` the command's kind, none for a format several flows
+share, `flows` those it may be of; `step` one of `prompt`, `picker`, `retry`, `progress`,
 `confirmation`, `refusal`, `cancel`, `outcome`), every template of the exports, each picker's states
 and the older wordings, NFC. `loregame` follows every player's flow (`src/flows.ts`), the player's
 across the chats it reads: it opens at a prompt or a picker answering their `/genera…`, closes at
 its confirmation, an outcome, an ending refusal, a cancel or an answer to any command of theirs that
-is no step, and reopens at a retry answering a message of theirs (a stuck picker). Since 0.72.3
-(#38) an answer to a command that is no `/genera…` (a `/usa` refused with
-`Troppi oggetti trovati …`) is that command's, never a step that opens or moves a flow, unless their
-flow waits for input and took the command as its input. A message replying to nothing goes to the
-flow it can continue (docs/game-bots.md §5.13); one that several could is ambiguous, none chosen. It
-publishes `loregame.flow` (`chat`, `player`, `owner`, `open`, `flow`, `step`, `message`) only when
-one opens or closes, and keeps the flows across a restart (its store's `flows`), as the bans. The
-group's edge must deliver every sender, as for the bans. Since 0.66.1, a command the owner sends
-while their flow waits for input (open at a prompt, a picker or a retry) is the flow's input, not a
-turn: no `loregame.sent` is published for it, and no watch waits for its answer; a player's send
-then is treated the same, with a warning. The recipe picker's filter menus (`Filtra ingredienti …`,
-`<category>\n\nScegli un filtro:`) are its picker's states.
+is no step, and reopens at a retry answering a message of theirs (a stuck picker). An answer to a
+command that is no `/genera…` (a `/usa` refused with `Troppi oggetti trovati …`) is that command's,
+never a step that opens or moves a flow, unless their flow waits for input and took the command as
+its input. A message replying to nothing goes to the flow it can continue (docs/game-bots.md §5.13);
+one that several could is ambiguous, none chosen. It publishes `loregame.flow` (`chat`, `player`,
+`owner`, `open`, `flow`, `step`, `message`) only when one opens or closes, and keeps the flows
+across a restart (its store's `flows`), as the bans. The group's edge must deliver every sender, as
+for the bans. A command the owner sends while their flow waits for input (open at a prompt, a picker
+or a retry) is the flow's input, not a turn: no `loregame.sent` is published for it, and no watch
+waits for its answer; a player's send then is treated the same, with a warning. The recipe picker's
+filter menus (`Filtra ingredienti …`, `<category>\n\nScegli un filtro:`) are its picker's states.
 
 **The recipes.** A player's list of recipes (`/ricetta`), a recipe's answer (`/ricetta <name>`: what
 they lack, and what they hold of what it takes) and a recipe made are published as
@@ -306,9 +298,9 @@ edit missed, the next menu or profile tells it the same way.
 as `loregame.levelUp` for the player it is about (docs/game-bots.md §5.4): the owner's in private,
 else the sender of the message it replies to, else the player whose training it paired.
 
-**A reset of the game** (since 0.64.0, #28). The bot's `Reset completato!`, which answers the
-admin's confirmed reset, is published as `loregame.reset` (`chat`, `message`), live or replayed; the
-question before it (`Stai per resettare TUTTO...`) is none (docs/game-bots.md §5.9).
+**A reset of the game.** The bot's `Reset completato!`, which answers the admin's confirmed reset,
+is published as `loregame.reset` (`chat`, `message`), live or replayed; the question before it
+(`Stai per resettare TUTTO...`) is none (docs/game-bots.md §5.9).
 
 ## The state: `loregame-state`
 
@@ -334,14 +326,14 @@ its `state` input to this node's interface. In the graph file:
 **Its pictures** need a third input, `photo`, optional: bind it to the owner's `telegram-user`
 node's interface (members `actions.photo`, MegaBotTron1999's D151; the edge is the leave to download
 from the chats it reads). It fetches each place's picture once, at its first sight heard live (its
-creation card, else an arrival or a `/v`), and each guardian's (since 0.68.0: its confirmation, else
-a turn that fought it), and keeps the bytes in its node's files (D149), `sha256-<hex>`, the same
-picture once; `state.places()` gives each place's `media` (each entry's `id`, `kind`, type, size and
-where it was seen) and `state.media({ id })` the bytes, as the core's `MediaResult` (D153). Unbound,
-it keeps where each place was first seen, no bytes. **It needs MegaBotTron1999 0.1.54 or later**
-(D149's files, D151's `photo`, D153's `Media`). The pictures the exports hold, and each place's
-requirements as last told in them, can be seeded (`tools/media-seed`): the file put in its store is
-taken at its next start, the requirements of a place only where those it holds are older, or none.
+creation card, else an arrival or a `/v`), and each guardian's (its confirmation, else a turn that
+fought it), and keeps the bytes in its node's files (D149), `sha256-<hex>`, the same picture once;
+`state.places()` gives each place's `media` (each entry's `id`, `kind`, type, size and where it was
+seen) and `state.media({ id })` the bytes, as the core's `MediaResult` (D153). Unbound, it keeps
+where each place was first seen, no bytes. **It needs MegaBotTron1999 0.1.54 or later** (D149's
+files, D151's `photo`, D153's `Media`). The pictures the exports hold, and each place's requirements
+as last told in them, can be seeded (`tools/media-seed`): the file put in its store is taken at its
+next start, the requirements of a place only where those it holds are older, or none.
 
 **`/requisiti`** (`/req`) is among the bot's commands the parser names (its spec's `commands`), and
 the state declares it `interactive` (it asks a place's name, the person's to choose): a shell
@@ -353,63 +345,60 @@ watches every message it reads and every send it is told of (`src/health.ts`): 4
 bot's silence while one of its commands waits is `suspect`; a command sent since unanswered for 2
 minutes, or 8 minutes of silence, `down`; the bot speaking again but replying to what was sent
 before its silence, `catching-up` (its replay); a reply within 4 minutes of what it answers, `up`
-(since 0.50.3: a minute before, but the bot lags for minutes on some days while live). It publishes
-each change as `loregame.health` (`state`, `reason`, `latency`, at the change's time) and keeps it
-across a restart. The state keeps it in the section `health`, with the latest 20 outages (each when
-it was suspected, found down, began its replay and ended), and answers `state.health()`, for any
-node that should hold while the bot is not answering. Nothing here probes the bot: a node that does,
-woken by `loregame.health`, sends from the owner's account and tells the state of its send
-(`actions.sent`), and its answer is read as any other.
+(the bot lags for minutes on some days while live). It publishes each change as `loregame.health`
+(`state`, `reason`, `latency`, at the change's time) and keeps it across a restart. The state keeps
+it in the section `health`, with the latest 20 outages (each when it was suspected, found down,
+began its replay and ended), and answers `state.health()`, for any node that should hold while the
+bot is not answering. Nothing here probes the bot: a node that does, woken by `loregame.health`,
+sends from the owner's account and tells the state of its send (`actions.sent`), and its answer is
+read as any other.
 
 It also keeps the **owner's readiness** at @LoreGameBot (the section `readiness`): when each of the
 bot's commands may be played, reduced by the shell from the parser's events, with the owner's ban,
 their `/accumulo` answers, their trainings, any player's shop listing, the bot `down` (every command
-held until its health moves on, since 0.52.0) and the owner's generator flow folded in
-(`foldReadiness`), which a shell player reads before each command (`state.ready`, `state.commands`,
-`state.bot`).
+held until its health moves on) and the owner's generator flow folded in (`foldReadiness`), which a
+shell player reads before each command (`state.ready`, `state.commands`, `state.bot`).
 
-**Generator flows** (since 0.66.0, #27): each player's `/genera…` flow while open,
-`players.<key>.flow` (`{ flow, since, chat }`, none while closed), the owner's as the state's own,
-`owner.flow`, from `loregame.flow`. **While the owner's is open every @LoreGameBot command is
-held**, as during a ban, with no end (`why`: `the owner is in a /genera… flow`): a `player` bound to
-the state sends nothing, which the bot would take as the flow's input, until the flow closes. A
-stuck picker holds it until a command of the owner's is answered as a command. A replayed flow is
-applied as state, never acted on. The migration to 0.66.0 adds them, none open.
+**Generator flows**: each player's `/genera…` flow while open, `players.<key>.flow`
+(`{ flow, since, chat }`, none while closed), the owner's as the state's own, `owner.flow`, from
+`loregame.flow`. **While the owner's is open every @LoreGameBot command is held**, as during a ban,
+with no end (`why`: `the owner is in a /genera… flow`): a `player` bound to the state sends nothing,
+which the bot would take as the flow's input, until the flow closes. A stuck picker holds it until a
+command of the owner's is answered as a command. A replayed flow is applied as state, never acted
+on. The migration to 0.66.0 adds them, none open.
 
-**The season** (`season.since`) starts at the latest reset of the game (since 0.64.0, #28): each
-player's **high-water mark** (`players.<key>.high_water`, the highest ladder step seen at since
-then, docs/game-bots.md §6.1) counts only what was seen since: a sighting before it is not kept
-(since 0.62.2, #25: a reset's places are new). A reset seen (`loregame.reset`, live or replayed)
-sets the start, unless the state holds a later one, and `season.stale`, and clears nothing. Seen
-live, the node tells the owner (`ctx.notify`) that the state still holds the season before it and to
-backfill from exports that include the reset (tools/lore-history), then clear the stop; and it stops
-(`ctx.stop`). At a start with no history to take and the state stale, it does so again. A replayed
-reset never stops or tells. A history taken clears `stale`. Only a reset sets the start (since
-0.65.0): live, replayed, or a history's `since`.
+**The season** (`season.since`) starts at the latest reset of the game: each player's **high-water
+mark** (`players.<key>.high_water`, the highest ladder step seen at since then, docs/game-bots.md
+§6.1) counts only what was seen since: a sighting before it is not kept (a reset's places are new).
+A reset seen (`loregame.reset`, live or replayed) sets the start, unless the state holds a later
+one, and `season.stale`, and clears nothing. Seen live, the node tells the owner (`ctx.notify`) that
+the state still holds the season before it and to backfill from exports that include the reset
+(tools/lore-history), then clear the stop; and it stops (`ctx.stop`). At a start with no history to
+take and the state stale, it does so again. A replayed reset never stops or tells. A history taken
+clears `stale`. Only a reset sets the start: live, replayed, or a history's `since`.
 
 Its config is `pin`, the paths of the state its panel draws first (the first two make the line on
-its card; by default `inventory.held` and `owner.as_of`). Its `season_start`, the owner's hand-set
-start, is gone since 0.65.0: a saved config that still holds it loads, the key ignored, and can be
-deleted. `state.mark({ name?, at? })` gives a player's mark as of any time this season
-(`{ step, code, since }`), and a seed of the exports' sightings (tools/sightings-seed,
-`sightings-seed.json` in its store) reaches it back before the live log.
-
-It keeps **who created what** this season (the section `creations`, docs/game-bots.md §6.4, since
-0.59.0): each thing a generator made (§5.13), by a unique id, its outcome's message
-(`<chat>/<message>`), with its kind, its exact name (a story: its text, as its confirmation recited
-it), its code, when, and its author (by reference: their id, else their username until it is known).
-A creation made before the season's start is not kept, and a new start drops those before it. Its
-author can be amended (`actions.amendCreation`): a creation made in a private chat is never seen, so
-its author is learned later, from an owner's correction or a proof a consumer checked; each change
-is kept in its `history`, and no seed or replay overrides it. `loregame-state.created` announces
-each new one, from live news, and `loregame-state.creationAmended` each amendment. A seed of the
-exports' (tools/creations-seed, `creations-seed.json` in its store) reaches it back before the live
+its card; by default `inventory.held` and `owner.as_of`). It has no `season_start`: a saved config
+holding one loads, the key ignored, and the key can be deleted. `state.mark({ name?, at? })` gives a
+player's mark as of any time this season (`{ step, code, since }`), and a seed of the exports'
+sightings (tools/sightings-seed, `sightings-seed.json` in its store) reaches it back before the live
 log.
 
-It reads **`/generaricetta`** (since 0.62.0, #24): a recipe created is a creation of kind `recipe`
-(its name, level, description, and `gives`, the item it makes), by the author its preview names,
-accepted at its outcome, the preview's edits read. Each discovery keeps its `place` too, and a
-craft's recipe is named by its story when the recipes listed do not tell it.
+It keeps **who created what** this season (the section `creations`, docs/game-bots.md §6.4): each
+thing a generator made (§5.13), by a unique id, its outcome's message (`<chat>/<message>`), with its
+kind, its exact name (a story: its text, as its confirmation recited it), its code, when, and its
+author (by reference: their id, else their username until it is known). A creation made before the
+season's start is not kept, and a new start drops those before it. Its author can be amended
+(`actions.amendCreation`): a creation made in a private chat is never seen, so its author is learned
+later, from an owner's correction or a proof a consumer checked; each change is kept in its
+`history`, and no seed or replay overrides it. `loregame-state.created` announces each new one, from
+live news, and `loregame-state.creationAmended` each amendment. A seed of the exports'
+(tools/creations-seed, `creations-seed.json` in its store) reaches it back before the live log.
+
+It reads **`/generaricetta`**: a recipe created is a creation of kind `recipe` (its name, level,
+description, and `gives`, the item it makes), by the author its preview names, accepted at its
+outcome, the preview's edits read. Each discovery keeps its `place` too, and a craft's recipe is
+named by its story when the recipes listed do not tell it.
 
 It keeps **who discovered what** this season (the section `discoveries`, docs/game-bots.md §6.6):
 **an item is discovered by its first owner**, whatever its rarity: its first drop for anyone, first
@@ -446,25 +435,24 @@ as its picture (`via: forwarded`); a guardian it knows keeps its level and times
 picture only if it has none. A dated fact of the node's own log that a rebuild keeps; one that
 changes nothing logs nothing, and one made before the season's start is refused. **The migration to
 0.68.0** adds it empty and leaves a mark (`bestiary-backfill` in its store): the next start reads
-the event log once for the fights and the guardians made in it (a guardian made before 0.68.0 is
-given its confirmation by its player's flow closed at it, `loregame.flow`, since 0.66.0), then
-fetches the picture of each that has none, from its confirmation, else its latest fight, if the
-message is still there.
+the event log once for the fights and the guardians made in it (a guardian whose outcome carries no
+confirmation is given its player's flow closed at it, `loregame.flow`), then fetches the picture of
+each that has none, from its confirmation, else its latest fight, if the message is still there.
 
-Since 0.69.1 (#32), **a failed fetch** of any picture (a place's, a guardian's or a player's: one
-that threw or answered why not; a message without a photo is final) **is tried again** after 1
-minute, 10 minutes, 1 hour, 6 hours and 24 hours, then waits for its next sight, with a warning at
-each failure and one at the last (`given up until its next sight`). Each wait is a timer outside the
-one-at-a-time queue, dropped once the picture is wanted no more (pictured since, or the player's
-newer profile seen). The retries are in memory alone, so **each start asks once** for the picture of
-every guardian still without one, from its confirmation, else its latest fight (no read of the log),
-and logs `the guardians' pictures still wanted: <n> asked for at the start`; a player's waits for
-their next profile.
+**A failed fetch** of any picture (a place's, a guardian's or a player's: one that threw or answered
+why not; a message without a photo is final) **is tried again** after 1 minute, 10 minutes, 1 hour,
+6 hours and 24 hours, then waits for its next sight, with a warning at each failure and one at the
+last (`given up until its next sight`). Each wait is a timer outside the one-at-a-time queue,
+dropped once the picture is wanted no more (pictured since, or the player's newer profile seen). The
+retries are in memory alone, so **each start asks once** for the picture of every guardian still
+without one, from its confirmation, else its latest fight (no read of the log), and logs
+`the guardians' pictures still wanted: <n> asked for at the start`; a player's waits for their next
+profile.
 
-It keeps **each player's profile picture** (`players.<key>.picture`, docs/game-bots.md §6.1, since
-0.69.0, #31; `src/profile-picture.ts`), as last seen in any profile of theirs the account reads (a
-profile is a photo of it): fetched through `photo` at each profile heard live that carries media,
-since a player may change it at any time, or **none, as of** a profile without one.
+It keeps **each player's profile picture** (`players.<key>.picture`, docs/game-bots.md §6.1;
+`src/profile-picture.ts`), as last seen in any profile of theirs the account reads (a profile is a
+photo of it): fetched through `photo` at each profile heard live that carries media, since a player
+may change it at any time, or **none, as of** a profile without one.
 `state.profilePicture({ player? })` reads it, the owner's unless named (a username or an id):
 `picture` (as last seen, for `state.media({ id })`; none if their latest profile showed none), when
 last seen so (`as_of`), the latest profile seen (`seen`, after `as_of` while its picture is not
@@ -472,41 +460,40 @@ fetched) and whether it carried one (`shown`), and every picture kept (`media`).
 module that wants it fresh sends `/info <username>` itself, through its own chat-out edge, and the
 state sees the answer like any other. The migration to 0.69.0 adds it, none, to every player.
 
-It keeps **the pictures of the items made usable** (`item_pictures`, docs/game-bots.md §6.8, since
-0.70.0, #33; `src/item-pictures.ts`): the photo @LoreGameBot answers a player's `/usa <text>` with
+It keeps **the pictures of the items made usable** (`item_pictures`, docs/game-bots.md §6.8;
+`src/item-pictures.ts`): the photo @LoreGameBot answers a player's `/usa <text>` with
 (`loregame.usePicture`), its latest version, for the one item the catalogue knows usable that the
-text names (exactly, else by every word of it, as the game matches, since 0.72.4, #39), and the
-image a player gave at its creation (`loregame.generated`'s `content`, for `l'immagine`). Each is
-fetched through `photo` and kept as the places' are (failures `unknown`, tried again; another kind
-of media `other`), with who used it or made it usable. A use whose text names several items or none,
-and a GIF or a picture sent as a file (which `photo` does not fetch), are told the owner
-(`ctx.notify`). Since 0.72.0 (#36) a `/usa` answered with a text whose link preview shows a picture
-is a use too: its picture fetched through `photo` (Telegram's copy, MegaBotTron1999's D250), one not
-built yet asked for later as a failed fetch is, one without a picture none, told no one; each such
-entry keeps the preview's `url`. The bot gives such an answer as a message of its own, not a reply:
-since 0.72.1 (#37) it is paired with the one `/usa` waiting in its chat, sent at most 5 seconds
-before it (since 0.72.2), and is none's if several wait. Live only: the exports keep no link
-preview. `state.itemPictures({ item? })` reads them: each item's latest use's picture (`use`), its
-creation's (`creation`), and every entry (`pictures`). The migration to 0.70.0 adds the section,
-empty. Since 0.71.0 the reducer keeps a use as soon as it reads it (`unknown` until fetched), so a
-rebuild from the exports (tools/lore-history; the usual HTML ones since 0.71.1) gives the past uses,
-each one it could not keep told the owner once (since 0.71.1), and **each start asks once** for
-every use whose picture is not fetched, by its answer's message, with the bounded retries
+text names (exactly, else by every word of it, as the game matches), and the image a player gave at
+its creation (`loregame.generated`'s `content`, for `l'immagine`). Each is fetched through `photo`
+and kept as the places' are (failures `unknown`, tried again; another kind of media `other`), with
+who used it or made it usable. A use whose text names several items or none, and a GIF or a picture
+sent as a file (which `photo` does not fetch), are told the owner (`ctx.notify`). A `/usa` answered
+with a text whose link preview shows a picture is a use too: its picture fetched through `photo`
+(Telegram's copy, MegaBotTron1999's D250), one not built yet asked for later as a failed fetch is,
+one without a picture none, told no one; each such entry keeps the preview's `url`. The bot gives
+such an answer as a message of its own, not a reply: it is paired with the one `/usa` waiting in its
+chat, sent at most 5 seconds before it, and is none's if several wait. Live only: the exports keep
+no link preview. `state.itemPictures({ item? })` reads them: each item's latest use's picture
+(`use`), its creation's (`creation`), and every entry (`pictures`). The migration to 0.70.0 adds the
+section, empty. The reducer keeps a use as soon as it reads it (`unknown` until fetched), so a
+rebuild from the exports (tools/lore-history; the usual HTML ones too) gives the past uses, each one
+it could not keep told the owner once, and **each start asks once** for every use whose picture is
+not fetched, by its answer's message, with the bounded retries
 (`the items' uses' pictures still wanted: <n> asked for at the start`). The creations' pictures are
 not backfilled.
 
-It can be **rebuilt from the exports** (docs/game-bots.md §6.5, since 0.60.0): a history in its
-store (`history.json`, tools/lore-history: every event the parser reads in the exports, with each
-chat's span) is taken at the next start. The state before is kept as `state-before-history`, the
-state starts empty, and its catch-up reads the history with its whole log, per fact (since 0.60.2):
-one the log saw edited is the log's (an inventory's pages turned), one both read once the history's
-(the parser of the day) with the live account's people, the history adding what the log lacks (a
-gap, a message not read live, what came before the log); every amendment of an author and the
-places', the guardians', the profile pictures' and the items' entries of the state before are given
-back to it, and nothing is announced. Since 0.64.0 the season starts at the later of the history's
-`since` (the latest reset in the exports) and the start the state held, and every event before it,
-of the history and of the log, is dropped, the count logged. Run it again on fresh exports whenever
-there is more to backfill, or a parser that reads more.
+It can be **rebuilt from the exports** (docs/game-bots.md §6.5): a history in its store
+(`history.json`, tools/lore-history: every event the parser reads in the exports, with each chat's
+span) is taken at the next start. The state before is kept as `state-before-history`, the state
+starts empty, and its catch-up reads the history with its whole log, per fact: one the log saw
+edited is the log's (an inventory's pages turned), one both read once the history's (the parser of
+the day) with the live account's people, the history adding what the log lacks (a gap, a message not
+read live, what came before the log); every amendment of an author and the places', the guardians',
+the profile pictures' and the items' entries of the state before are given back to it, and nothing
+is announced. The season starts at the later of the history's `since` (the latest reset in the
+exports) and the start the state held, and every event before it, of the history and of the log, is
+dropped, the count logged. Run it again on fresh exports whenever there is more to backfill, or a
+parser that reads more.
 
 It survives restarts, resumes from its cursor in the event log, so each turn is applied once (those
 the parser published while it was down included), and announces each change as
@@ -514,26 +501,26 @@ the parser published while it was down included), and announces each change as
 
 It keeps the **bans** of every player the parser heard of, with when each ends (below), the owner's
 **accumulo** (below), and the **inventory**: what the owner's turns gained (a drop with its `2x`
-count, and the items the owner's level-ups give, whatever brought them), per item its count, rarity,
-tags, when and by what (`drop` or `level-up`). It is an **estimate, a floor**: nothing lists the
-inventory yet (`/zaino` is paginated, and is read later), and a `/usa`, a `/dai` or a generator are
-not read yet, so a count only rises and `exact` stays false. A turn cut off at Telegram's limit may
-have gained what the reply lost: it changes no count, and marks the inventory `uncertain` in
-`state.freshness`.
+count, and the items the owner's level-ups give, whatever brought them), what each listing
+(`/zaino`) says, and what the commands that change items took or gave (a gift, a purchase, a
+generator, `/usa`, a recipe), per item its count, rarity, tags, when and by what (`via`). It is an
+**estimate**: a listing sets each item it lists exactly, a whole one every item; a count no listing
+has set is a floor (docs/game-bots.md §6). A turn cut off at Telegram's limit may have gained what
+the reply lost: it changes no count, and marks the inventory `uncertain` in `state.freshness`.
 
-**Its queries are cheap to ask again** (since 0.62.1; MegaBotTron1999's D227, its plugin guide's
-rules 2.5 to 2.7): the shell runs a query on the live state and copies its answer, and each query
-that works its answer out (`reach`, `recipes`, `recipe`, `player`, `stat`, `profile`,
-`profilePicture`, `inventory`, `holders`, `creations`, `creation`, `bestiary`, `itemPictures`,
-`discoveries`, `discovery`, `mark`, `ban`, `market`, `marketHistory`, `investments`, `held`,
-`count`) keeps it by the state's identity and its input (`src/kept.ts`), until the state changes:
-its reducer returns a new state for a change and never changes the one it is handed, and no query
-changes it. A query that names a player by username (`player`, `mark`, `ban`, `stat`, `profile`,
-`profilePicture`, `inventory`, `investments`, `shop`, `recipe`, `trip`, `reach`, `creations`,
-`bestiary`, `discoveries`) is asked by the id the account's people directory gives it, at query time
-(since 0.67.0), unless the state still keeps that player by the username. Those that hand a section
-back as it is (`places`, `catalogue`, `shopSeen`, …) cost nothing to answer; `shop` and `trip`,
-which depend on the time asked, are worked out at each call.
+**Its queries are cheap to ask again** (MegaBotTron1999's D227, its plugin guide's rules 2.5 to
+2.7): the shell runs a query on the live state and copies its answer, and each query that works its
+answer out (`reach`, `recipes`, `recipe`, `player`, `stat`, `profile`, `profilePicture`,
+`inventory`, `holders`, `creations`, `creation`, `bestiary`, `itemPictures`, `discoveries`,
+`discovery`, `mark`, `ban`, `market`, `marketHistory`, `investments`, `held`, `count`) keeps it by
+the state's identity and its input (`src/kept.ts`), until the state changes: its reducer returns a
+new state for a change and never changes the one it is handed, and no query changes it. A query that
+names a player by username (`player`, `mark`, `ban`, `stat`, `profile`, `profilePicture`,
+`inventory`, `investments`, `shop`, `recipe`, `trip`, `reach`, `creations`, `bestiary`,
+`discoveries`) is asked by the id the account's people directory gives it, at query time, unless the
+state still keeps that player by the username. Those that hand a section back as it is (`places`,
+`catalogue`, `shopSeen`, …) cost nothing to answer; `shop` and `trip`, which depend on the time
+asked, are worked out at each call.
 
 | Interface                                                                        | Answers                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
