@@ -110,6 +110,50 @@ describe('the walk up', () => {
     });
   });
 
+  it('tells the craft tree it used: each ingredient as drawn from the copy, alike counted together', () => {
+    // B5 asks the gem and a bone: the gem crafted from a stone held and a pebble crafted in turn
+    // from two leaves held per a floor; the bone missing, so the walk stops there.
+    const places = {
+      B4: PLACES.B4 as WalkPlace,
+      B5: place('B5', { items: ['una gemma finta', 'un osso'] }),
+    };
+    const recipes = [
+      recipe('La gemma', 'una gemma finta', { 'un sasso': 1, 'un sassolino': 1 }),
+      recipe('Il sassolino', 'un sassolino', { 'una foglia': 2 }),
+    ];
+    const up = walkUp(
+      world({ places, recipes }),
+      walker({ 'un sasso': 1, 'una foglia': { qty: 2, exact: false } }, { at: 'B4' })
+    );
+    expect(up.next?.needs).toEqual([
+      {
+        ...item('una gemma finta'),
+        held: 'craftable',
+        sure: false,
+        crafts: ['Il sassolino', 'La gemma'],
+        craft: {
+          recipe: 'La gemma',
+          uses: [
+            { item: 'un sasso', held: 'held-exact', sure: true, qty: 1, craft: null },
+            {
+              item: 'un sassolino',
+              held: 'craftable',
+              sure: false,
+              qty: 1,
+              craft: {
+                recipe: 'Il sassolino',
+                uses: [
+                  { item: 'una foglia', held: 'held-floor', sure: false, qty: 2, craft: null },
+                ],
+              },
+            },
+          ],
+        },
+      },
+      { ...item('un osso'), held: 'missing', sure: true, crafts: [], craft: null },
+    ]);
+  });
+
   it('classifies each item a step takes, and how sure it is', () => {
     const places = {
       B1: place('B1'),

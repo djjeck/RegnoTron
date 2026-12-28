@@ -20,7 +20,9 @@
  * - **Each item a step takes is classified:** held per an exact count, held per a count that is a
  *   floor only, craftable (from what is held), or missing; and **sure** or not: a count that is a
  *   floor, or an inventory not listed whole that names none of an item, can say neither that they
- *   hold it nor that they lack it.
+ *   hold it nor that they lack it. **A craftable one tells its craft** (`WalkCraft`): the recipe
+ *   made and each ingredient as the walk drew it from the copy, held or crafted in turn, units drawn
+ *   alike counted together.
  * - **Up:** from where they are, off their ladder first back to it (the neutral ladder: the
  *   shortest way through the exits told and the ladders' steps), then up a step at a time; it
  *   stops at the first step they cannot enter, at the top as far as the places are known, or on
@@ -84,6 +86,23 @@ export interface Walker {
 /** How an item a step takes would be had there. */
 export type WalkHeld = 'held-exact' | 'held-floor' | 'craftable' | 'missing';
 
+/** An ingredient a craft used, as the walk drew it: held, or crafted in turn; how many alike. */
+export interface WalkUse {
+  item: string;
+  held: Exclude<WalkHeld, 'missing'>;
+  /** As a need's: on exact counts alone. */
+  sure: boolean;
+  qty: number;
+  /** Its own craft, when crafted; none if held. */
+  craft: WalkCraft | null;
+}
+
+/** A craft the walk made: the recipe, and each ingredient it used, in the recipe's order. */
+export interface WalkCraft {
+  recipe: string;
+  uses: WalkUse[];
+}
+
 /** An item a step takes, and how they would have it there. */
 export interface WalkNeed extends TripItem {
   held: WalkHeld;
@@ -94,6 +113,8 @@ export interface WalkNeed extends TripItem {
   sure: boolean;
   /** The recipes made for it, in the order made (an ingredient's first); none unless craftable. */
   crafts: string[];
+  /** Its craft, as the walk made it; none unless craftable. */
+  craft: WalkCraft | null;
 }
 
 /** Why a walk could not be told to its end. */
@@ -200,7 +221,13 @@ type Copy = Map<string, WalkHolding>;
 
 /** An item had (how, and the recipes made for it), or not; and whether that is sure. */
 type Got =
-  | { ok: true; held: Exclude<WalkHeld, 'missing'>; sure: boolean; crafts: string[] }
+  | {
+      ok: true;
+      held: Exclude<WalkHeld, 'missing'>;
+      sure: boolean;
+      crafts: string[];
+      craft: WalkCraft | null;
+    }
   | { ok: false; sure: boolean };
 
 /** The walk over one world, for one walker. */
@@ -232,8 +259,8 @@ class Walk {
     if (h !== undefined && h.qty >= 1) {
       left.set(item, { ...h, qty: h.qty - 1 });
       return h.exact
-        ? { ok: true, held: 'held-exact', sure: true, crafts: [] }
-        : { ok: true, held: 'held-floor', sure: false, crafts: [] };
+        ? { ok: true, held: 'held-exact', sure: true, crafts: [], craft: null }
+        : { ok: true, held: 'held-floor', sure: false, crafts: [], craft: null };
     }
     // Sure they lack it: a count held exactly, or a whole listing that named none of it.
     let sure = h === undefined ? this.walker.whole : h.exact;
@@ -242,6 +269,7 @@ class Walk {
     for (const r of this.byMade.get(item) ?? []) {
       const trial = new Map(left);
       const crafts: string[] = [];
+      const uses: WalkUse[] = [];
       let exact = true;
       let made = true;
       for (const ing of r.ingredients) {
@@ -254,12 +282,31 @@ class Walk {
           }
           exact &&= got.sure;
           crafts.push(...got.crafts);
+          // Units drawn alike (held the same way, none crafted) are counted together.
+          const last = uses.at(-1);
+          if (
+            last !== undefined &&
+            last.item === ing.item &&
+            last.held === got.held &&
+            last.sure === got.sure &&
+            last.craft === null &&
+            got.craft === null
+          )
+            last.qty += 1;
+          else
+            uses.push({ item: ing.item, held: got.held, sure: got.sure, qty: 1, craft: got.craft });
         }
         if (!made) break;
       }
       if (!made) continue;
       for (const [n, k] of trial) left.set(n, k);
-      return { ok: true, held: 'craftable', sure: exact, crafts: [...crafts, r.name] };
+      return {
+        ok: true,
+        held: 'craftable',
+        sure: exact,
+        crafts: [...crafts, r.name],
+        craft: { recipe: r.name, uses },
+      };
     }
     return { ok: false, sure };
   }
@@ -313,6 +360,7 @@ class Walk {
         held: got.ok ? got.held : 'missing',
         sure: got.sure,
         crafts: got.ok ? got.crafts : [],
+        craft: got.ok ? got.craft : null,
       });
     }
     const missing = needs.filter((n) => n.held === 'missing');

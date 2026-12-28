@@ -1321,11 +1321,13 @@ It is a floor, not the truth, while the turns are all it reads:
     `held-floor`, `craftable` from what they hold, or `missing`; `sure`, that it rests on exact
     counts alone: never a floor's, a craft's when every ingredient's count is exact, a missing
     item's when its count is exact or a whole listing names none of it, and so for each ingredient
-    of the recipes that give it; `crafts`, the recipes made for it), `lacking` (the missing ones),
-    `unsure` (those of them not sure), `guardians` (those known not made) and `sure` (they surely
-    cannot enter it: their level too low, a guardian not made, or an item surely missing). **What a
-    craftable item tells a recipe gives is the game's secret,** as `made` is: for choosing alone,
-    never shown to players.
+    of the recipes that give it; `crafts`, the recipes made for it; `craft`, a craftable one's tree
+    as the walk made it: its `recipe` and its `uses`, each ingredient drawn from the copy, with its
+    `held` (held exactly, per a floor, or crafted, with its own `craft`), `sure` and `qty`, units
+    drawn alike counted together), `lacking` (the missing ones), `unsure` (those of them not sure),
+    `guardians` (those known not made) and `sure` (they surely cannot enter it: their level too low,
+    a guardian not made, or an item surely missing). **What a craftable item tells a recipe gives is
+    the game's secret,** as `made` is: for choosing alone, never shown to players.
 - **The shop** (§5.12, `shop`): its `day` (the date in Italy, when it changes), its `sagra` and its
   `items` (each `item`, `rarity`, `tags`, `price`), as the day's latest listing told, whoever's (one
   for every player); the items each player has bought that day, apart (`bought`, by player, as their
