@@ -239,11 +239,13 @@ then is treated the same, with a warning. The recipe picker's filter menus (`Fil
 they lack, and what they hold of what it takes) and a recipe made are published as
 `loregame.recipes`, `loregame.recipe` and `loregame.recipeMade`, each for the player it names. The
 state keeps the game's recipes (each one's level, what it takes and gives) and each player's (how
-many items they lack, and which); an answer sets the inventory of the items it names, exactly; a
-recipe made takes its items out, puts what it gives in, adds one to the player's `recipes`, and
-marks it made for them (`starred`, as their list's `[*]` does; a later list is the authority). What
-a recipe gives (`made`) is the game's secret: use it to choose, never show it to players or to what
-writes to them (docs/game-bots.md §5.14, §6).
+many items they lack, and which). Each recipe's description is one field of its answers
+(`description`): its creation's text, else the story its first craft recited, the two copies kept
+underneath, and `described` tells which recorded it and whether they agree. An answer sets the
+inventory of the items it names, exactly; a recipe made takes its items out, puts what it gives in,
+adds one to the player's `recipes`, and marks it made for them (`starred`, as their list's `[*]`
+does; a later list is the authority). What a recipe gives (`made`) is the game's secret: use it to
+choose, never show it to players or to what writes to them (docs/game-bots.md §5.14, §6).
 
 **The catalogue.** Every item any of these events names with its rarity (a drop, a level-up, an
 inventory, a gift, a place's requirements, the shop), anyone's, is kept once in the state's
@@ -516,16 +518,16 @@ have gained what the reply lost: it changes no count, and marks the inventory `u
 
 **Its queries are cheap to ask again** (since 0.62.1; MegaBotTron1999's D227, its plugin guide's
 rules 2.5 to 2.7): the shell runs a query on the live state and copies its answer, and each query
-that works its answer out (`reach`, `recipe`, `player`, `stat`, `profile`, `profilePicture`,
-`inventory`, `holders`, `creations`, `creation`, `bestiary`, `itemPictures`, `discoveries`,
-`discovery`, `mark`, `ban`, `market`, `marketHistory`, `investments`, `held`, `count`) keeps it by
-the state's identity and its input (`src/kept.ts`), until the state changes: its reducer returns a
-new state for a change and never changes the one it is handed, and no query changes it. A query that
-names a player by username (`player`, `mark`, `ban`, `stat`, `profile`, `profilePicture`,
-`inventory`, `investments`, `shop`, `recipe`, `trip`, `reach`, `creations`, `bestiary`,
-`discoveries`) is asked by the id the account's people directory gives it, at query time (since
-0.67.0), unless the state still keeps that player by the username. Those that hand a section back as
-it is (`places`, `recipes`, `catalogue`, `shopSeen`, …) cost nothing to answer; `shop` and `trip`,
+that works its answer out (`reach`, `recipes`, `recipe`, `player`, `stat`, `profile`,
+`profilePicture`, `inventory`, `holders`, `creations`, `creation`, `bestiary`, `itemPictures`,
+`discoveries`, `discovery`, `mark`, `ban`, `market`, `marketHistory`, `investments`, `held`,
+`count`) keeps it by the state's identity and its input (`src/kept.ts`), until the state changes:
+its reducer returns a new state for a change and never changes the one it is handed, and no query
+changes it. A query that names a player by username (`player`, `mark`, `ban`, `stat`, `profile`,
+`profilePicture`, `inventory`, `investments`, `shop`, `recipe`, `trip`, `reach`, `creations`,
+`bestiary`, `discoveries`) is asked by the id the account's people directory gives it, at query time
+(since 0.67.0), unless the state still keeps that player by the username. Those that hand a section
+back as it is (`places`, `catalogue`, `shopSeen`, …) cost nothing to answer; `shop` and `trip`,
 which depend on the time asked, are worked out at each call.
 
 | Interface                                                                        | Answers                                                                                                                                                                                                                                                                                                                                                                                                                               |

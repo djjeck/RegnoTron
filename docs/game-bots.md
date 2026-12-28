@@ -1335,9 +1335,19 @@ It is a floor, not the truth, while the turns are all it reads:
   (exact if it was); which recipe it was is told by the items it took, or what it gave, when one
   recipe alone fits, and marks it made for the player (`starred`). **What a recipe gives is the
   game's secret** until made: `made` is kept for choosing (which recipes lead to a place's
-  requirement); a consumer must never show it to players, nor to anything that writes to them.
-  `state.recipe({ name, player? })` answers one, by its name or a part of it as `/ricetta` does,
-  with a player's own (the owner's unless named).
+  requirement); a consumer must never show it to players, nor to anything that writes to them. **A
+  recipe's description is one text,** which the state records in two places: its creation's `text`
+  (§6.4, the `/generaricetta` preview) and its discovery's `story` (§6.6, the `e …` its first craft
+  recited). Both are kept, and the queries answer it once, as the recipe's `description`: the
+  creation's text, else the discovery's story; none if neither (or blank). `described` tells where
+  it is recorded and whether the copies agree: `creation` or `discovery` alone, `both` word for word
+  (trimmed, as a craft is matched to its creation), or `mismatch` (both, told otherwise, say a typo
+  fixed in one: the creation's is the description); none without one. **`state.recipes()` answers
+  every recipe the state knows:** the game's, then, the earliest first, those known by their
+  creation alone (no list or answer has told them yet: `level`, `made` none, no `ingredients`,
+  `as_of` the creation's time); a craft's recipe is one of them. Worked out once per state.
+  `state.recipe({ name, player? })` answers one of them, by its name or a part of it as `/ricetta`
+  does, with a player's own (the owner's unless named).
 - **The catalogue** (`catalogue`, `state.catalogue()`): every item seen in the game, by name, its
   `rarity` and `tags` as last told (an item told without its rarity, a gift's at times, keeps the
   one known), when it was `first` seen and how (`via`: `drop`, anyone's turn; `level-up`;

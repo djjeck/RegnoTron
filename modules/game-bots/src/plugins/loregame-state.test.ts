@@ -3579,6 +3579,14 @@ describe('the catalogue, every item seen in the game (§6)', () => {
       items: { 'una pentola': { qty: 1, exact: true }, 'il brodo': { qty: 1, via: 'recipe' } },
     });
     expect(Object.keys(run.read('recipes') as object)).toEqual(['La zuppa']);
+    // Its description, one field: the craft's story, the one copy recorded.
+    expect(run.read('recipes')).toMatchObject({
+      'La zuppa': { description: 'e mescoli.', described: 'discovery' },
+    });
+    expect(run.read('recipe', { name: 'zuppa' })).toMatchObject({
+      description: 'e mescoli.',
+      described: 'discovery',
+    });
     // Another player's make, with no list of theirs: made all the same.
     await run.group(
       'LoreGameBot',

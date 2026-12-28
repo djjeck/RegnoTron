@@ -61,9 +61,10 @@
  *   names, a dated fact of the node's own log (no discovery), not seen by the game until a later
  *   sighting; `loregame-state.itemsCatalogued` announces those new to it, live.
  * - **The recipes** (docs/game-bots.md §5.14): `state.recipes()` (the game's, each one's level,
- *   what it takes and gives) and `state.recipe({ name, player? })` (one, by a part of its name, with
- *   a player's own: how many items they lack, and which). Added, none known, by the migration to
- *   0.44.0.
+ *   what it takes and gives, then those known by their creation alone; each with its one
+ *   `description`, and `described`, where it is recorded and whether the copies agree) and
+ *   `state.recipe({ name, player? })` (one, by a part of its name, with a player's own: how many
+ *   items they lack, and which). Added, none known, by the migration to 0.44.0.
  * - **The pictures** (docs/game-bots.md §6.2, src/media.ts): each place's `media`, newest last,
  *   fetched once, at its first sight heard live (its creation card, else an arrival or a `/v`),
  *   through `photo`, an optional input bound to the account's `telegram-user` node (members
@@ -222,6 +223,7 @@ import {
   creationOf,
   CREATIONS_EVENT,
   creationsOf,
+  DESCRIBED,
   discoveriesView,
   discoveryOf,
   foldReadiness,
@@ -317,6 +319,23 @@ const discoveryOutput = z.looseObject({
     .optional()
     .describe(
       "An item's first ownership in a group chat: the discovery itself if in a group; null while every one was in a private chat"
+    ),
+});
+
+/** A recipe as the queries answer it: the game's facts, with its one description. */
+const recipeOutput = z.looseObject({
+  ingredients: z.array(z.unknown()),
+  description: z
+    .string()
+    .nullable()
+    .describe(
+      "Its description: its creation's text, else its first craft's story; none if neither"
+    ),
+  described: z
+    .enum(DESCRIBED)
+    .nullable()
+    .describe(
+      "Where its description is recorded: its creation alone, its discovery alone, both word for word, or both differing (mismatch: the creation's is taken); none without one"
     ),
 });
 
@@ -542,14 +561,14 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     run: (s) => s.catalogue,
   },
   recipes: {
-    help: "The game's recipes, by name: each one's level, what it takes (each item's rarity, tags and how many, none if not known) and what it gives (once seen made), as any player's list and answers last told",
-    output: z.record(z.string(), z.looseObject({ ingredients: z.array(z.unknown()) })),
-    run: (s) => recipesOf(s),
+    help: "The game's recipes, by name: each one's level, what it takes (each item's rarity, tags and how many, none if not known) and what it gives (once seen made), as any player's list and answers last told, then those known by their creation alone; each with its description (description: its creation's text, else its first craft's story; null if neither) and where that is recorded (described: creation, discovery, both word for word, or mismatch when the two differ; null without one)",
+    output: z.record(z.string(), recipeOutput),
+    run: (s) => recipesOf(s, undefined),
   },
   recipe: {
-    help: "A recipe, by its name or a part of it (as /ricetta, ignoring case, when one recipe alone has it): what it takes and gives, and a player's own (the owner's unless named): how many items they lack and which, as last told; none if no one recipe is named so",
+    help: "A recipe, by its name or a part of it (as /ricetta, ignoring case, when one recipe alone has it): what it takes and gives, its description and where that is recorded (as recipes), and a player's own (the owner's unless named): how many items they lack and which, as last told; none if no one recipe is named so",
     input: z.object({ name: z.string(), player: z.string().optional() }),
-    output: z.looseObject({ name: z.string(), player: z.unknown() }).nullable(),
+    output: recipeOutput.extend({ name: z.string(), player: z.unknown() }).nullable(),
     run: keptByState((s: LoreState, input: { name: string; player?: string }) =>
       recipeOf(s, input.name, input.player)
     ),

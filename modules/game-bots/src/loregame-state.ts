@@ -119,6 +119,7 @@ import {
   withItemPicture,
   withUse,
 } from '#src/item-pictures.ts';
+import { keptByState } from '#src/kept.ts';
 import { initialSchedule, type Point, scheduled, type Via } from '#src/market.ts';
 import {
   MEDIA_EVENT,
@@ -4180,23 +4181,102 @@ function reduceRecipes(state: LoreState, e: BusEvent): LoreState {
   return s;
 }
 
-/** The recipes the game has, as the state knows them. */
-export const recipesOf = (s: LoreState): LoreState['recipes'] => s.recipes;
+/**
+ * Where a recipe's description is recorded, and whether its copies agree: its creation's text
+ * alone, its first craft's story alone, both word for word, or both told otherwise (`mismatch`:
+ * the creation's is the description).
+ */
+export const DESCRIBED = ['creation', 'discovery', 'both', 'mismatch'] as const;
+export type Described = (typeof DESCRIBED)[number];
+
+/** A recipe as the state's readers see it: the game's facts, and its one description. */
+export interface RecipeView extends Recipe {
+  /** Its description: its creation's text, else its first craft's story; none if neither. */
+  description: string | null;
+  /** Where its description is recorded, and whether the copies agree; none without one. */
+  described: Described | null;
+}
+
+/** A text, none if blank. */
+const toldText = (t: string | null | undefined): string | null =>
+  t == null || t.trim() === '' ? null : t;
+
+/**
+ * Each recipe created this season, by its exact name: when it was first, and the earliest creation
+ * of it that tells a description (an amendment's may tell none).
+ */
+function recipesCreated(creations: Creations): Map<string, { at: string; told?: Creation }> {
+  const by = new Map<string, { at: string; told?: Creation }>();
+  for (const c of Object.values(creations)) {
+    if (c.kind !== 'recipe' || c.name === null) continue;
+    const was = by.get(c.name);
+    const at = was === undefined || c.at < was.at ? c.at : was.at;
+    const told =
+      toldText(c.text) !== null && (was?.told === undefined || c.at < was.told.at) ? c : was?.told;
+    by.set(c.name, told === undefined ? { at } : { at, told });
+  }
+  return by;
+}
+
+/**
+ * A recipe's description, from the two places the game recites it: its creation's text (the
+ * `/generaricetta` preview), else the story its first craft recited (its discovery). The two are
+ * one text, compared as `recipeByStory` matches a craft to a creation, trimmed.
+ */
+function describedOf(
+  s: LoreState,
+  name: string,
+  created: Creation | undefined
+): Pick<RecipeView, 'description' | 'described'> {
+  const text = toldText(created?.text);
+  const found = ownOf(s.discoveries.recipes, name);
+  const story = found?.recipe === name ? toldText(found.story) : null;
+  if (text === null) return { description: story, described: story === null ? null : 'discovery' };
+  if (story === null) return { description: text, described: 'creation' };
+  return { description: text, described: text.trim() === story.trim() ? 'both' : 'mismatch' };
+}
+
+/**
+ * Every recipe the state knows, by name, each with its description: the game's (`recipes`, as
+ * lists and answers last told), then, the earliest first, those known by their creation alone (no
+ * level, ingredients or `made` told yet, `as_of` its creation's time). A craft's recipe is one of
+ * these (`recipeMadeOf`, `recipeByStory`). Worked out once per state (`keptByState`).
+ */
+export const recipesOf = keptByState((s: LoreState, _: undefined): Record<string, RecipeView> => {
+  const created = recipesCreated(s.creations);
+  const out: Record<string, RecipeView> = {};
+  const put = (name: string, r: Recipe): void => {
+    const value = { ...r, ...describedOf(s, name, created.get(name)?.told) };
+    Object.defineProperty(out, name, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  };
+  for (const [name, r] of Object.entries(s.recipes)) put(name, r);
+  const alone = [...created].filter(([name]) => !Object.hasOwn(s.recipes, name));
+  alone.sort(([a, x], [b, y]) => (x.at === y.at ? (a < b ? -1 : 1) : x.at < y.at ? -1 : 1));
+  for (const [name, c] of alone)
+    put(name, { level: null, ingredients: [], made: null, as_of: c.at });
+  return out;
+});
 
 /**
  * A recipe, by its name or a part of it (as `/ricetta <name>`, ignoring case, when one recipe
- * alone has it), with a player's own (the owner's unless named); none if no one recipe is named so.
+ * alone has it), with its description and a player's own (the owner's unless named); none if no
+ * one recipe the state knows (`recipesOf`) is named so.
  */
 export function recipeOf(
   s: LoreState,
   name: string,
   player?: string
-): (Recipe & { name: string; player: Player['recipes'][string] | null }) | null {
+): (RecipeView & { name: string; player: Player['recipes'][string] | null }) | null {
+  const all = recipesOf(s, undefined);
   const part = name.toLowerCase();
-  const named = Object.keys(s.recipes).filter((k) => k.toLowerCase().includes(part));
-  const key =
-    ownOf(s.recipes, name) === undefined ? (named.length === 1 ? named[0] : undefined) : name;
-  const recipe = key === undefined ? undefined : ownOf(s.recipes, key);
+  const named = Object.keys(all).filter((k) => k.toLowerCase().includes(part));
+  const key = ownOf(all, name) === undefined ? (named.length === 1 ? named[0] : undefined) : name;
+  const recipe = key === undefined ? undefined : ownOf(all, key);
   if (key === undefined || recipe === undefined) return null;
   const who = keyOfQuery(s, player);
   const p = who === null ? null : playerOf(s, who);

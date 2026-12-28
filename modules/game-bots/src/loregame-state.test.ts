@@ -1236,7 +1236,122 @@ describe('the recipes (§5.14)', () => {
     expect(recipeOf(s, 'FREDDA', 'bob')).toMatchObject({ name: 'La zuppa fredda' });
     expect(recipeOf(s, 'fredda')).toMatchObject({ player: null });
     expect(recipeOf(s, 'calda')).toBeNull();
-    expect(recipesOf(s)).toBe(s.recipes);
+    expect(recipesOf(s, undefined)).toEqual({
+      'La zuppa': { ...s.recipes['La zuppa'], description: null, described: null },
+      'La zuppa fredda': { ...s.recipes['La zuppa fredda'], description: null, described: null },
+    });
+    // Worked out once per state.
+    expect(recipesOf(s, undefined)).toBe(recipesOf(s, undefined));
+  });
+
+  it('tells each recipe’s one description: its creation’s text, else its first craft’s story', () => {
+    const recipe = { level: 1, ingredients: [], made: null, as_of: at(0) };
+    const created = (name: string, text: string | null, min: number) => ({
+      kind: 'recipe' as const,
+      name,
+      code: '1',
+      text,
+      gives: 'un piatto',
+      at: at(min),
+      chat: '-1001',
+      message: String(min),
+      source: 'live' as const,
+      author: { player: { username: 'bob' }, via: 'seen' as const },
+      history: [],
+    });
+    const crafted = (recipe: string | null, item: string, story: string | null) => ({
+      at: at(9),
+      by: { username: 'carol' },
+      chat: '-1001',
+      message: '9',
+      place: null,
+      recipe,
+      item,
+      rarity: 'L1',
+      story,
+    });
+    const s: LoreState = {
+      ...initialState(),
+      recipes: {
+        'Il pane': recipe,
+        'La torta': recipe,
+        'Il sugo': recipe,
+        'La crema': recipe,
+        'Il tè': recipe,
+        ['__proto__']: recipe,
+      } as LoreState['recipes'],
+      creations: {
+        '-1001/1': created('Il pane', 'Si impasta e si inforna.', 1),
+        '-1001/2': created('La torta', 'Si mescola tutto.', 2),
+        '-1001/3': created('La crema', '  ', 3),
+        '-1001/4': created('Il brodo', 'Si fa bollire.', 4),
+        // Another of the same name, later: the earliest tells it.
+        '-1001/5': created('Il pane', 'Un altro testo.', 5),
+        // Known by its creation alone, earlier than the brodo: listed before it.
+        '-1001/0': created('Lo stufato', 'Si cuoce piano.', 0),
+        // Its author amended, its outcome not seen: known, with no description.
+        'recipe:Il riso': { ...created('Il riso', null, 7), chat: null, message: null },
+        // Not a recipe: no description of one.
+        'story:Il tè': { ...created('Il tè', 'Una storia.', 6), kind: 'story', name: null },
+      },
+      discoveries: {
+        items: {},
+        recipes: {
+          'Il pane': crafted('Il pane', 'il pane', ' Si impasta e si inforna. '),
+          'La torta': crafted('La torta', 'la torta', 'Si mescola tutto, piano.'),
+          'Il sugo': crafted('Il sugo', 'il sugo', 'Si gira il mestolo.'),
+          'La crema': crafted('La crema', 'la crema', ''),
+          // A craft whose recipe is not known, kept by its item's name: no recipe's description.
+          'Il tè': crafted(null, 'Il tè', 'Si versa.'),
+        },
+      },
+    };
+    const all = recipesOf(s, undefined);
+    expect(Object.keys(all)).toEqual([
+      'Il pane',
+      'La torta',
+      'Il sugo',
+      'La crema',
+      'Il tè',
+      '__proto__',
+      'Lo stufato',
+      'Il brodo',
+      'Il riso',
+    ]);
+    expect(all['Il riso']).toMatchObject({ as_of: at(7), description: null, described: null });
+    expect(all['Il pane']).toMatchObject({
+      level: 1,
+      description: 'Si impasta e si inforna.',
+      described: 'both',
+    });
+    expect(all['La torta']).toMatchObject({
+      description: 'Si mescola tutto.',
+      described: 'mismatch',
+    });
+    expect(all['Il sugo']).toMatchObject({
+      description: 'Si gira il mestolo.',
+      described: 'discovery',
+    });
+    expect(all['La crema']).toMatchObject({ description: null, described: null });
+    expect(all['Il tè']).toMatchObject({ description: null, described: null });
+    expect(Object.hasOwn(all, '__proto__')).toBe(true);
+    expect(all['Il brodo']).toEqual({
+      level: null,
+      ingredients: [],
+      made: null,
+      as_of: at(4),
+      description: 'Si fa bollire.',
+      described: 'creation',
+    });
+    // One by name, known by its creation alone too.
+    expect(recipeOf(s, 'stufato')).toMatchObject({
+      name: 'Lo stufato',
+      description: 'Si cuoce piano.',
+      described: 'creation',
+      player: null,
+    });
+    // The state itself keeps both copies, unchanged.
+    expect(s.recipes['Il pane']).toEqual(recipe);
   });
 
   it('leaves what it cannot tell: an unknown recipe made, an event it cannot read', () => {
