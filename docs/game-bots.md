@@ -488,11 +488,17 @@ The game's places ("stagioni") ask a level and items to enter, consumed at the a
   outcome (§5.13), `La tua idea si materializza... hai generato la stagione <name> [<code>]!`, a
   photo of the image given [M: the one in the exports' photos], the earliest sight of the place's
   picture: a ladder's next step, its requirements at first a guardian of the step before (`N3`, made
-  at `N2`). The generators work in one's faction's places alone, none in a neutral one
-  (`Non puoi generare oggetti in questa stagione!`, a ticket's player at `N1`). **The game was reset
-  on 17 August 2026 at 19:21:17 UTC** (its second season): every place since is new, and `M7` was
-  `Il laboratorio segreto di Kia 🧪` (asking 6 items) before it and `Il Paradiso 2 ⛅️` (entered with
-  none consumed) after; each place is as last told.
+  at `N2`). **Only a player of a ladder's faction standing on its highest step can make one, and the
+  new place becomes that ladder's next step** [M]: the bot refuses anyone elsewhere with
+  `Puoi generare una nuova stagione solo da [<code>]!`, naming the one place a season may be made
+  from, and a faction not theirs with `Non puoi generare una stagione per questa fazione!`; all 10
+  places made since the reset of 17 August 2026 were made by a player of that faction at the
+  ladder's top step (two seen there by their turns minutes before, the others at the highest step
+  they had been seen at), each its next step. The generators work in one's faction's places alone,
+  none in a neutral one (`Non puoi generare oggetti in questa stagione!`, a ticket's player at
+  `N1`). **The game was reset on 17 August 2026 at 19:21:17 UTC** (its second season): every place
+  since is new, and `M7` was `Il laboratorio segreto di Kia 🧪` (asking 6 items) before it and
+  `Il Paradiso 2 ⛅️` (entered with none consumed) after; each place is as last told.
 - **A reset** is the admin's command, in the group, answered by two messages of the bot's: the
   question, `Stai per resettare TUTTO... Sei proprio sicuro di voler procedere?`, and, once
   confirmed, `Reset completato!`. The parser reads the second alone, the bot's whole message, in any
