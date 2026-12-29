@@ -80,6 +80,55 @@ describe('the walk up', () => {
     });
   });
 
+  it('tells what each step it entered took, as drawn from the copy there', () => {
+    // B2 takes a stone held, B3 a stone crafted from two leaves and a cone per a floor; B4 stops.
+    const recipes = [recipe('La pietra', 'un sasso', { 'una foglia': 2 })];
+    const up = walkUp(
+      world({ recipes }),
+      walker({ 'un sasso': 1, 'una foglia': 2, 'una pigna': { qty: 1, exact: false } })
+    );
+    expect(up.path).toEqual(['B2', 'B3']);
+    expect(up.steps).toEqual([
+      {
+        code: 'B2',
+        name: 'Il Posto B2',
+        level: 2,
+        level_told: true,
+        level_ok: true,
+        guardians: [],
+        needs: [{ ...item('un sasso'), held: 'held-exact', sure: true, crafts: [], craft: null }],
+      },
+      {
+        code: 'B3',
+        name: 'Il Posto B3',
+        level: 3,
+        level_told: true,
+        level_ok: true,
+        guardians: [],
+        needs: [
+          {
+            ...item('un sasso'),
+            held: 'craftable',
+            sure: true,
+            crafts: ['La pietra'],
+            craft: {
+              recipe: 'La pietra',
+              uses: [{ item: 'una foglia', held: 'held-exact', sure: true, qty: 2, craft: null }],
+            },
+          },
+          { ...item('una pigna'), held: 'held-floor', sure: false, crafts: [], craft: null },
+        ],
+      },
+    ]);
+    expect(up.next).toMatchObject({ code: 'B4', lacking: [item('un sasso')] });
+    // A guardian asked and made is among what the step took.
+    const guarded = walkUp(
+      world({ places: { B4: PLACES.B4 as WalkPlace, B5: place('B5', { guardians: ['B4'] }) } }),
+      walker({}, { at: 'B4', level: null })
+    );
+    expect(guarded.steps).toMatchObject([{ code: 'B5', guardians: ['B4'], level_ok: null }]);
+  });
+
   it('crafts through a chain, and spends an ingredient on one need alone', () => {
     // A gem from a stone and a pebble; a pebble from two leaves. B5 asks the gem.
     const places = { B4: PLACES.B4 as WalkPlace, B5: place('B5', { items: ['una gemma finta'] }) };

@@ -1310,12 +1310,15 @@ It is a floor, not the truth, while the turns are all it reads:
   - **Up** (`walkUp`): from where they are, a faction's player on the neutral ladder walking back
     first, the shortest way through the exits told and the ladders' steps (`N1` to `B1`, `N2` to
     `B2`, `N3` through `N2`; neutrality is not checked, as its end throws them out to their own
-    ladder anyway), then up a step at a time: `path` (the places entered), `reached` (K:
-    `{ code, step }`, the highest step of their ladder they can be at now; none if they cannot get
-    back to it), `next` (where it stopped), `top` (no place known above K), `unknown` (why it could
-    not be told: `location`, not a ladder's place; `way back`, none known; `requirements`, a step
-    never told; `guardian`, one not known made), `unsure` (the items taken that it is not sure they
-    have: held per a floor, or crafted from one) and `crafted` (the recipes made, in order).
+    ladder anyway), then up a step at a time: `path` (the places entered), `steps` (what each of
+    them took, in the same order: its `code`, `name`, `level`, `level_told`, `level_ok`, the
+    `guardians` it asked, all made, and its `needs`, each item classified as `next`'s are, as drawn
+    from the copy there), `reached` (K: `{ code, step }`, the highest step of their ladder they can
+    be at now; none if they cannot get back to it), `next` (where it stopped), `top` (no place known
+    above K), `unknown` (why it could not be told: `location`, not a ladder's place; `way back`,
+    none known; `requirements`, a step never told; `guardian`, one not known made), `unsure` (the
+    items taken that it is not sure they have: held per a floor, or crafted from one) and `crafted`
+    (the recipes made, in order).
   - **Down and back** (`walkDown`): on their own ladder alone, the deepest step D below theirs, S,
     that they can walk down to (S−1, …, D) and back up from (D+1, …, S, S entered again), each depth
     walked from the whole copy, from S−1 down until one fails: `deepest` (D; none if not even S−1

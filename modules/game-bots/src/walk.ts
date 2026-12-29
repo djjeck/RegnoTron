@@ -26,7 +26,8 @@
  * - **Up:** from where they are, off their ladder first back to it (the neutral ladder: the
  *   shortest way through the exits told and the ladders' steps), then up a step at a time; it
  *   stops at the first step they cannot enter, at the top as far as the places are known, or on
- *   something unknown. **Down and back:** on their own ladder alone, the deepest step D below
+ *   something unknown. It tells what each step it entered took (`steps`), as drawn from the copy
+ *   there. **Down and back:** on their own ladder alone, the deepest step D below
  *   theirs, S, that they can walk down to (S-1, …, D) and back up from (D+1, …, S, S entered
  *   again), each depth walked from the whole copy; it stops at the first depth that fails.
  */
@@ -149,10 +150,27 @@ interface Taken {
   crafted: string[];
 }
 
+/** A step the walk entered: what it asked, and how each item it took was had there. */
+export interface WalkEntered {
+  code: string;
+  name: string;
+  /** The level it asks: as told, else its step's (`level_told` false). */
+  level: number;
+  level_told: boolean;
+  /** Their level is enough; none if theirs is unknown. */
+  level_ok: boolean | null;
+  /** The guardians it asked, each made, as entering it took. */
+  guardians: string[];
+  /** Each item it took, classified as the walk had it there. */
+  needs: WalkNeed[];
+}
+
 /** How far up their ladder a player can climb now. */
 export interface WalkUp extends Taken {
   /** The places it enters, in order: the way back to their ladder, then up it. */
   path: string[];
+  /** What each of them took, in the same order. */
+  steps: WalkEntered[];
   /** K: the highest step of their ladder they can be at; none if they cannot get back to it. */
   reached: { code: string; step: number } | null;
   /** K + 1, where it stopped, if a place is known there (or the step back it stopped at). */
@@ -320,7 +338,8 @@ class Walk {
   enter(
     code: string,
     left: Copy,
-    taken: Taken
+    taken: Taken,
+    entered?: WalkEntered[]
   ): { stop: WalkStop; unknown: WalkUnknown | null } | null {
     const place = this.place(code);
     const step = ladderOf(code)?.step as number;
@@ -385,6 +404,15 @@ class Walk {
     for (const [n, h] of after) left.set(n, h);
     taken.unsure.push(...needs.filter((n) => !n.sure).map(itemOf));
     taken.crafted.push(...needs.flatMap((n) => n.crafts));
+    entered?.push({
+      code,
+      name: place.name,
+      level: asks,
+      level_told: place.level !== null,
+      level_ok,
+      guardians: [...asked],
+      needs,
+    });
     return null;
   }
 }
@@ -429,6 +457,7 @@ function wayBack(
 export function walkUp(world: WalkWorld, walker: Walker): WalkUp {
   const up: WalkUp = {
     path: [],
+    steps: [],
     reached: null,
     next: null,
     top: false,
@@ -441,7 +470,7 @@ export function walkUp(world: WalkWorld, walker: Walker): WalkUp {
   const walk = new Walk(world, walker);
   const left = walk.copy();
   const enter = (code: string): boolean => {
-    const end = walk.enter(code, left, up);
+    const end = walk.enter(code, left, up, up.steps);
     if (end === null) {
       up.path.push(code);
       return true;

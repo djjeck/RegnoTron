@@ -63,6 +63,7 @@ export function reachOf(s: LoreState, player?: string): Reach {
     from,
     level,
     path: [],
+    steps: [],
     reached: null,
     next: null,
     top: false,
