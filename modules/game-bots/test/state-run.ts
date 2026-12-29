@@ -10,6 +10,7 @@ import {
   Core,
   CoreEventLog,
   FakeConnector,
+  type FakeConnectorOptions,
   fakeConnectorPlugin,
   GraphFile,
   type Heard,
@@ -35,11 +36,30 @@ export const T0 = Date.parse('2026-11-06T12:00:00Z');
 export const GROUP = '-1001';
 
 /**
+ * A fake account whose people directory is kept in `file` across starts, as a Telegram account
+ * keeps its in its store.
+ */
+class KeptPeopleConnector extends FakeConnector {
+  constructor(o: FakeConnectorOptions, file: string) {
+    super(o);
+    const docs = (): Record<string, unknown> =>
+      fs.existsSync(file)
+        ? (JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>)
+        : {};
+    this.keepPeople({
+      read: <T>(name: string) => docs()[name] as T | undefined,
+      write: (name, value) => fs.writeFileSync(file, JSON.stringify({ ...docs(), [name]: value })),
+    });
+  }
+}
+
+/**
  * An instance in `dir`, from `at`; `config`, the state node's; `group`: the parser also reads the
  * game's group (`GROUP`), from every sender, as a graph that names the bans' players needs;
  * `photos`: the account fetches the photos a test gives (MegaBotTron1999's D151), and the state's
  * `photo` input is bound to it (with the group); `given`, the photos it holds from its start, of
- * messages an earlier start heard.
+ * messages an earlier start heard; `ids`: the account has an id and a people directory (D167);
+ * `keptPeople`: and that directory is kept across starts, in `dir`.
  */
 export async function bootState(
   dir: string,
@@ -50,6 +70,7 @@ export async function bootState(
     photos?: boolean;
     given?: { chat: string; message: string; photo: Media | string }[];
     ids?: boolean;
+    keptPeople?: boolean;
   } = {}
 ) {
   const graphed = o.group === true || o.photos === true;
@@ -86,12 +107,17 @@ export async function bootState(
   }
   const clock = new VirtualClock(o.at ?? T0);
   const log = new CoreEventLog(path.join(dir, 'events'));
-  const account = new FakeConnector({
+  const options: FakeConnectorOptions = {
     account: `telegram:${OWNER}`,
     ...(o.photos === true ? { photos: o.given ?? [] } : {}),
     // `ids`: the account has an id and a people directory (D167), as a Telegram one does.
     ...(o.ids === true ? { people: true, selfId: OWNER_ID } : {}),
-  });
+  };
+  // `keptPeople`: with an id, its directory kept across starts.
+  const account =
+    o.keptPeople === true
+      ? new KeptPeopleConnector({ ...options, selfId: OWNER_ID }, path.join(dir, 'people.json'))
+      : new FakeConnector(options);
   const records: BusEvent[] = [];
   /** The lines the process log printed (its plugins' warnings among them). */
   const printed: string[] = [];
@@ -156,7 +182,8 @@ export async function bootState(
     return r.value;
   };
   /**
-   * A message in the group: from `sender`, replying to `replyTo`; the bot's, if `sender` is its;
+   * A message in the group: from `sender` (a bot account's with `senderBot`), replying to
+   * `replyTo`; the bot's, if `sender` is its;
    * with `photo`, a photo (its text the caption), the one the account fetches for it (a why:
    * refused); `media`, what it carries besides its text otherwise.
    */
@@ -169,6 +196,7 @@ export async function bootState(
       buttons?: string[][];
       photo?: Media | string;
       senderId?: string;
+      senderBot?: boolean;
       media?: InboundMedia;
     } = {}
   ): Promise<string> => {

@@ -140,6 +140,14 @@
  *   the id; a query that names a username asks by the id the directory gives it (`resolvedWho`),
  *   unless the state still keeps that player by the username. The migration to 0.67.0 translates
  *   the state kept (`withPlayerRefs`).
+ * - **A bot is no player** (docs/game-bots.md §6.3): a person the event names (its player, a
+ *   gift's receiver) whom the people directory knows to be a bot is learned before the event is
+ *   applied, live (`learnBots`), and at each start every person the state keeps is looked up
+ *   (`sweepBots`), so that one the directory had not seen is swept out once it has. Each is written
+ *   to the node's own log as a dated fact (`loregame-state.bot`), read back as `loregame.bot`, so
+ *   that a rebuild keeps it; the reducer keeps nothing of it as a player, and no profile picture of
+ *   it is fetched. No sender is filtered: the game's own messages are a bot's. Added, none known, by
+ *   the migration to 0.82.0.
  * - **Its events:** `loregame-state.banned` (a player's ban set or changed, with its end and
  *   whether they are the owner) and `loregame-state.unbanned` (ended: `lifted`, as the bot served
  *   them again, or `expired`), each for any player, from live news alone (not history).
@@ -219,6 +227,8 @@ import {
   announce,
   banOf,
   bestiaryOf,
+  BOT_EVENT,
+  BOT_RECORD,
   catalogueOf,
   catalogueSeen,
   CONSUMES,
@@ -262,6 +272,7 @@ import {
   mediaEntryOf,
   ownedFound,
   ownerKey,
+  peopleKept,
   PINS,
   placesOf,
   type Player,
@@ -1737,6 +1748,16 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
           });
         }
       },
+      // 0.82.0 knows the bot accounts the game names, none of them a player: none known, until
+      // the start's sweep (`sweepBots`) or a live event names one the people directory knows.
+      (store: Store) => {
+        const kept = store.read<{ state?: Record<string, unknown> }>(STATE_DOC);
+        if (kept?.state === undefined) return;
+        store.write(STATE_DOC, {
+          ...kept,
+          state: { ...kept.state, bots: kept.state['bots'] ?? {} },
+        });
+      },
     ],
     queries: resolving(QUERIES, people),
   };
@@ -1768,6 +1789,15 @@ export function idsIn(e: { [k: string]: unknown }): string[] {
     ...idOf(e['leader']),
     ...members.flatMap((m) => idOf(m.player)),
   ];
+}
+
+/** The people an event names as a player, its own or a gift's receiver: each id, else username. */
+export function namesIn(e: { [k: string]: unknown }): string[] {
+  return ['player', 'to'].flatMap((field) => {
+    const r = e[field] as { id?: unknown; username?: unknown } | null | undefined;
+    const name = r?.id ?? r?.username;
+    return typeof name === 'string' && name !== '' ? [name] : [];
+  });
 }
 /**
  * The uses of a rebuild's history the owner was told of (#35), each `<chat>/<answer>`: none is told
@@ -1892,6 +1922,7 @@ const guardianForwardedOutput = z.union([
 const OWN_FACTS: Readonly<Record<string, string>> = {
   [FORWARDED_RECORD]: FORWARDED_EVENT,
   [GUARDIAN_FORWARDED_RECORD]: GUARDIAN_FORWARDED_EVENT,
+  [BOT_RECORD]: BOT_EVENT,
 };
 
 /**
@@ -2017,12 +2048,42 @@ async function create(ctx: PluginContext): Promise<Instance> {
     }
     return out;
   };
+  /**
+   * The bots among `names` (ids, or usernames) as the people directory knows them, each one the
+   * state does not know by that name yet: written to the node's own log as a dated fact, so that a
+   * rebuild keeps it, and handed to the reducer, which drops what it kept of them as a player. How
+   * many.
+   */
+  const learnBots = (names: Iterable<string>): number => {
+    let n = 0;
+    for (const who of names) {
+      const p = ctx.people.person(who);
+      if (p?.bot !== true) continue;
+      const kept = (reads['get']?.({ path: 'bots' }) ?? {}) as LoreState['bots'];
+      const was = Object.hasOwn(kept, p.id) ? kept[p.id]?.usernames : undefined;
+      const usernames = [...(isId(who) ? [] : [who]), ...(p.username ? [p.username] : [])].filter(
+        (u, i, all) => all.findIndex((v) => v.toLowerCase() === u.toLowerCase()) === i
+      );
+      if (
+        was !== undefined &&
+        usernames.every((u) => was.some((v) => v.toLowerCase() === u.toLowerCase()))
+      )
+        continue;
+      const fact = { id: p.id, usernames };
+      ctx.record(BOT_RECORD, fact);
+      deliver?.({ type: BOT_EVENT, t: ctx.clock.now(), ...fact }, undefined);
+      n += 1;
+    }
+    return n;
+  };
   const bus = Object.create(ctx.bus, {
     subscribe: {
       value: (pattern: string, handler: EventHandler) => {
         if (pattern === LOREGAME_PARSER) deliver = handler;
         return ctx.bus.subscribe(pattern, (e, at) => {
           if (pattern === LOREGAME_PARSER) for (const x of identify(e)) handler(x, undefined);
+          // A bot it names, learned live before it is applied: it makes no player.
+          if (live && pattern === LOREGAME_PARSER) learnBots(namesIn(e));
           handler(e, at);
           if (!live) return;
           sight(e);
@@ -2326,7 +2387,8 @@ async function create(ctx: PluginContext): Promise<Instance> {
     if (s.entity === 'player') {
       const tag = `player:${s.key}:${s.chat}/${s.message}`;
       const photo = ctx.useOptional<Photos>(PHOTO_INPUT);
-      if (fetching.has(tag) || photo === undefined) return;
+      // A profile the state keeps no player for (a bot's): nothing to fetch.
+      if (fetching.has(tag) || photo === undefined || !stillWanted(s)) return;
       ask(tag, s, photo, false, 0);
       return;
     }
@@ -2449,6 +2511,16 @@ async function create(ctx: PluginContext): Promise<Instance> {
     ctx.log.info(
       `${HISTORY} taken: ${h.events.length} event(s) of ${Object.keys(h.chats).length} chat(s), read by game-bots ${h.version} on ${h.made}; the season from ${start ?? 'the first event'}, ${dropped.history} history event(s) and ${dropped.log} log event(s) before it dropped; the state rebuilt from it and the log, ${kept.pictures} picture(s) and ${kept.amended} amended author(s) kept, the state before as ${BEFORE_HISTORY}`
     );
+  };
+
+  /**
+   * At each start: every person the state keeps as a player looked up in the people directory,
+   * each bot among them learned (`learnBots`), so that one first seen since is swept out.
+   */
+  const sweepBots = (): void => {
+    const state = reads['get']?.() as LoreState | undefined;
+    const n = state === undefined ? 0 : learnBots(peopleKept(state));
+    if (n > 0) ctx.log.info(`${n} bot(s) learned at the start: nothing kept of them as players`);
   };
 
   /** A seed of pictures in its store (tools/media-seed): taken, then removed. */
@@ -2690,6 +2762,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
       seed();
       sightings();
       creationsSeed();
+      sweepBots();
       backfill();
       askAgain();
       // No history to take, and the state holds the season before a reset: stopped again.

@@ -239,19 +239,31 @@ export function madeSince(all: Creations, since: string | null): Creations {
 }
 
 /**
- * `all` with every author known by `username` alone (any case) now known by `id` instead, in its
- * history too (game-bots 0.67.0: the username swapped for the id once known).
+ * `all` with each author, in its history too, the person `swap` gives for them: `all` itself if
+ * `swap` gives each the reference it was handed.
  */
-export function linkedAuthors(all: Creations, id: string, username: string): Creations {
-  const swap = (a: Author): Author =>
-    isUsername(a.player, username) ? { ...a, player: { id } } : a;
+export function withAuthors(
+  all: Creations,
+  swap: (r: PlayerRef | null) => PlayerRef | null
+): Creations {
+  const of = (a: Author): Author => {
+    const player = swap(a.player);
+    return player === a.player ? a : { ...a, player };
+  };
   let next = all;
   for (const [key, c] of Object.entries(all)) {
-    const author = swap(c.author);
-    const changed = c.history.some((h) => swap(h.before) !== h.before);
+    const author = of(c.author);
+    const changed = c.history.some((h) => of(h.before) !== h.before);
     if (author === c.author && !changed) continue;
-    const history = changed ? c.history.map((h) => ({ ...h, before: swap(h.before) })) : c.history;
+    const history = changed ? c.history.map((h) => ({ ...h, before: of(h.before) })) : c.history;
     next = withKey<Creation>(next, key, { ...c, author, history });
   }
   return next;
 }
+
+/**
+ * `all` with every author known by `username` alone (any case) now known by `id` instead, in its
+ * history too: the username swapped for the id once known.
+ */
+export const linkedAuthors = (all: Creations, id: string, username: string): Creations =>
+  withAuthors(all, (r) => (isUsername(r, username) ? { id } : r));

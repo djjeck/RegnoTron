@@ -1,6 +1,6 @@
 # The game bots RegnoTron reads
 
-Documented as of 28 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
+Documented as of 29 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
 has other game bots, each with its own game played one turn at a time. RegnoTron reads the turns of
 two of them, @LoreGameBot and @EpicLorelecBot, in `modules/game-bots/`: their reply grammars
 (`src/replies.ts`) and their parser plugins in `src/plugins/`. @InventoryBot's parser, the plugin
@@ -1518,10 +1518,10 @@ the account read, and one turn not seen (its XP and its episode); the skills bou
 purchase the next menu explains.
 
 What it keeps of a player is a floor of what they did, and better as they play in the group. A
-player is known by their id and username (§6.3); one without a username is not kept. **Their
-inventory** is kept as the owner's is (their drops, their level-ups, their listings: `inventory`,
-the owner's being the state's own), so that `state.holders({ item })` tells who holds an item, and
-how many.
+player is known by their id and username (§6.3); one without a username is not kept, and a bot
+account is none (§6.3). **Their inventory** is kept as the owner's is (their drops, their level-ups,
+their listings: `inventory`, the owner's being the state's own), so that `state.holders({ item })`
+tells who holds an item, and how many.
 
 **Each player's high-water mark**: the highest **ladder step** they have been seen at this season,
 never lower. A step is the number of a ladder's place code (`B3`, `M3`, `N3`: 3), compared across
@@ -1661,6 +1661,26 @@ username is looked up when shown, never stored beside the id:
   id** once known: by `loregame.identified`, by a rename of a username kept, and for the owner by
   the first event of theirs that names their id; if both were kept, the id's wins (a player's steps
   seen are merged).
+- **A bot account is no player.** A bot never plays: Telegram delivers no bot's message to another,
+  so @LoreGameBot never answers one, and a bot enters the state only as the game's text names it (a
+  gift's receiver, a profile, an inventory's or a shop's header, a recipe's `@name`, a company's
+  members). The state knows one from the people directory (`ctx.people.person(…).bot`): the node
+  looks up the person an event names (its `player`, a gift's `to`) before applying it live, and at
+  each start every person the state keeps as a player. Each bot it finds that the state does not
+  know by that name is written to the node's own log as a dated fact (`loregame-state.bot`,
+  `{ id, usernames }`), so that a rebuild keeps it, and handed to the reducer as `loregame.bot`,
+  never published; the state keeps them in `bots`, by id, with the usernames it may know each by and
+  since when. A bot the directory has not seen yet is a player until it has: then the next event
+  naming it, or the next start, sweeps it out. Of a bot the state keeps **no player record** (no
+  level, location, mark, stats, inventory, investments or flow; no profile picture, nor is one
+  fetched), **no ban and no shop purchases**: a gift to a bot moves the giver's side alone. What its
+  profile, inventory, shop or recipes show stays for the catalogue, the places, the recipes and the
+  bestiary, **credited to no one**: a discovery's `by`, a creation's author (its item and guardian
+  kept) and an item's picture's `player` are none. A company's page keeps a bot as the game shows
+  it. **No sender is filtered**: @LoreGameBot's own messages are a bot's (`senderBot`), and the
+  forwarded confirmations (`catalogueForwarded`, `bestiaryForwarded`) come from it, and are taken.
+  The migration to 0.82.0 adds `bots`, none known, and the next start's sweep finds those the state
+  kept.
 - **Queries take a username (any case) or an id**, and answer by reference: showing a username is
   the caller's, through the shell's people directory (`ctx.people.person(id)`). The node resolves a
   username a query names to the id the account's people directory gives it, at query time, unless

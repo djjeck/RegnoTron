@@ -211,12 +211,17 @@ export function foundSince(d: Discoveries, since: string | null): Discoveries {
 }
 
 /**
- * The discoveries with those by `username` alone (any case) by `id` instead, now that the state
- * knows it: the username swapped for the id, an item's group ownership's too.
+ * The discoveries with each discoverer, an item's group ownership's too, the person `swap` gives
+ * for them: `d` itself if `swap` gives each the reference it was handed.
  */
-export function linkedDiscoverers(d: Discoveries, id: string, username: string): Discoveries {
-  const linked = <D extends { by: PlayerRef | null }>(x: D): D =>
-    isUsername(x.by, username) ? { ...x, by: { id } } : x;
+export function withDiscoverers(
+  d: Discoveries,
+  swap: (r: PlayerRef | null) => PlayerRef | null
+): Discoveries {
+  const linked = <D extends { by: PlayerRef | null }>(x: D): D => {
+    const by = swap(x.by);
+    return by === x.by ? x : { ...x, by };
+  };
   const link = <D>(all: Record<string, D>, of: (x: D) => D): Record<string, D> => {
     let next = all;
     for (const [k, x] of Object.entries(all)) {
@@ -233,6 +238,13 @@ export function linkedDiscoverers(d: Discoveries, id: string, username: string):
   const recipes = link(d.recipes, linked);
   return items === d.items && recipes === d.recipes ? d : { items, recipes };
 }
+
+/**
+ * The discoveries with those by `username` alone (any case) by `id` instead, now that the state
+ * knows it: the username swapped for the id, an item's group ownership's too.
+ */
+export const linkedDiscoverers = (d: Discoveries, id: string, username: string): Discoveries =>
+  withDiscoverers(d, (r) => (isUsername(r, username) ? { id } : r));
 
 /** A discovery as a consumer reads it: its kind and name, its discoverer by reference. */
 export type DiscoveryView =

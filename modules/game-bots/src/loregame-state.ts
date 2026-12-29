@@ -54,6 +54,13 @@
  *   (`LoreReadinessModel`): `/accumulo` is legal only while the turn rests, which is when the bot
  *   takes it.
  *
+ * - **The bots** (`bots`, docs/game-bots.md §6.3): the bot accounts the game names, by id, with
+ *   the usernames the state may know each by (`loregame.bot`, the node's from the people
+ *   directory). A bot is no player: each step applies its event as for anyone, then nothing is kept
+ *   of a bot it names, nor of one just learned (`withoutBot`), so a gift to one moves the giver's
+ *   side alone, and what its profile, inventory, shop or recipes showed stays for the catalogue,
+ *   the places, the recipes and the bestiary, credited to no one.
+ *
  * Any other outcome (a "too soon", a fight lost, the item lost) changes nothing: the state records
  * facts, and the parser has already read the reply. An item or a player may be named anything
  * (players write them), `__proto__` included, so both are read and written as own properties.
@@ -91,6 +98,7 @@ import {
   linkedAuthors,
   madeSince,
   ordered,
+  withAuthors,
   withCreation,
 } from '#src/creations.ts';
 import {
@@ -104,6 +112,7 @@ import {
   initialDiscoveries,
   type ItemOwnership,
   linkedDiscoverers,
+  withDiscoverers,
   withGroupsKnown,
   withItemsFound,
   withRecipeFound,
@@ -117,6 +126,7 @@ import {
   type ItemPicturesView,
   linkedItemPictures,
   withItemPicture,
+  withPicturePlayers,
   withUse,
 } from '#src/item-pictures.ts';
 import { keptByState } from '#src/kept.ts';
@@ -268,6 +278,17 @@ export const GUARDIAN_FORWARDED_RECORD = `${LOREGAME_STATE}.guardianForwarded`;
 export const IDENTIFIED_EVENT = `${LOREGAME_PARSER}.identified`;
 
 /**
+ * A bot account the game names, as the people directory knows it: `{ id, usernames }` (the
+ * usernames the state may keep it by), the node's own, written to its log as `BOT_RECORD` and
+ * handed to the reducer as this, live and from the log alike; never published. It pairs an id with
+ * usernames, as `loregame.identified` does: that is what it tells.
+ */
+export const BOT_EVENT = `${LOREGAME_PARSER}.bot`;
+
+/** The dated fact of a bot in the node's own log, read back as `BOT_EVENT`. */
+export const BOT_RECORD = `${LOREGAME_STATE}.bot`;
+
+/**
  * The parser's events it applies: the owner's turns, the bans, the accumulo, the trainings, the
  * level-ups, the profiles, the skills menus and the equipment, every player's.
  */
@@ -290,6 +311,7 @@ export const CONSUMES: readonly string[] = [
   GIFT_EVENT,
   RENAMED_EVENT,
   IDENTIFIED_EVENT,
+  BOT_EVENT,
   SEASON_EVENT,
   RESET_EVENT,
   SIGHTINGS_EVENT,
@@ -1006,6 +1028,19 @@ export const stateSchema = z.object({
   item_pictures: itemPicturesSchema.describe(
     "The items made usable whose picture the game showed (#33), by exact name: each picture, a /usa's answer or its creation's content, with who used it or made it usable"
   ),
+  bots: z
+    .record(
+      z.string(),
+      z.object({
+        usernames: z
+          .array(z.string())
+          .describe(
+            'The usernames the state may know it by, as the game or the directory gave them'
+          ),
+        since: z.string().describe('Known a bot since'),
+      })
+    )
+    .describe('The bot accounts the game names, by id: none is a player'),
 });
 
 export type Holding = z.infer<typeof holding>;
@@ -1051,6 +1086,7 @@ export function initialState(): LoreState {
     bestiary: {},
     health: initialHealth(),
     item_pictures: {},
+    bots: {},
   };
 }
 
@@ -2422,6 +2458,7 @@ function discoveredIn(e: BusEvent): { item: string; via: DiscoveryVia }[] {
 /** The next state: an event's gains added to the inventory, a ban set or ended (pure). */
 /** The reducer's steps, in order: each a part of the state, after an event. */
 const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
+  reduceBots,
   reduceBans,
   reduceAccumulo,
   reducePlayers,
@@ -2721,10 +2758,18 @@ function reduceHealth(state: LoreState, e: BusEvent): LoreState {
   };
 }
 
+/**
+ * The state after `event` (pure): each step's part, then its gains, then nothing kept of a bot it
+ * names (`withoutBotsNamed`).
+ */
 export function reduce(state: LoreState, event: BusEvent): LoreState {
   const [linked, e] = keyed(state, event);
-  const next = STEPS.reduce((s, step) => step(s, e), linked);
-  // Each inventory: the owner's drops and level-ups in theirs, another player's in theirs.
+  const stepped = STEPS.reduce((s, step) => step(s, e), linked);
+  return withoutBotsNamed(withGains(stepped, e), e);
+}
+
+/** The state with an event's gains: the owner's drops and level-ups in theirs, another's in theirs. */
+function withGains(next: LoreState, e: BusEvent): LoreState {
   const gained = gainsOf(e);
   if (gained === undefined || gained.gains.length === 0) return next;
   const at = asIso(e.t);
@@ -2869,6 +2914,123 @@ function linkedPages(
     });
   }
   return next;
+}
+
+/** A bot account, as the state knows it: its id, and the usernames it may be kept by. */
+interface BotNames {
+  id: string;
+  usernames: readonly string[];
+}
+
+/** Whether the state key `key` (an id, or a username in any case) is the bot `b`'s. */
+const isBotKey = (b: BotNames, key: string): boolean =>
+  key === b.id || (!isId(key) && b.usernames.some((u) => u.toLowerCase() === key.toLowerCase()));
+
+/** The bot the state key `key` names, if the state knows it to be one. */
+function botOfKey(s: LoreState, key: string): BotNames | undefined {
+  if (key === '') return undefined;
+  if (isId(key)) {
+    const b = ownOf(s.bots, key);
+    return b === undefined ? undefined : { id: key, usernames: b.usernames };
+  }
+  for (const [id, b] of Object.entries(s.bots))
+    if (isBotKey({ id, usernames: b.usernames }, key)) return { id, usernames: b.usernames };
+  return undefined;
+}
+
+/**
+ * The state with nothing kept of the bot `b` as a player: no record (their level, location, mark,
+ * stats, inventory, investments, flow, profile picture), no ban, no shop purchases; a creation, a
+ * discovery or an item's picture credited to it kept, credited to no one. The game data its
+ * messages showed stays (the catalogue, the places, the recipes, the bestiary), and so do the
+ * companies' pages, as the game shows them. Never the owner's.
+ */
+function withoutBot(s: LoreState, b: BotNames): LoreState {
+  if (isOwner(s, b.id) || b.usernames.some((u) => isOwner(s, u))) return s;
+  const of = (key: string): boolean => isBotKey(b, key);
+  const without = <V>(rec: Record<string, V>): Record<string, V> =>
+    Object.keys(rec).some(of)
+      ? Object.fromEntries(Object.entries(rec).filter(([k]) => !of(k)))
+      : rec;
+  const noOne = (r: PlayerRef | null): PlayerRef | null =>
+    r !== null && of(keyOfRef(r)) ? null : r;
+  let next = s;
+  const players = without(s.players);
+  if (players !== s.players) next = { ...next, players };
+  const bans = without(s.bans);
+  if (bans !== s.bans) next = { ...next, bans };
+  const bought = without(s.shop.bought);
+  if (bought !== s.shop.bought) next = { ...next, shop: { ...next.shop, bought } };
+  const creations = withAuthors(s.creations, noOne);
+  if (creations !== s.creations) next = { ...next, creations };
+  const discoveries = withDiscoverers(s.discoveries, noOne);
+  if (discoveries !== s.discoveries) next = { ...next, discoveries };
+  const item_pictures = withPicturePlayers(s.item_pictures, noOne);
+  if (item_pictures !== s.item_pictures) next = { ...next, item_pictures };
+  return next;
+}
+
+/** The state with nothing kept of a bot the event names as its player or a gift's receiver. */
+function withoutBotsNamed(s: LoreState, e: BusEvent): LoreState {
+  if (Object.keys(s.bots).length === 0) return s;
+  let next = s;
+  for (const field of ['player', 'to']) {
+    const key = e[field];
+    const b = typeof key === 'string' ? botOfKey(next, key) : undefined;
+    if (b !== undefined) next = withoutBot(next, b);
+  }
+  return next;
+}
+
+const botEventSchema = z.looseObject({
+  id: z.string().refine(isId),
+  usernames: z.array(z.string().min(1)),
+});
+
+/**
+ * A bot learned (`BOT_EVENT`): kept with every username it was named by, and everything the state
+ * kept of it as a player dropped (`withoutBot`).
+ */
+function reduceBots(state: LoreState, e: BusEvent): LoreState {
+  if (e.type !== BOT_EVENT) return state;
+  const r = botEventSchema.safeParse(e);
+  if (!r.success) return state;
+  const { id } = r.data;
+  const was = ownOf(state.bots, id);
+  const usernames = [...(was?.usernames ?? [])];
+  for (const u of r.data.usernames)
+    if (!usernames.some((k) => k.toLowerCase() === u.toLowerCase())) usernames.push(u);
+  const known =
+    was !== undefined && usernames.length === was.usernames.length
+      ? state
+      : {
+          ...state,
+          bots: withKey(state.bots, id, { usernames, since: was?.since ?? asIso(e.t) }),
+        };
+  return withoutBot(known, { id, usernames });
+}
+
+/**
+ * Every person the state keeps as a player, by their key (an id, or a username), the owner's
+ * aside: those of its players, bans and shop purchases, and the creations' authors, discoverers
+ * and items' pictures' players. What a sweep for bots looks up.
+ */
+export function peopleKept(s: LoreState): string[] {
+  const keys = new Set([
+    ...Object.keys(s.players),
+    ...Object.keys(s.bans),
+    ...Object.keys(s.shop.bought),
+  ]);
+  const seen = (r: PlayerRef | null): PlayerRef | null => {
+    if (r !== null) keys.add(keyOfRef(r));
+    return r;
+  };
+  withAuthors(s.creations, seen);
+  withDiscoverers(s.discoveries, seen);
+  withPicturePlayers(s.item_pictures, seen);
+  const owner = ownerKey(s);
+  if (owner !== null) keys.delete(owner);
+  return [...keys];
 }
 
 /**

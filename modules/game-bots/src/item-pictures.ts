@@ -96,19 +96,29 @@ export function withItemPicture(s: ItemPictures, item: string, picture: ItemPict
   return withItem(s, item, [...rest.slice(0, i), picture, ...rest.slice(i)]);
 }
 
-/** The section with every player known by `username` alone (any case) known by `id` instead. */
-export function linkedItemPictures(s: ItemPictures, id: string, username: string): ItemPictures {
+/**
+ * The section with each picture's player the person `swap` gives for them: `s` itself if `swap`
+ * gives each the reference it was handed.
+ */
+export function withPicturePlayers(
+  s: ItemPictures,
+  swap: (r: PlayerRef | null) => PlayerRef | null
+): ItemPictures {
   let next = s;
   for (const [item, { pictures }] of Object.entries(s)) {
-    if (!pictures.some((p) => isUsername(p.player, username))) continue;
-    next = withItem(
-      next,
-      item,
-      pictures.map((p) => (isUsername(p.player, username) ? { ...p, player: { id } } : p))
-    );
+    const swapped = pictures.map((p) => {
+      const player = swap(p.player);
+      return player === p.player ? p : { ...p, player };
+    });
+    if (swapped.every((p, i) => p === pictures[i])) continue;
+    next = withItem(next, item, swapped);
   }
   return next;
 }
+
+/** The section with every player known by `username` alone (any case) known by `id` instead. */
+export const linkedItemPictures = (s: ItemPictures, id: string, username: string): ItemPictures =>
+  withPicturePlayers(s, (r) => (isUsername(r, username) ? { id } : r));
 
 /** A name as `usableMatches` compares it: NFC, lower case, its spaces one. */
 const folded = (s: string): string => s.normalize('NFC').toLowerCase().replace(/\s+/gu, ' ').trim();

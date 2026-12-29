@@ -48,6 +48,13 @@ two as what it tells) moves it. A consumer reads `player.id`, else `player.usern
 state and the log read references alone: an event naming a person otherwise is refused, and the
 node's own migration translates a state kept otherwise (docs/game-bots.md §6.3).
 
+**A bot is no player.** A person the game's text names whom the people directory knows to be a bot
+(`@QuestBot`, a gift's receiver) gets no player record, ban or purchase in the state, and is
+credited with nothing; what its messages showed stays for the catalogue, the places and the
+bestiary. The state node learns each one live and at each start, writes it to its own log as a dated
+fact (`loregame-state.bot`) and keeps it in the section `bots`; one the directory sees later is
+swept out then (docs/game-bots.md §6.3).
+
 **The parser's own stores by id.** The bans and the flows the parser keeps across restarts, and the
 inventory listings it remembers, key each person by their id whenever it is known (the sender's, the
 account's own, the people directory's), else by their username alone, swapped for the id once known;

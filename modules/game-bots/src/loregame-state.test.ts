@@ -8,6 +8,7 @@ import {
   AMEND_EVENT,
   banOf,
   bestiaryOf,
+  BOT_EVENT,
   catalogueSeen,
   CONSUMES,
   creationOf,
@@ -29,6 +30,7 @@ import {
   type LoreState,
   markAt,
   ownedFound,
+  peopleKept,
   playerOf,
   recipeMadeOf,
   recipeOf,
@@ -85,6 +87,7 @@ describe('the loregame state', () => {
       'loregame.gift',
       'loregame.renamed',
       'loregame.identified',
+      'loregame.bot',
       'loregame.season',
       'loregame.reset',
       'loregame.sightings',
@@ -3212,5 +3215,157 @@ describe('the catalogue kept without when the game saw each item (catalogueSeen)
       'una pigna': { seen: hour(1) },
     });
     expect(catalogueSeen({})).toEqual({});
+  });
+});
+
+describe('a bot account the game names', () => {
+  const MIN = 60_000;
+  const ev = (type: string, min: number, payload: Record<string, unknown>): BusEvent =>
+    ({
+      type: `loregame.${type}`,
+      t: T + min * MIN,
+      chat: '-1001',
+      owner: false,
+      ...payload,
+    }) as unknown as BusEvent;
+  /** @QuestBot learned: its id, and the usernames the state may keep it by. */
+  const learned = (min: number, usernames = ['QuestBot']): BusEvent =>
+    ({ type: BOT_EVENT, t: T + min * MIN, id: '5000', usernames }) as unknown as BusEvent;
+  const listing = (min: number, player: string, items: string[]) =>
+    ev('inventory', min, {
+      player,
+      filter: null,
+      items: items.map((item) => ({ item, qty: 2, rarity: 'B1', tags: [], level: null })),
+      cut: false,
+      page: null,
+      message: String(min),
+    });
+  const profile = (min: number, player: string) =>
+    ev('profile', min, {
+      player,
+      company: null,
+      level: 4,
+      xp: 500,
+      progress: null,
+      alignment: 'Bene',
+      episode: 100,
+      recipes: 0,
+      coins: 50,
+      obsession: null,
+      equipment: { armour: null, amulet: null, weapon: null },
+      skills: {},
+      effects: [],
+      titles: [],
+      location: { name: 'Altrove', code: 'M1' },
+      unread: [],
+    });
+  const known = (): LoreState => reduce(initialState(), learned(0));
+
+  it('makes no player of a gift’s receiver: the giver’s items and coins leave them alone', () => {
+    let s = reduce(known(), listing(1, 'bob', ['un sasso']));
+    s = reduce(
+      s,
+      ev('gift', 2, {
+        player: 'bob',
+        kind: 'item',
+        to: 'questbot',
+        toOwner: false,
+        item: 'un sasso',
+        qty: 1,
+      })
+    );
+    expect(playerOf(s, 'bob')?.inventory.items['un sasso']).toMatchObject({ qty: 1 });
+    s = reduce(
+      s,
+      ev('gift', 3, { player: 'bob', kind: 'coins', to: 'QuestBot', toOwner: false, coins: 5 })
+    );
+    expect(Object.keys(s.players)).toEqual(['bob']);
+    // The giver's discovery and the catalogue's item stay.
+    expect(s.catalogue['un sasso']).toBeDefined();
+  });
+
+  it('keeps what a bot’s profile, inventory and shop show, credited to no one', () => {
+    let s = reduce(known(), profile(1, 'QuestBot'));
+    s = reduce(s, listing(2, '5000', ['una pigna']));
+    s = reduce(
+      s,
+      ev('shop', 3, {
+        player: 'QuestBot',
+        sagra: null,
+        items: [{ item: 'una mela', rarity: 'B2', tags: [], price: 10, bought: true }],
+        message: '3',
+      })
+    );
+    expect(s.players).toEqual({});
+    expect(s.shop.bought).toEqual({});
+    expect(s.shop.items.map((i) => i.item)).toEqual(['una mela']);
+    expect(Object.keys(s.catalogue).sort()).toEqual(['una mela', 'una pigna']);
+    expect(s.discoveries.items['una pigna']).toMatchObject({ by: null, via: 'inventory' });
+  });
+
+  it('sweeps what it kept of a player once it learns they are a bot, and keeps the game’s data', () => {
+    let s = [
+      listing(1, 'QuestBot', ['una pigna']),
+      ev('ban', 2, { player: 'questbot', until: T + 60 * MIN }),
+      ev('generated', 3, {
+        player: 'QuestBot',
+        kind: 'guardian',
+        name: 'un orso',
+        code: 'M1',
+        gained: null,
+        reward: 0,
+        cost: 0,
+        removed: null,
+        text: null,
+        answer: '3',
+      }),
+      listing(4, 'bob', ['un sasso']),
+    ].reduce(reduce, initialState());
+    // The ban's username, in another case, finds the player kept already.
+    expect(peopleKept(s).sort()).toEqual(['QuestBot', 'bob']);
+    expect(Object.keys(s.bans)).toEqual(['QuestBot']);
+    s = reduce(s, learned(5));
+    expect(Object.keys(s.players)).toEqual(['bob']);
+    expect(s.bans).toEqual({});
+    expect(s.discoveries.items['una pigna']).toMatchObject({ by: null });
+    expect(Object.values(s.creations)).toMatchObject([
+      { kind: 'guardian', name: 'un orso', author: { player: null } },
+    ]);
+    expect(s.catalogue['una pigna']).toBeDefined();
+    expect(s.bots).toEqual({
+      '5000': { usernames: ['QuestBot'], since: new Date(T + 5 * MIN).toISOString() },
+    });
+    expect(peopleKept(s)).toEqual(['bob']);
+    // Learned again: nothing changes; a username new to it is added, from the first time on.
+    expect(reduce(s, learned(6))).toBe(s);
+    const renamed = reduce(s, learned(7, ['questbot', 'QuestBot2']));
+    expect(renamed.bots['5000']).toEqual({
+      usernames: ['QuestBot', 'QuestBot2'],
+      since: new Date(T + 5 * MIN).toISOString(),
+    });
+    expect(reduce(s, { ...learned(8), id: 'QuestBot' } as BusEvent)).toBe(s);
+  });
+
+  it('keeps a company page as the game shows it, and never sweeps the owner', () => {
+    const page = ev('company', 1, {
+      name: 'Pinco Spa',
+      size: 2,
+      max: 20,
+      leader: 'bob',
+      power: 9,
+      members: [
+        { player: 'bob', faction: '😇', level: 1, power: 4 },
+        { player: 'QuestBot', faction: '😇', level: 1, power: 5 },
+      ],
+      value: 10,
+      profile: null,
+    });
+    const s = reduce(known(), page);
+    expect(JSON.stringify(s.market.companies)).toContain('QuestBot');
+    const mine = reduce(initialState(), { ...listing(1, 'alice', ['un sasso']), owner: true });
+    expect(
+      reduce(mine, { ...learned(2), id: '1000', usernames: ['alice'] } as BusEvent).owner
+    ).toEqual(mine.owner);
+    expect(reduce(mine, learned(2, ['alice'])).players).toEqual(mine.players);
   });
 });
