@@ -109,6 +109,7 @@ describe('the loregame state', () => {
       'loregame.recipes',
       'loregame.recipe',
       'loregame.recipeMade',
+      'loregame.ingredients',
       'loregame.media',
       'loregame.bestiary',
       'loregame.health',
@@ -3095,6 +3096,51 @@ describe('an item a forwarded creation names (§6)', () => {
       via: 'drop',
       seen: iso,
     });
+  });
+});
+
+describe('the items an ingredient picker names', () => {
+  const picker = (min: number, ...items: object[]): BusEvent =>
+    ({
+      type: 'loregame.ingredients',
+      t: Date.parse('2026-11-06T12:00:00.000Z') + min * 60_000,
+      chat: '-1001',
+      items,
+      message: '7',
+    }) as unknown as BusEvent;
+  const button = (item: string, rarity = '') => ({ item, rarity, tags: null });
+  const seen = (min: number) => new Date(picker(min).t).toISOString();
+
+  it('are catalogued, owned and discovered by no one', () => {
+    const s = reduceState(initialState(), picker(0, button('una pigna'), button('un sasso', 'M2')));
+    const entry = { tags: [], first: seen(0), via: 'recipe', seen: seen(0) };
+    expect(s.catalogue).toEqual({
+      'una pigna': { ...entry, rarity: '' },
+      'un sasso': { ...entry, rarity: 'M2' },
+    });
+    expect(s).toEqual({ ...initialState(), catalogue: s.catalogue });
+    // One it cannot read changes nothing.
+    expect(reduceState(s, picker(1, { item: 'un vaso' }))).toBe(s);
+  });
+
+  it('fill in a rarity not known, and never change one known, nor the tags', () => {
+    const told = { item: 'una pigna', rarity: 'B1', tags: ['usabile'] };
+    const start = reduceState(initialState(), picker(0, button('una pigna'), button('un vaso')));
+    const filled = reduceState(start, picker(1, button('un vaso', 'L1')));
+    expect(filled.catalogue['un vaso']).toMatchObject({ rarity: 'L1', tags: [], first: seen(0) });
+    // Its text tells the rarity and the tags: taken as any sighting's.
+    const s = reduceState(filled, picker(2, told));
+    expect(s.catalogue['una pigna']).toMatchObject({ rarity: 'B1', tags: ['usabile'] });
+    // Its button, under no filter or another code.
+    expect(reduceState(s, picker(3, button('una pigna'), button('una pigna', 'M2')))).toBe(s);
+    // Told with its tags alone, its rarity known by a filter later.
+    const tagged = reduceState(
+      initialState(),
+      picker(0, { item: 'un vaso', rarity: '', tags: ['usabile'] })
+    );
+    expect(
+      reduceState(tagged, picker(1, button('un vaso', 'B2'))).catalogue['un vaso']
+    ).toMatchObject({ rarity: 'B2', tags: ['usabile'] });
   });
 });
 

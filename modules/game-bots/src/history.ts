@@ -5,8 +5,9 @@
  * - **A history** is every parser event a replay of Telegram Desktop exports gave
  *   (tools/lore-history), with each exported chat's span: its first and last message's times.
  * - **The merge** (`mergeHistory`): per fact (a message's event of a type). One the log saw edited
- *   (more than one event of it) is the log's; one both read once is the history's, read by the
- *   parser of the day, with the live account's people where the log names them by id. Both name
+ *   (more than one event of it), or an ingredient picker's (its buttons, which no export has), is
+ *   the log's; one both read once is the history's, read by the parser of the day, with the live
+ *   account's people where the log names them by id. Both name
  *   people by reference alone (src/player-ref.ts, game-bots 0.67.0): an event of the form before it
  *   is refused by the state. Within an exported chat's span, the history adds the facts of messages the
  *   log holds none of (a gap, the instance down; or one not read live), and the events of no message;
@@ -23,6 +24,7 @@ import { type BusEvent } from '@megabottron1999/core';
 import { z } from 'zod';
 import { mediaEntrySchema } from '#src/media.ts';
 import { playerRefSchema } from '#src/player-ref.ts';
+import { INGREDIENTS_EVENT } from '#src/plugins/loregame.ts';
 
 /** The document of the node's store a history is put in: taken at the next start, then removed. */
 export const HISTORY = 'history';
@@ -88,7 +90,8 @@ function withPeopleOf(told: BusEvent, logged: { [k: string]: unknown }): BusEven
  *
  * - **A fact the log saw edited is the log's:** the log holds more than one event for it (the same
  *   type, chat and message: an inventory's pages turned, a shop's listing), where an export holds the
- *   message's last version alone.
+ *   message's last version alone. So is an ingredient picker's, read once or more: most of what it
+ *   names is on its buttons, which an export does not keep.
  * - **A fact both read once is the history's,** read by the parser of the day (one that pairs a
  *   creation with its player, where an older one did not), naming each person as the log does
  *   where the log gives their id (`withPeopleOf`): the live account's directory is the truth of who
@@ -122,7 +125,11 @@ export function mergeHistory<E extends Entry>(
     if (list === undefined) logged.set(key, [e.entry]);
     else list.push(e.entry);
   }
-  const edited = (key: string): boolean => (logged.get(key)?.length ?? 0) > 1;
+  /** Whether the log's reading of a fact is the fuller: seen edited, or with its buttons. */
+  const fuller = (key: string): boolean => {
+    const seen = logged.get(key) ?? [];
+    return seen.length > 1 || seen[0]?.type === INGREDIENTS_EVENT;
+  };
   /** Each fact both read once: the history's, taken. */
   const taken = new Set<string>();
   const fromHistory: { entry: BusEvent; at: undefined }[] = [];
@@ -130,7 +137,7 @@ export function mergeHistory<E extends Entry>(
     if (types !== undefined && !types.includes(e.type)) continue;
     const key = factKeyOf(e);
     const once = key === undefined ? undefined : logged.get(key);
-    if (key !== undefined && edited(key)) continue;
+    if (key !== undefined && fuller(key)) continue;
     if (key !== undefined && once !== undefined) {
       taken.add(key);
       fromHistory.push({

@@ -467,6 +467,7 @@ describe('the loregame parser’s accumulo', () => {
       'loregame.recipes',
       'loregame.recipe',
       'loregame.recipeMade',
+      'loregame.ingredients',
       'loregame.reset',
       'loregame.flow',
     ]);
@@ -3301,6 +3302,74 @@ describe('the catalogue, every item seen in the game (§6)', () => {
       ],
       [{ item: 'un sasso', rarity: 'B2', tags: [], via: 'shop', seen: at() }],
     ]);
+    await run.core.stop();
+  });
+
+  it('adds the items an ingredient picker names, page by page, discovered by their first owner', async () => {
+    const d = path.join(dir, 'picker');
+    const run = await bootState(d, { group: true });
+    const text = (filter: string, ...selected: string[]) =>
+      [
+        'Seleziona ingredienti per la ricetta',
+        `Filtro attivo: ${filter}`,
+        `Selezionati: ${selected.length}/7 (minimo 3)`,
+        ...(selected.length === 0 ? [] : ['', 'Ingredienti selezionati (per tier):', ...selected]),
+        '',
+        'Pagina 1/2',
+      ].join('\n');
+    const CONTROLS = [['◀️', '▶️'], ['Filtra livello 🔍']];
+    const said = run.clock.now();
+    const t0 = new Date(said).toISOString();
+    const first = [['▫️ una pigna 🌲'], ['▫️ una scala lun...'], ...CONTROLS];
+    await run.owner('/generaricetta');
+    await run.bot(text('Nessuno'), { id: '900', buttons: first });
+    // The second page, then the first again: nothing new; then the filter's menu, no item's.
+    run.clock.advance(MIN);
+    const at = { chat: '@LoreGameBot', time: said };
+    await run.edit('900', text('Nessuno'), { ...at, buttons: [['▫️ un sasso'], ...CONTROLS] });
+    await run.edit('900', text('Nessuno'), { ...at, buttons: first });
+    await run.edit('900', 'Il Male 👿\n\nScegli un filtro:', {
+      ...at,
+      buttons: [['▫️ Altrove [M1]']],
+    });
+    // The long one selected: its text names it whole.
+    await run.edit('900', text('Nessuno', '▫️ una scala lunghissima [L1] [usabile]'), {
+      ...at,
+      buttons: [['▫️ una pigna 🌲'], ['✅ una scala lun...'], ...CONTROLS],
+    });
+    const t1 = new Date(run.clock.now()).toISOString();
+    expect(run.of('loregame.ingredients')).toMatchObject([
+      { t: said, message: '900', items: [{ item: 'una pigna 🌲', rarity: '', tags: null }] },
+      { t: said + MIN, edited: true, items: [{ item: 'un sasso' }] },
+      { edited: true, items: [{ item: 'una scala lunghissima', rarity: 'L1', tags: ['usabile'] }] },
+    ]);
+    expect(run.read('catalogue')).toEqual({
+      'una pigna 🌲': { rarity: '', tags: [], first: t0, via: 'recipe', seen: t0 },
+      'un sasso': { rarity: '', tags: [], first: t1, via: 'recipe', seen: t1 },
+      'una scala lunghissima': {
+        rarity: 'L1',
+        tags: ['usabile'],
+        first: t1,
+        via: 'recipe',
+        seen: t1,
+      },
+    });
+    expect(run.of('loregame-state.itemsCatalogued')).toHaveLength(3);
+    expect(run.read('discoveries')).toEqual([]);
+    expect(run.read('creations')).toEqual([]);
+    // Played back: catalogued, announced to no one.
+    await run.bot(text('Nessuno'), { id: '901', buttons: [['▫️ un vaso']], playback: true });
+    expect(run.read('catalogue')).toMatchObject({ 'un vaso': { via: 'recipe' } });
+    expect(run.of('loregame-state.itemsCatalogued')).toHaveLength(3);
+    // Its first owner discovers it then, and its rarity is known.
+    const turn = await run.group('bob', '/lore');
+    await run.group('LoreGameBot', gain('una pigna 🌲 [B1]'), { replyTo: turn });
+    expect(run.of('loregame-state.discovery')).toMatchObject([
+      { kind: 'item', name: 'una pigna 🌲', via: 'drop' },
+    ]);
+    expect(run.read('catalogue')).toMatchObject({
+      'una pigna 🌲': { rarity: 'B1', first: t0, via: 'recipe' },
+    });
     await run.core.stop();
   });
 

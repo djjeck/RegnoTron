@@ -68,6 +68,10 @@
  * each marked bought or not by that player. A listing its buttons edit back into one is read again.
  * `/negozio` is in the vocabulary, so the shell pairs the owner's send with its listing.
  *
+ * **The ingredient picker** (docs/game-bots.md §5.14): the items `/generaricetta`'s menu names, on
+ * its buttons and in its text, whoever's it is, as `loregame.ingredients`, at its first message and
+ * at each edit that names one it had not (`src/ingredients.ts`).
+ *
  * **A reset of the game** (docs/game-bots.md §5.9, #28): the bot's `Reset completato!`, in any
  * chat, is published as `loregame.reset` (`chat`, `message`), live or replayed; the question before
  * it (`Stai per resettare TUTTO...`) is none. `loregame-state` takes it as the season's start.
@@ -137,6 +141,7 @@ import {
 } from '#src/generators.ts';
 import { GiftWatch, type PlayerGift } from '#src/gifts.ts';
 import { type Health, HEALTH_STATES, type HealthKept, HealthWatch } from '#src/health.ts';
+import { parsePicker, PickerWatch } from '#src/ingredients.ts';
 import { pageOf, parseInventory } from '#src/inventory.ts';
 import {
   CASHOUT_COMMANDS,
@@ -254,6 +259,8 @@ export const USE_PICTURE_EVENT = `${LOREGAME_PARSER}.usePicture`;
 export const RECIPES_EVENT = `${LOREGAME_PARSER}.recipes`;
 export const RECIPE_EVENT = `${LOREGAME_PARSER}.recipe`;
 export const RECIPE_MADE_EVENT = `${LOREGAME_PARSER}.recipeMade`;
+/** The event of the items `/generaricetta`'s ingredient picker names (§5.14). */
+export const INGREDIENTS_EVENT = `${LOREGAME_PARSER}.ingredients`;
 /** The event of each change of the bot's health (§5.16, src/health.ts). */
 export const HEALTH_EVENT = `${LOREGAME_PARSER}.health`;
 /** The store's document of the health, kept across a restart. */
@@ -1021,6 +1028,25 @@ const recipeMadeEvent = z
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe('A recipe a player made: what it took and gave (it names no recipe), and its story');
+const ingredientsEvent = z
+  .object({
+    chat: z.string(),
+    items: z
+      .array(
+        z.object({
+          item: z.string(),
+          rarity: z.string().describe('Empty where the picker does not tell it'),
+          tags: z.array(z.string()).nullable().describe('None where the picker does not tell them'),
+        })
+      )
+      .describe('The items it names that this message had not told so yet, its cut names left out'),
+    message: z.string().nullable().describe("The picker's message id in its chat, if known"),
+    edited: z.literal(true).optional().describe('A page its buttons turned, or an item pressed'),
+    playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
+  })
+  .describe(
+    "Items /generaricetta's ingredient picker names: the game's, whoever asked, owned by no one for it"
+  );
 
 const playerTurnEvent = z
   .object({
@@ -1159,6 +1185,7 @@ export const loregamePlugin: Plugin = {
       [RECIPES_EVENT]: recipesEvent,
       [RECIPE_EVENT]: recipeEvent,
       [RECIPE_MADE_EVENT]: recipeMadeEvent,
+      [INGREDIENTS_EVENT]: ingredientsEvent,
       [RESET_EVENT]: resetEvent,
       [FLOW_EVENT]: flowEvent,
     },
@@ -1485,6 +1512,23 @@ export const loregamePlugin: Plugin = {
           ...(media !== 'preview' || preview === null
             ? {}
             : { url: preview.url, ...(preview.pending ? { pending: true as const } : {}) }),
+          ...(m.edited === undefined ? {} : { edited: true as const }),
+          ...(m.playback ? { playback: true as const } : {}),
+        },
+        m.edited ?? m.time
+      );
+    };
+    const pickers = new PickerWatch();
+    /** The ingredient picker's items (§5.14), those its message had not told yet. */
+    const picker = (m: Inbound): void => {
+      const items = pickers.fresh(m.chat, m.id, parsePicker(m.text, m.buttons) ?? []);
+      if (items.length === 0) return;
+      publish(
+        INGREDIENTS_EVENT,
+        {
+          chat: m.chat,
+          items,
+          message: m.id ?? null,
           ...(m.edited === undefined ? {} : { edited: true as const }),
           ...(m.playback ? { playback: true as const } : {}),
         },
@@ -1828,6 +1872,7 @@ export const loregamePlugin: Plugin = {
           publish(EQUIPMENT_EVENT, { chat: m.chat, ...equipOf, ...equip, ...old }, m.time);
         listed(m, self);
         shop(m, self, m.time);
+        picker(m);
         // A generator's confirmation, the player's whose command it replies to (in private, the
         // owner's); its outcome, paired with it (§5.13).
         const asker =
@@ -1974,6 +2019,7 @@ export const loregamePlugin: Plugin = {
       if (m.own === true || m.senderUsername?.toLowerCase() !== LOREGAMEBOT.toLowerCase()) return;
       listed(m, chat.self());
       shop(m, chat.self(), m.edited ?? m.time);
+      picker(m);
       // A /usa's picture, edited: its latest version (#33).
       usePicture(m, chat.self());
       // A recipe's preview, edited while its buttons are pressed (#24): the last version counts.

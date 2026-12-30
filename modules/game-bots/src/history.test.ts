@@ -125,6 +125,23 @@ describe('a history merged with the log', () => {
     expect(mergeHistory(h, log).map((e) => e.entry)).toEqual(log.map((e) => e.entry));
   });
 
+  it('keeps the log’s reading of an ingredient picker, its buttons’ items, read once or more', () => {
+    const picker = (message: string, ...names: string[]) => ({
+      type: 'loregame.ingredients',
+      t: 12 * DAY,
+      chat: GROUP,
+      message,
+      items: names.map((item) => ({ item, rarity: '', tags: null })),
+    });
+    const h = history([picker('9', 'una pigna'), picker('10', 'un vaso')]);
+    const log = [{ entry: picker('9', 'una pigna', 'un sasso'), at: { day: 'd', end: 1 } }];
+    expect(mergeHistory(h, log).map((e) => e.entry)).toEqual([
+      // One the log holds none of: the history's.
+      picker('10', 'un vaso'),
+      picker('9', 'una pigna', 'un sasso'),
+    ]);
+  });
+
   it('takes an event of no chat from the history before the log’s first, the log’s after', () => {
     const h = history([
       { type: 'loregame.health', t: 2 * DAY },

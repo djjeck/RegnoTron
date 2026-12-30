@@ -58,7 +58,8 @@
  *   `loregame-state.shopChanged` announces a new day's items, or the day's told otherwise, with
  *   those never seen on sale before, live.
  * - **The catalogue** (docs/game-bots.md §6): `state.catalogue()`, every item seen in the game, by
- *   name, its rarity and tags, when and how first seen, and when the game itself first saw it
+ *   name, those a recipe's ingredient picker names included (§5.14), its rarity (empty if not told yet)
+ *   and tags, when and how first seen, and when the game itself first saw it
  *   (`seen`); `actions.catalogueForwarded` adds one a creation message forwarded to another bot
  *   names, a dated fact of the node's own log (no discovery), not seen by the game until a later
  *   sighting; `loregame-state.itemsCatalogued` announces those new to it, live.
@@ -567,7 +568,7 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     run: (s) => s.shop.seen,
   },
   catalogue: {
-    help: 'Every item seen in the game, by name: its rarity and tags as last told, when and how it was first seen (drop, level-up, inventory, gift, place, shop, generated, recipe, forwarded), and when the game itself first saw it (seen: by any sighting but a forwarded creation; null for a forwarded one not seen since)',
+    help: 'Every item seen in the game, by name: its rarity (empty if not told yet) and tags as last told, when and how it was first seen (drop, level-up, inventory, gift, place, shop, generated, recipe, forwarded), and when the game itself first saw it (seen: by any sighting but a forwarded creation; null for a forwarded one not seen since)',
     output: z.record(
       z.string(),
       z.looseObject({ rarity: z.string(), first: z.string(), seen: z.string().nullable() })

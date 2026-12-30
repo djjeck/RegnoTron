@@ -164,6 +164,7 @@ import {
   GENERATED_EVENT,
   GIFT_EVENT,
   HEALTH_EVENT,
+  INGREDIENTS_EVENT,
   INVENTORY_EVENT,
   INVEST_EVENT,
   INVESTMENTS_EVENT,
@@ -334,6 +335,7 @@ export const CONSUMES: readonly string[] = [
   RECIPES_EVENT,
   RECIPE_EVENT,
   RECIPE_MADE_EVENT,
+  INGREDIENTS_EVENT,
   // A picture fetched: the state's own, handed to its reducer, never published (src/media.ts).
   MEDIA_EVENT,
   // The guardians a backfill found in the log (#31): the state's own, never published.
@@ -1960,14 +1962,22 @@ function reducePlayers(state: LoreState, e: BusEvent): LoreState {
 interface Named {
   item: string;
   rarity: string;
-  tags: string[];
+  /** None (`null`) where they are not told. */
+  tags: string[] | null;
   via: Catalogued['via'];
 }
+
+/** What the ingredient picker names (`src/ingredients.ts`). */
+const ingredientsSchema = z.looseObject({
+  items: z.array(
+    z.object({ item: z.string(), rarity: z.string(), tags: z.array(z.string()).nullable() })
+  ),
+});
 
 /** Every item an event names with its rarity (§6, the catalogue), anyone's. */
 function namedIn(e: BusEvent): Named[] {
   const of = (
-    items: readonly { item: string; rarity: string; tags: string[] }[],
+    items: readonly { item: string; rarity: string; tags: string[] | null }[],
     via: Named['via']
   ) => items.map(({ item, rarity, tags }) => ({ item, rarity, tags, via }));
   if (e.type === LEVEL_UP_EVENT) {
@@ -2010,6 +2020,10 @@ function namedIn(e: BusEvent): Named[] {
     const d = recipeMadeSchema.safeParse(e);
     return d.success ? of([...d.data.used, d.data.made], 'recipe') : [];
   }
+  if (e.type === INGREDIENTS_EVENT) {
+    const p = ingredientsSchema.safeParse(e);
+    return p.success ? of(p.data.items, 'recipe') : [];
+  }
   if (e.type === GENERATED_EVENT) {
     const g = generatedSchema.safeParse(e);
     if (!g.success) return [];
@@ -2025,7 +2039,8 @@ function namedIn(e: BusEvent): Named[] {
 /**
  * The catalogue after `found`, seen at `at`: an item new is added, seen then; one known takes the
  * rarity and tags told now, and is seen then if it was not (one only forwarded); one told without
- * its rarity (a gift's, at times) is added only if new, with none.
+ * its rarity (a gift's, at times) is added only if new, with none. One told without its tags (a
+ * picker's button) gives its rarity only where none is known, and never changes the tags.
  */
 export function withCatalogued(
   catalogue: LoreState['catalogue'],
@@ -2037,14 +2052,17 @@ export function withCatalogued(
     if (f.item === '') continue;
     const was = ownOf(next, f.item);
     if (was === undefined) {
-      const entry = { rarity: f.rarity, tags: f.tags, first: at, via: f.via, seen: at };
+      const entry = { rarity: f.rarity, tags: f.tags ?? [], first: at, via: f.via, seen: at };
       next = withKey(next, f.item, entry);
       continue;
     }
     const seen = was.seen ?? at;
-    const told = f.rarity !== '' && (was.rarity !== f.rarity || !sameTags(was.tags, f.tags));
+    const tags = f.tags ?? was.tags;
+    const told =
+      f.rarity !== '' &&
+      (f.tags === null ? was.rarity === '' : was.rarity !== f.rarity || !sameTags(was.tags, tags));
     if (!told && seen === was.seen) continue;
-    const now = told ? { rarity: f.rarity, tags: f.tags } : {};
+    const now = told ? { rarity: f.rarity, tags } : {};
     next = withKey(next, f.item, { ...was, ...now, seen });
   }
   return next;

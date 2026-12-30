@@ -249,13 +249,18 @@ choose, never show it to players or to what writes to them (docs/game-bots.md §
 
 **The catalogue.** Every item any of these events names with its rarity (a drop, a level-up, an
 inventory, a gift, a place's requirements, the shop), anyone's, is kept once in the state's
-catalogue, with when and how it was first seen, and when the game itself first saw it (`seen`).
-`actions.catalogueForwarded` adds one from a creation message forwarded to another bot (an item made
-in a private chat with the bot, which the state never sees): its exact name, its rarity and the
-message's original time, as `via: forwarded`, a dated fact of the node's own log that a rebuild
-keeps; an item listed already changes nothing and logs nothing, and the item is discovered by its
-first owner, not by this. Such an entry is `seen: null` until the game's first sighting of it after,
-whose time it takes; any other entry is seen at its `first`. `loregame-state.itemsCatalogued`
+catalogue, with when and how it was first seen, and when the game itself first saw it (`seen`). The
+ingredient picker of `/generaricetta` names items too, those nobody has owned yet included: the
+parser publishes them as `loregame.ingredients` (`src/ingredients.ts`), and each enters the
+catalogue as `via: recipe`, discovered by no one, so that its first owner still discovers it. A name
+cut on its button is left out until the item is selected, when the text names it whole; a button may
+tell no rarity, and the entry's is then empty until a later sighting tells it (docs/game-bots.md
+§5.14). `actions.catalogueForwarded` adds one from a creation message forwarded to another bot (an
+item made in a private chat with the bot, which the state never sees): its exact name, its rarity
+and the message's original time, as `via: forwarded`, a dated fact of the node's own log that a
+rebuild keeps; an item listed already changes nothing and logs nothing, and the item is discovered
+by its first owner, not by this. Such an entry is `seen: null` until the game's first sighting of it
+after, whose time it takes; any other entry is seen at its `first`. `loregame-state.itemsCatalogued`
 announces the new ones (docs/game-bots.md §6).
 
 **Gifts.** `/give`, `/dai` and `/paga` (coins) are published as `loregame.gift`, with the id of the

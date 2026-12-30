@@ -6,8 +6,8 @@
  *   first drop for anyone, its author included (a turn's gain, an item a used one found, a
  *   level-up's reward), its first sighting in anyone's inventory listing, its first craft, its first
  *   purchase (the buyer), or its first gift (the giver, who owned it already; the receiver never is
- *   the first). A shop's listing, a generator's outcome or a place's requirements name it, but own
- *   it for no one: no discovery.
+ *   the first). A shop's listing, a generator's outcome, a place's requirements or a recipe's
+ *   ingredient picker name it, but own it for no one: no discovery.
  * - **Its first ownership in a group chat** (`group`, `isGroupChat`), by the same rules: the
  *   discovery itself when it happened in a group; for one in a private chat, none until the item's
  *   first ownership in a group, which no later one moves.
