@@ -7,7 +7,7 @@
  *   profile's `alignment`; **where they are** is their `location`; their inventory is the state's
  *   (whole once listed so).
  * - **The recipes** it may craft are the state's own (`recipesOf`) whose item given and
- *   ingredients' counts are known; a consumer that knows more walks `src/walk.ts` with its own.
+ *   ingredients are known; a consumer that knows more walks `src/walk.ts` with its own.
  */
 import {
   inventoryOfPlayer,

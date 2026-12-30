@@ -830,11 +830,10 @@ const ingredient = z.object({
   item: z.string(),
   rarity: z.string(),
   tags: z.array(z.string()),
-  qty: z.number().nullable().describe('How many it takes; none if not known'),
 });
 const recipeSchema = z.object({
   level: z.number().nullable().describe('Its level'),
-  ingredients: z.array(ingredient).describe('What it takes, as last told'),
+  ingredients: z.array(ingredient).describe('What it takes, one of each, as last told'),
   made: z
     .object({ item: z.string(), rarity: z.string(), tags: z.array(z.string()) })
     .nullable()
@@ -4275,12 +4274,12 @@ function reduceRecipes(state: LoreState, e: BusEvent): LoreState {
     const d = recipeNeedsSchema.safeParse(e);
     if (!d.success) return state;
     const known = ownOf(s.recipes, d.data.name);
-    const need = (item: string) => known?.ingredients.find((i) => i.item === item)?.qty ?? null;
-    // An item lacking is held none of, so it takes as many as are lacking.
-    const ingredients = [
-      ...d.data.lacking.map(({ item, rarity, tags, qty }) => ({ item, rarity, tags, qty })),
-      ...d.data.held.map(({ item, rarity, tags }) => ({ item, rarity, tags, qty: need(item) })),
-    ];
+    // It takes one of each: a held item's count is the player's, the inventory's alone.
+    const ingredients = [...d.data.lacking, ...d.data.held].map(({ item, rarity, tags }) => ({
+      item,
+      rarity,
+      tags,
+    }));
     s = {
       ...s,
       recipes: withKey(s.recipes, d.data.name, {
@@ -4339,12 +4338,7 @@ function reduceRecipes(state: LoreState, e: BusEvent): LoreState {
       ...s,
       recipes: withKey(s.recipes, which, {
         ...recipe,
-        ingredients: d.data.used.map(({ item, rarity, tags, qty }) => ({
-          item,
-          rarity,
-          tags,
-          qty,
-        })),
+        ingredients: d.data.used.map(({ item, rarity, tags }) => ({ item, rarity, tags })),
         made: { item, rarity, tags },
         as_of: at,
       }),

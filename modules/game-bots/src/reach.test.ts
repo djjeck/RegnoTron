@@ -1,5 +1,6 @@
+import { type BusEvent } from '@megabottron1999/core';
 import { describe, expect, it } from 'vitest';
-import { initialPlayer, initialState, type LoreState } from './loregame-state.ts';
+import { initialPlayer, initialState, type LoreState, reduce } from './loregame-state.ts';
 import { reachOf } from './reach.ts';
 
 // Invented places and items.
@@ -231,18 +232,73 @@ describe('how far a player can climb', () => {
     ).toMatchObject({ unsure: [item('un sasso')] });
   });
 
+  it('crafts a recipe whose ingredients an answer alone told, held ones included, one of each', () => {
+    const known = state({
+      held: { 'una foglia': { qty: 1 }, 'un ramo': { qty: 3 } },
+      recipes: {
+        'La pietra': {
+          level: 1,
+          ingredients: [],
+          made: { item: 'un sasso', rarity: 'B1', tags: [] },
+          as_of: AT,
+        },
+      },
+    });
+    const counted = (name: string, qty: number) => ({ ...item(name), qty });
+    // carol lacks the leaf, and holds five twigs.
+    const s = reduce(known, {
+      type: 'loregame.recipe',
+      t: Date.parse(AT),
+      chat: '-1001',
+      player: { username: 'carol' },
+      owner: false,
+      name: 'La pietra',
+      lacking: [counted('una foglia', 1)],
+      held: [counted('un ramo', 5)],
+    } as unknown as BusEvent);
+    expect(reachOf(s, 'bob')).toMatchObject({
+      path: ['B2'],
+      crafted: ['La pietra'],
+      unsure: [],
+      steps: [
+        {
+          needs: [
+            {
+              item: 'un sasso',
+              held: 'craftable',
+              sure: true,
+              craft: {
+                recipe: 'La pietra',
+                uses: [
+                  { item: 'una foglia', held: 'held-exact', sure: true, craft: null },
+                  { item: 'un ramo', held: 'held-exact', sure: true, craft: null },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+  });
+
   it('crafts with the state’s recipes, and tells how deep they can go and come back', () => {
-    // Two leaves make a stone; a recipe whose item is the game's secret still is not crafted.
+    // A leaf and a twig make a stone; a recipe whose item is the game's secret still is not crafted.
     const recipes = {
       'La pietra': {
         level: 1,
-        ingredients: [{ item: 'una foglia', rarity: 'B1', tags: [], qty: 2 }],
+        ingredients: [
+          { item: 'una foglia', rarity: 'B1', tags: [] },
+          { item: 'un ramo', rarity: 'B1', tags: [] },
+        ],
         made: { item: 'un sasso', rarity: 'B1', tags: [] },
         as_of: AT,
       },
       'Il segreto': { level: 1, ingredients: [], made: null, as_of: AT },
     };
-    const r = reachOf(state({ held: { 'una foglia': { qty: 2 } }, recipes }), 'bob');
+    const r = reachOf(
+      state({ held: { 'una foglia': { qty: 1 }, 'un ramo': { qty: 1 } }, recipes }),
+      'bob'
+    );
     expect(r).toMatchObject({
       path: ['B2'],
       crafted: ['La pietra'],

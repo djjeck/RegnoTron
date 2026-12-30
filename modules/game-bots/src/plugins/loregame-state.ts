@@ -576,7 +576,7 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     run: (s) => s.catalogue,
   },
   recipes: {
-    help: "The game's recipes, by name: each one's level, what it takes (each item's rarity, tags and how many, none if not known) and what it gives (once seen made), as any player's list and answers last told, then those known by their creation alone; each with its description (description: its creation's text, else its first craft's story; null if neither) and where that is recorded (described: creation, discovery, both word for word, or mismatch when the two differ; null without one)",
+    help: "The game's recipes, by name: each one's level, what it takes (one of each item, with its rarity and tags) and what it gives (once seen made), as any player's list and answers last told, then those known by their creation alone; each with its description (description: its creation's text, else its first craft's story; null if neither) and where that is recorded (described: creation, discovery, both word for word, or mismatch when the two differ; null without one)",
     output: z.record(z.string(), recipeOutput),
     run: (s) => recipesOf(s, undefined),
   },
@@ -1758,6 +1758,35 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
           ...kept,
           state: { ...kept.state, bots: kept.state['bots'] ?? {} },
         });
+      },
+      // 0.84.0 keeps a recipe's ingredients as items alone, one of each: the count kept with each
+      // before (`qty`, 1 or none) is dropped. A migration, not a rebuild (a new `reducerVersion`):
+      // the log alone would lose what the exports' history gave. The state kept before a rebuild is
+      // changed as the state is.
+      (store: Store) => {
+        for (const doc of [STATE_DOC, BEFORE_HISTORY]) {
+          const kept = store.read<{ state?: Partial<LoreState> }>(doc);
+          if (kept?.state?.recipes === undefined) continue;
+          store.write(doc, {
+            ...kept,
+            state: {
+              ...kept.state,
+              recipes: Object.fromEntries(
+                Object.entries(kept.state.recipes).map(([name, r]) => [
+                  name,
+                  {
+                    ...r,
+                    ingredients: r.ingredients.map(({ item, rarity, tags }) => ({
+                      item,
+                      rarity,
+                      tags,
+                    })),
+                  },
+                ])
+              ),
+            },
+          });
+        }
       },
     ],
     queries: resolving(QUERIES, people),

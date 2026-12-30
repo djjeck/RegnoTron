@@ -24,10 +24,10 @@ const place = (
   exits: [],
   requirements_as_of: o.told === false ? null : AT,
 });
-const recipe = (name: string, made: string, ingredients: Record<string, number>): WalkRecipe => ({
+const recipe = (name: string, made: string, ingredients: string[]): WalkRecipe => ({
   name,
   made,
-  ingredients: Object.entries(ingredients).map(([i, qty]) => ({ item: i, qty })),
+  ingredients: ingredients.map((i) => ({ item: i })),
 });
 
 /** B1–B5, each asking one stone; B3 a cone too. */
@@ -60,11 +60,11 @@ const walker = (
 
 describe('the walk up', () => {
   it('crafts an item it lacks from a recipe, its ingredients taken from the same copy', () => {
-    // Two leaves make a stone; two stones held, a third crafted: B2–B4, the cone held.
-    const recipes = [recipe('La pietra', 'un sasso', { 'una foglia': 2 })];
+    // A leaf and a twig make a stone; two stones held, a third crafted: B2–B4, the cone held.
+    const recipes = [recipe('La pietra', 'un sasso', ['una foglia', 'un ramo'])];
     const up = walkUp(
       world({ recipes }),
-      walker({ 'un sasso': 2, 'una foglia': 2, 'una pigna': 1 })
+      walker({ 'un sasso': 2, 'una foglia': 1, 'un ramo': 1, 'una pigna': 1 })
     );
     expect(up).toMatchObject({
       path: ['B2', 'B3', 'B4'],
@@ -81,11 +81,16 @@ describe('the walk up', () => {
   });
 
   it('tells what each step it entered took, as drawn from the copy there', () => {
-    // B2 takes a stone held, B3 a stone crafted from two leaves and a cone per a floor; B4 stops.
-    const recipes = [recipe('La pietra', 'un sasso', { 'una foglia': 2 })];
+    // B2 takes a stone held, B3 a stone crafted from a leaf and a twig, and a cone per a floor; B4 stops.
+    const recipes = [recipe('La pietra', 'un sasso', ['una foglia', 'un ramo'])];
     const up = walkUp(
       world({ recipes }),
-      walker({ 'un sasso': 1, 'una foglia': 2, 'una pigna': { qty: 1, exact: false } })
+      walker({
+        'un sasso': 1,
+        'una foglia': 1,
+        'un ramo': 1,
+        'una pigna': { qty: 1, exact: false },
+      })
     );
     expect(up.path).toEqual(['B2', 'B3']);
     expect(up.steps).toEqual([
@@ -113,7 +118,10 @@ describe('the walk up', () => {
             crafts: ['La pietra'],
             craft: {
               recipe: 'La pietra',
-              uses: [{ item: 'una foglia', held: 'held-exact', sure: true, qty: 2, craft: null }],
+              uses: [
+                { item: 'una foglia', held: 'held-exact', sure: true, craft: null },
+                { item: 'un ramo', held: 'held-exact', sure: true, craft: null },
+              ],
             },
           },
           { ...item('una pigna'), held: 'held-floor', sure: false, crafts: [], craft: null },
@@ -130,15 +138,15 @@ describe('the walk up', () => {
   });
 
   it('crafts through a chain, and spends an ingredient on one need alone', () => {
-    // A gem from a stone and a pebble; a pebble from two leaves. B5 asks the gem.
+    // A gem from a stone and a pebble; a pebble from a leaf and a twig. B5 asks the gem.
     const places = { B4: PLACES.B4 as WalkPlace, B5: place('B5', { items: ['una gemma finta'] }) };
     const recipes = [
-      recipe('La gemma', 'una gemma finta', { 'un sasso': 1, 'un sassolino': 1 }),
-      recipe('Il sassolino', 'un sassolino', { 'una foglia': 2 }),
+      recipe('La gemma', 'una gemma finta', ['un sasso', 'un sassolino']),
+      recipe('Il sassolino', 'un sassolino', ['una foglia', 'un ramo']),
     ];
     const up = walkUp(
       world({ places, recipes }),
-      walker({ 'un sasso': 1, 'una foglia': 2 }, { at: 'B4' })
+      walker({ 'un sasso': 1, 'una foglia': 1, 'un ramo': 1 }, { at: 'B4' })
     );
     expect(up).toMatchObject({
       path: ['B5'],
@@ -148,7 +156,7 @@ describe('the walk up', () => {
     // B4 again first: its stone is the one the gem needed.
     const again = walkUp(
       world({ places: { ...places, B3: place('B3') }, recipes }),
-      walker({ 'un sasso': 1, 'una foglia': 2 }, { at: 'B3' })
+      walker({ 'un sasso': 1, 'una foglia': 1, 'un ramo': 1 }, { at: 'B3' })
     );
     expect(again).toMatchObject({
       path: ['B4'],
@@ -159,20 +167,20 @@ describe('the walk up', () => {
     });
   });
 
-  it('tells the craft tree it used: each ingredient as drawn from the copy, alike counted together', () => {
+  it('tells the craft tree it used: each ingredient as drawn from the copy', () => {
     // B5 asks the gem and a bone: the gem crafted from a stone held and a pebble crafted in turn
-    // from two leaves held per a floor; the bone missing, so the walk stops there.
+    // from a leaf held per a floor and a twig; the bone missing, so the walk stops there.
     const places = {
       B4: PLACES.B4 as WalkPlace,
       B5: place('B5', { items: ['una gemma finta', 'un osso'] }),
     };
     const recipes = [
-      recipe('La gemma', 'una gemma finta', { 'un sasso': 1, 'un sassolino': 1 }),
-      recipe('Il sassolino', 'un sassolino', { 'una foglia': 2 }),
+      recipe('La gemma', 'una gemma finta', ['un sasso', 'un sassolino']),
+      recipe('Il sassolino', 'un sassolino', ['una foglia', 'un ramo']),
     ];
     const up = walkUp(
       world({ places, recipes }),
-      walker({ 'un sasso': 1, 'una foglia': { qty: 2, exact: false } }, { at: 'B4' })
+      walker({ 'un sasso': 1, 'una foglia': { qty: 2, exact: false }, 'un ramo': 1 }, { at: 'B4' })
     );
     expect(up.next?.needs).toEqual([
       {
@@ -183,16 +191,16 @@ describe('the walk up', () => {
         craft: {
           recipe: 'La gemma',
           uses: [
-            { item: 'un sasso', held: 'held-exact', sure: true, qty: 1, craft: null },
+            { item: 'un sasso', held: 'held-exact', sure: true, craft: null },
             {
               item: 'un sassolino',
               held: 'craftable',
               sure: false,
-              qty: 1,
               craft: {
                 recipe: 'Il sassolino',
                 uses: [
-                  { item: 'una foglia', held: 'held-floor', sure: false, qty: 2, craft: null },
+                  { item: 'una foglia', held: 'held-floor', sure: false, craft: null },
+                  { item: 'un ramo', held: 'held-exact', sure: true, craft: null },
                 ],
               },
             },
@@ -211,8 +219,8 @@ describe('the walk up', () => {
       }),
     };
     const recipes = [
-      recipe('La gemma', 'una gemma finta', { 'una foglia': 1 }),
-      recipe('Il fico', 'un fico', { 'un ramo': 1 }),
+      recipe('La gemma', 'una gemma finta', ['una foglia']),
+      recipe('Il fico', 'un fico', ['un ramo']),
     ];
     const up = walkUp(
       world({ places, recipes }),
@@ -249,7 +257,7 @@ describe('the walk up', () => {
 
   it('tells crafted from exact counts, and items taken on a floor', () => {
     const places = { B1: place('B1'), B2: place('B2', { items: ['una gemma finta', 'un sasso'] }) };
-    const recipes = [recipe('La gemma', 'una gemma finta', { 'una foglia': 1 })];
+    const recipes = [recipe('La gemma', 'una gemma finta', ['una foglia'])];
     const up = walkUp(
       world({ places, recipes }),
       walker({ 'una foglia': 1, 'un sasso': { qty: 1, exact: false } })
@@ -260,9 +268,9 @@ describe('the walk up', () => {
   it('tries the next recipe when one cannot be made, and never crafts round a cycle', () => {
     const places = { B1: place('B1'), B2: place('B2', { items: ['un sasso'] }) };
     const recipes = [
-      recipe('Il ciclo', 'un sasso', { 'un sassolino': 1 }),
-      recipe('Il ritorno', 'un sassolino', { 'un sasso': 1 }),
-      recipe('La pietra', 'un sasso', { 'una foglia': 1, 'un ramo': 1 }),
+      recipe('Il ciclo', 'un sasso', ['un sassolino']),
+      recipe('Il ritorno', 'un sassolino', ['un sasso']),
+      recipe('La pietra', 'un sasso', ['una foglia', 'un ramo']),
     ];
     expect(
       walkUp(world({ places, recipes }), walker({ 'una foglia': 1, 'un ramo': 1 }))
@@ -332,7 +340,7 @@ describe('the walk down and back', () => {
   });
 
   it('crafts on the way, checks the level both ways, and stops on the unknown', () => {
-    const recipes = [recipe('La pietra', 'un sasso', { 'una foglia': 1 })];
+    const recipes = [recipe('La pietra', 'un sasso', ['una foglia'])];
     expect(walkDown(world({ recipes }), walker({ 'una foglia': 2 }, { at: 'B2' }))).toMatchObject({
       deepest: { code: 'B1' },
       crafted: ['La pietra', 'La pietra'],
@@ -366,19 +374,18 @@ describe('the walk down and back', () => {
 
 describe('the walk’s inputs', () => {
   it('takes the state’s recipes it can craft, and a faction’s ladder', () => {
-    const r = (made: string | null, qty: number | null) => ({
+    const r = (made: string | null) => ({
       made: made === null ? null : { item: made, rarity: 'L1', tags: [] },
-      ingredients: [{ item: 'una foglia', rarity: 'B1', tags: [], qty }],
+      ingredients: [{ item: 'una foglia', rarity: 'B1', tags: [] }],
     });
     expect(
       recipesForWalk({
-        'La gemma': r('una gemma finta', 2),
-        'Il segreto': r(null, 1),
-        'Il dubbio': r('un fico', null),
+        'La gemma': r('una gemma finta'),
+        'Il segreto': r(null),
         'La vuota': { made: { item: 'un ramo' }, ingredients: [] },
       })
     ).toEqual([
-      { name: 'La gemma', made: 'una gemma finta', ingredients: [{ item: 'una foglia', qty: 2 }] },
+      { name: 'La gemma', made: 'una gemma finta', ingredients: [{ item: 'una foglia' }] },
     ]);
     expect(['Bene', 'Male', 'Neutrale', 'Altro', 3].map(ladderOfAlignment)).toEqual([
       'B',

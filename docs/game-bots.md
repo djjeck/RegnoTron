@@ -1023,8 +1023,9 @@ Scrivi /ricetta <nome ricetta> per vedere quali oggetti ti mancano per una certa
   `@bob, per fare la ricetta <name> ti mancano:`, `- <item> [<rarity>][ [<tag>]…] x<n>`. No item is
   listed as both [M]. A name no recipe has: `Ricetta non trovata!`.
 - **A recipe made** is the same command with nothing lacking: `@bob, prendi in mano:`, the items it
-  takes, each with its count, a story (`e …`), and `Ottieni: <item> [<rarity>]!`. It costs nothing
-  and names no recipe [M: 7 of 7]. A recipe can be made again (one player made one twice in six
+  takes, each with its count, a story (`e …`), and `Ottieni: <item> [<rarity>]!`. **A recipe takes
+  exactly one of each of its ingredients** [owner], so that count is always 1. It costs nothing and
+  names no recipe [M: 7 of 7]. A recipe can be made again (one player made one twice in six
   seconds). `/generaricetta` creates a recipe: an ingredient menu, edited in place as its buttons
   are pressed (ending `Ingredienti confermati (n/7).`, a step of its flow, below), three prompts
   (the product's name, the recipe's, its description), then a **preview** replying to the command,
@@ -1308,23 +1309,23 @@ It is a floor, not the truth, while the turns are all it reads:
   `walkDown(world, walker)`): the game's rules of moving (§5.9), over plain data in the shapes the
   state's queries answer. `world` is `places` (`state.places()`), `guardians` (`state.guardians()`)
   and `recipes`, tried in order, each `{ name, made, ingredients }` (`made` the item it gives, each
-  ingredient `{ item, qty }`): `recipesForWalk(state.recipes())` gives the state's own whose item
-  given and counts are known, and a consumer that knows more recipes than the state (from other
-  sources) passes its own. `walker` is `{ ladder, at, level, items, whole }`: their ladder
-  (`ladderOfAlignment` reads a profile's alignment), their place's code, their level (none if not
-  known), their inventory's items (each `qty` and `exact`: a count not exact is a floor only) and
-  whether it was listed whole (an item it does not name, they hold none of).
+  ingredient `{ item }`, one of each taken): `recipesForWalk(state.recipes())` gives the state's own
+  whose item given and ingredients are known, and a consumer that knows more recipes than the state
+  (from other sources) passes its own. `walker` is `{ ladder, at, level, items, whole }`: their
+  ladder (`ladderOfAlignment` reads a profile's alignment), their place's code, their level (none if
+  not known), their inventory's items (each `qty` and `exact`: a count not exact is a floor only)
+  and whether it was listed whole (an item it does not name, they hold none of).
   - **Each place entered takes its items,** one each, from one copy of the inventory, again when
     entered again, so a player below the highest place they reached (gone down to play a lower
     place's turns) who spent them is stuck lower. Each step needs its level (§5.9: as told, else its
     step's; **not checked where the player's is unknown**: few profiles are read, and where they
     stand bounds it), each guardian it asks made (by anyone; a neutral place asks none of a
     faction's player), and its items.
-  - **An item not held is crafted** from a recipe that gives it: its ingredients, as many of each as
-    it takes, drawn from the same copy, each held or crafted in turn through chains of recipes (one
-    whose item is already being crafted down the chain is not tried), so an ingredient spent on one
-    need is not there for another; a craft gives one of its item (§5.14). Held items go first, then
-    the recipes in order, the first that can be made.
+  - **An item not held is crafted** from a recipe that gives it: one of each of its ingredients,
+    drawn from the same copy, each held or crafted in turn through chains of recipes (one whose item
+    is already being crafted down the chain is not tried), so an ingredient spent on one need is not
+    there for another; a craft gives one of its item (§5.14). Held items go first, then the recipes
+    in order, the first that can be made.
   - **Up** (`walkUp`): from where they are, a faction's player on the neutral ladder walking back
     first, the shortest way through the exits told and the ladders' steps (`N1` to `B1`, `N2` to
     `B2`, `N3` through `N2`; neutrality is not checked, as its end throws them out to their own
@@ -1350,11 +1351,11 @@ It is a floor, not the truth, while the turns are all it reads:
     item's when its count is exact or a whole listing names none of it, and so for each ingredient
     of the recipes that give it; `crafts`, the recipes made for it; `craft`, a craftable one's tree
     as the walk made it: its `recipe` and its `uses`, each ingredient drawn from the copy, with its
-    `held` (held exactly, per a floor, or crafted, with its own `craft`), `sure` and `qty`, units
-    drawn alike counted together), `lacking` (the missing ones), `unsure` (those of them not sure),
-    `guardians` (those known not made) and `sure` (they surely cannot enter it: their level too low,
-    a guardian not made, or an item surely missing). **What a craftable item tells a recipe gives is
-    the game's secret,** as `made` is: for choosing alone, never shown to players.
+    `held` (held exactly, per a floor, or crafted, with its own `craft`) and `sure`), `lacking` (the
+    missing ones), `unsure` (those of them not sure), `guardians` (those known not made) and `sure`
+    (they surely cannot enter it: their level too low, a guardian not made, or an item surely
+    missing). **What a craftable item tells a recipe gives is the game's secret,** as `made` is: for
+    choosing alone, never shown to players.
 - **The shop** (§5.12, `shop`): its `day` (the date in Italy, when it changes), its `sagra` and its
   `items` (each `item`, `rarity`, `tags`, `price`), as the day's latest listing told, whoever's (one
   for every player); the items each player has bought that day, apart (`bought`, by player, as their
@@ -1374,31 +1375,30 @@ It is a floor, not the truth, while the turns are all it reads:
   its faction's players. **The moving box opened** is gone, and what it held is in the inventory
   (`via: used`).
 - **The recipes** (§5.14): the game's (`recipes`, `state.recipes()`), by name, each one's `level`,
-  its `ingredients` (each item's rarity, tags and `qty`, how many it takes: from a recipe made, or
-  an item lacking, which its player holds none of; none if not known) and what it gives (`made`,
-  once seen made), as any player's list and answers last told; and each player's (`recipes` in their
-  record), as their list and answers last told: `level`, `lacking` (how many items) and `items`
-  (which, from an answer, while as many lack), `starred` (made already: `[*]` in their list, or a
-  make of theirs seen since; a later list is the authority). A list is the player's whole: the
-  recipes it does not name are gone. **An answer is evidence of the inventory:** each item held,
-  exactly so many; each lacking, none. **A recipe made** takes its items out (exact while they
-  were), puts what it gives in, as a drop (`via: recipe`), and adds one to the player's `recipes`
-  (exact if it was); which recipe it was is told by the items it took, or what it gave, when one
-  recipe alone fits, and marks it made for the player (`starred`). **What a recipe gives is the
-  game's secret** until made: `made` is kept for choosing (which recipes lead to a place's
-  requirement); a consumer must never show it to players, nor to anything that writes to them. **A
-  recipe's description is one text,** which the state records in two places: its creation's `text`
-  (§6.4, the `/generaricetta` preview) and its discovery's `story` (§6.6, the `e …` its first craft
-  recited). Both are kept, and the queries answer it once, as the recipe's `description`: the
-  creation's text, else the discovery's story; none if neither (or blank). `described` tells where
-  it is recorded and whether the copies agree: `creation` or `discovery` alone, `both` word for word
-  (trimmed, as a craft is matched to its creation), or `mismatch` (both, told otherwise, say a typo
-  fixed in one: the creation's is the description); none without one. **`state.recipes()` answers
-  every recipe the state knows:** the game's, then, the earliest first, those known by their
-  creation alone (no list or answer has told them yet: `level`, `made` none, no `ingredients`,
-  `as_of` the creation's time); a craft's recipe is one of them. Worked out once per state.
-  `state.recipe({ name, player? })` answers one of them, by its name or a part of it as `/ricetta`
-  does, with a player's own (the owner's unless named).
+  its `ingredients` (each `item`, its `rarity` and `tags`, one of each taken: from a recipe made, or
+  from an answer, the items lacking and those held alike) and what it gives (`made`, once seen
+  made), as any player's list and answers last told; and each player's (`recipes` in their record),
+  as their list and answers last told: `level`, `lacking` (how many items) and `items` (which, from
+  an answer, while as many lack), `starred` (made already: `[*]` in their list, or a make of theirs
+  seen since; a later list is the authority). A list is the player's whole: the recipes it does not
+  name are gone. **An answer is evidence of the inventory:** each item held, exactly so many; each
+  lacking, none. **A recipe made** takes its items out (exact while they were), puts what it gives
+  in, as a drop (`via: recipe`), and adds one to the player's `recipes` (exact if it was); which
+  recipe it was is told by the items it took, or what it gave, when one recipe alone fits, and marks
+  it made for the player (`starred`). **What a recipe gives is the game's secret** until made:
+  `made` is kept for choosing (which recipes lead to a place's requirement); a consumer must never
+  show it to players, nor to anything that writes to them. **A recipe's description is one text,**
+  which the state records in two places: its creation's `text` (§6.4, the `/generaricetta` preview)
+  and its discovery's `story` (§6.6, the `e …` its first craft recited). Both are kept, and the
+  queries answer it once, as the recipe's `description`: the creation's text, else the discovery's
+  story; none if neither (or blank). `described` tells where it is recorded and whether the copies
+  agree: `creation` or `discovery` alone, `both` word for word (trimmed, as a craft is matched to
+  its creation), or `mismatch` (both, told otherwise, say a typo fixed in one: the creation's is the
+  description); none without one. **`state.recipes()` answers every recipe the state knows:** the
+  game's, then, the earliest first, those known by their creation alone (no list or answer has told
+  them yet: `level`, `made` none, no `ingredients`, `as_of` the creation's time); a craft's recipe
+  is one of them. Worked out once per state. `state.recipe({ name, player? })` answers one of them,
+  by its name or a part of it as `/ricetta` does, with a player's own (the owner's unless named).
 - **The catalogue** (`catalogue`, `state.catalogue()`): every item seen in the game, by name, its
   `rarity` and `tags` as last told (an item told without its rarity, a gift's at times, keeps the
   one known; one the ingredient picker's button names, its tags not told, keeps its tags and any

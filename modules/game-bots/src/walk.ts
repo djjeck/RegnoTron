@@ -12,8 +12,8 @@
  *   player's level unknown, it is not checked (where they stand already bounds it).
  * - **A guardian asked** is one made at that place by anyone, not consumed; a neutral place asks
  *   none of a faction's player [M]. One not known made or not stops the walk (`guardian`).
- * - **An item not held may be crafted** from a recipe that gives it: its ingredients, each as many
- *   as it takes, drawn from the same copy, each held or crafted in turn, through chains of recipes;
+ * - **An item not held may be crafted** from a recipe that gives it: one of each of its
+ *   ingredients, drawn from the same copy, each held or crafted in turn, through chains of recipes;
  *   a recipe whose item is already being crafted down the chain is not tried again. A craft gives
  *   one of its item, and costs nothing else (§5.14). Held items go first, then the recipes in the
  *   order given, the first that can be made; nothing is searched beyond that.
@@ -21,8 +21,7 @@
  *   floor only, craftable (from what is held), or missing; and **sure** or not: a count that is a
  *   floor, or an inventory not listed whole that names none of an item, can say neither that they
  *   hold it nor that they lack it. **A craftable one tells its craft** (`WalkCraft`): the recipe
- *   made and each ingredient as the walk drew it from the copy, held or crafted in turn, units drawn
- *   alike counted together.
+ *   made and each ingredient as the walk drew it from the copy, held or crafted in turn.
  * - **Up:** from where they are, off their ladder first back to it (the neutral ladder: the
  *   shortest way through the exits told and the ladders' steps), then up a step at a time; it
  *   stops at the first step they cannot enter, at the top as far as the places are known, or on
@@ -47,11 +46,11 @@ export interface WalkPlace {
   requirements_as_of: string | null;
 }
 
-/** A recipe the walk may craft: the item it gives, and the items it takes, each as many. */
+/** A recipe the walk may craft: the item it gives, and the items it takes, one of each. */
 export interface WalkRecipe {
   name: string;
   made: string;
-  ingredients: readonly { item: string; qty: number }[];
+  ingredients: readonly { item: string }[];
 }
 
 /** What the walk knows of the game. */
@@ -87,13 +86,12 @@ export interface Walker {
 /** How an item a step takes would be had there. */
 export type WalkHeld = 'held-exact' | 'held-floor' | 'craftable' | 'missing';
 
-/** An ingredient a craft used, as the walk drew it: held, or crafted in turn; how many alike. */
+/** An ingredient a craft used, as the walk drew it: held, or crafted in turn. */
 export interface WalkUse {
   item: string;
   held: Exclude<WalkHeld, 'missing'>;
   /** As a need's: on exact counts alone. */
   sure: boolean;
-  qty: number;
   /** Its own craft, when crafted; none if held. */
   craft: WalkCraft | null;
 }
@@ -206,8 +204,8 @@ export function ladderOfAlignment(alignment: unknown): string | null {
 }
 
 /**
- * The recipes of the state's `recipes()` the walk can craft: those whose item given is known, and
- * how many of each ingredient they take; in the state's order.
+ * The recipes of the state's `recipes()` the walk can craft: those whose item given and
+ * ingredients are known; in the state's order.
  */
 export function recipesForWalk(
   recipes: Readonly<
@@ -215,20 +213,18 @@ export function recipesForWalk(
       string,
       {
         made: { item: string } | null;
-        ingredients: readonly { item: string; qty: number | null }[];
+        ingredients: readonly { item: string }[];
       }
     >
   >
 ): WalkRecipe[] {
   const out: WalkRecipe[] = [];
   for (const [name, r] of Object.entries(recipes)) {
-    const ingredients = r.ingredients;
-    if (r.made === null || ingredients.length === 0) continue;
-    if (!ingredients.every((i): i is { item: string; qty: number } => i.qty !== null)) continue;
+    if (r.made === null || r.ingredients.length === 0) continue;
     out.push({
       name,
       made: r.made.item,
-      ingredients: ingredients.map((i) => ({ item: i.item, qty: i.qty })),
+      ingredients: r.ingredients.map((i) => ({ item: i.item })),
     });
   }
   return out;
@@ -291,30 +287,15 @@ class Walk {
       let exact = true;
       let made = true;
       for (const ing of r.ingredients) {
-        for (let n = 0; n < ing.qty; n += 1) {
-          const got = this.get(ing.item, trial, deeper);
-          if (!got.ok) {
-            made = false;
-            sure &&= got.sure;
-            break;
-          }
-          exact &&= got.sure;
-          crafts.push(...got.crafts);
-          // Units drawn alike (held the same way, none crafted) are counted together.
-          const last = uses.at(-1);
-          if (
-            last !== undefined &&
-            last.item === ing.item &&
-            last.held === got.held &&
-            last.sure === got.sure &&
-            last.craft === null &&
-            got.craft === null
-          )
-            last.qty += 1;
-          else
-            uses.push({ item: ing.item, held: got.held, sure: got.sure, qty: 1, craft: got.craft });
+        const got = this.get(ing.item, trial, deeper);
+        if (!got.ok) {
+          made = false;
+          sure &&= got.sure;
+          break;
         }
-        if (!made) break;
+        exact &&= got.sure;
+        crafts.push(...got.crafts);
+        uses.push({ item: ing.item, held: got.held, sure: got.sure, craft: got.craft });
       }
       if (!made) continue;
       for (const [n, k] of trial) left.set(n, k);

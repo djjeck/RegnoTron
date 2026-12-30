@@ -1150,7 +1150,7 @@ describe('the recipes (§5.14)', () => {
     });
   const made = (min: number) =>
     ev('recipeMade', min, {
-      used: [item('una pentola', 1), item('una rapa', 2)],
+      used: [item('una pentola', 1), item('una rapa', 1)],
       made: item('il brodo', 1, 'L1'),
     });
   const buy = (name: string, min: number) =>
@@ -1173,8 +1173,8 @@ describe('the recipes (§5.14)', () => {
     });
     s = reduce(s, needs(2));
     expect(s.recipes['La zuppa']?.ingredients).toEqual([
-      { item: 'una rapa', rarity: 'B1', tags: [], qty: 1 },
-      { item: 'una pentola', rarity: 'B1', tags: [], qty: null },
+      { item: 'una rapa', rarity: 'B1', tags: [] },
+      { item: 'una pentola', rarity: 'B1', tags: [] },
     ]);
     expect(playerOf(s, 'bob')?.recipes['La zuppa']).toMatchObject({
       level: 2,
@@ -1215,12 +1215,14 @@ describe('the recipes (§5.14)', () => {
       'il brodo': { qty: 1, via: 'recipe' },
     });
     expect(playerOf(s, 'bob')?.stats['recipes']).toMatchObject({ value: 4, exact: true });
-    expect(s.recipes['La zuppa']).toMatchObject({
+    expect(s.recipes['La zuppa']).toEqual({
+      level: 2,
       ingredients: [
-        { item: 'una pentola', qty: 1 },
-        { item: 'una rapa', qty: 2 },
+        { item: 'una pentola', rarity: 'B1', tags: [] },
+        { item: 'una rapa', rarity: 'B1', tags: [] },
       ],
-      made: { item: 'il brodo', rarity: 'L1' },
+      made: { item: 'il brodo', rarity: 'L1', tags: [] },
+      as_of: at(5),
     });
     expect(playerOf(s, 'bob')?.recipes['La zuppa']).toMatchObject({ lacking: null, items: null });
     expect(s.catalogue['il brodo']).toMatchObject({ via: 'recipe' });
@@ -3230,7 +3232,7 @@ describe('the catalogue kept without when the game saw each item (catalogueSeen)
       recipes: {
         'La zuppa': {
           level: 1,
-          ingredients: [{ item: 'una rapa', rarity: 'B1', tags: [], qty: 1 }],
+          ingredients: [{ item: 'una rapa', rarity: 'B1', tags: [] }],
           made: { item: 'il brodo', rarity: 'L1', tags: [] },
           as_of: hour(6),
         },
