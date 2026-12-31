@@ -22,6 +22,7 @@
  * in its rarity, tags and count, as in an inventory (`listedOf`).
  */
 import { type Listed, listedOf } from '#src/inventory.ts';
+import { compare } from '#src/order.ts';
 
 /** A recipe as a player's list names it. */
 export interface RecipeListed {
@@ -219,17 +220,32 @@ export class RecipeWatch {
     return true;
   }
 
+  /** Which preview the bot's message `m` at `t` is the outcome of, one sent before it: -1 if none. */
+  private of(m: { chat: string; text: string; id?: string | undefined }, t: number): number {
+    const c = parseRecipeCreated(m.text);
+    if (c === undefined) return -1;
+    this.previews = this.previews.filter((x) => t - x.t <= RECIPE_WAIT_MS);
+    // By their ids: a preview's time is its latest edit's.
+    return this.previews.findLastIndex(
+      (x) =>
+        x.chat === m.chat &&
+        x.name === c.name &&
+        x.cost === c.cost &&
+        compare({ chat: x.chat, id: x.message, t: x.t }, { chat: m.chat, id: m.id, t }) <= 0
+    );
+  }
+
+  /** Whether a preview waits for the outcome `m`, a message of the bot's at `t`. */
+  waits(m: { chat: string; text: string; id?: string | undefined }, t: number): boolean {
+    return this.of(m, t) >= 0;
+  }
+
   /** A message of the bot's at `t`: the recipe it creates, with its preview, if it is its outcome. */
   created(
-    m: { chat: string; text: string },
+    m: { chat: string; text: string; id?: string | undefined },
     t: number
   ): (RecipePreview & { message: string | null }) | undefined {
-    const c = parseRecipeCreated(m.text);
-    if (c === undefined) return undefined;
-    this.previews = this.previews.filter((x) => t - x.t <= RECIPE_WAIT_MS);
-    const i = this.previews.findLastIndex(
-      (x) => x.chat === m.chat && x.name === c.name && x.cost === c.cost && x.t <= t
-    );
+    const i = this.of(m, t);
     if (i < 0) return undefined;
     const [{ chat: _, t: __, ...p }] = this.previews.splice(i, 1) as [WaitingPreview];
     return p;

@@ -40,5 +40,9 @@ npm run creations-seed -- <export folder>… --owner "<your display name>" --use
   restart: at its next start `loregame-state` (game-bots 0.59.0 or later) merges each creation into
   those it keeps (one kept already takes only what it lacks; an amended author is never overridden),
   and removes the file. It writes nothing else. A seed it cannot read is left in place, and logged.
+- **Corrections:** a seed may also hold `corrections`, written by hand, of creations the state keeps
+  wrong (docs/game-bots.md §6.4), each `{ was, kind, name, chat, message, at, content? }`; its
+  `creations` may be empty. They are made at the same start, after the creations, and logged one by
+  one.
 - **It names players:** the file stays on your computer and the instance's volume, never in the
   repository (CLAUDE.md).

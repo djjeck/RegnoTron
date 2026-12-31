@@ -202,6 +202,7 @@ import {
   type StateQuery,
   type StateSpec,
 } from '@megabottron1999/turns/state-plugin.ts';
+import { isPrivate } from '@megabottron1999/turns/turn-parser.ts';
 import { z } from 'zod';
 import { ACCUMULO } from '#src/accumulo.ts';
 import { createdFactsIn } from '#src/backfill.ts';
@@ -214,14 +215,21 @@ import {
   sightingsInLog,
 } from '#src/bestiary.ts';
 import { companiesFromNames, type CompanyPage, type Gone, idOf, purged } from '#src/companies.ts';
-import { type Saved, savedAtFirst } from '#src/contents.ts';
-import { type Creation, CREATION_KINDS, creationSchema } from '#src/creations.ts';
+import { type Saved, savedAtFirst, type Seeking } from '#src/contents.ts';
+import {
+  corrected,
+  correctionSchema,
+  type Creation,
+  CREATION_KINDS,
+  creationSchema,
+  doubted,
+} from '#src/creations.ts';
 import {
   itemDiscoverySchema,
   itemOwnershipSchema,
   recipeDiscoverySchema,
 } from '#src/discoveries.ts';
-import { type UtilityContent } from '#src/generators.ts';
+import { contentKindOf, fitsWhat, type UtilityContent } from '#src/generators.ts';
 import {
   BEFORE_HISTORY,
   HISTORY,
@@ -251,6 +259,8 @@ import {
   catalogueOf,
   catalogueSeen,
   CONSUMES,
+  CORRECTED_EVENT,
+  CORRECTED_RECORD,
   CREATED_FACTS_EVENT,
   creationOf,
   CREATIONS_EVENT,
@@ -326,6 +336,7 @@ import {
 } from '#src/media.ts';
 import { isId, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 import {
+  CONTENT_EVENT,
   GENERATED_EVENT,
   LOREGAME_PARSER,
   PLAYER_TURN_EVENT,
@@ -1847,6 +1858,17 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
         store.write(STATE_DOC, { ...kept, state: { ...kept.state, creations } });
         store.write(CREATIONS_BACKFILL, { from: 'the migration to game-bots 0.86.0' });
       },
+      // 0.86.1 looks for the content of an item made usable that is of another kind than its
+      // confirmation names (`doubted`, src/creations.ts): each such one is marked, to look for at
+      // the next start.
+      (store: Store) => {
+        const kept = store.read<{ state?: Partial<LoreState> }>(STATE_DOC);
+        if (kept?.state === undefined) return;
+        const creations = Object.fromEntries(
+          Object.entries(kept.state.creations ?? {}).map(([id, c]) => [id, doubted(c)])
+        );
+        store.write(STATE_DOC, { ...kept, state: { ...kept.state, creations } });
+      },
     ],
     queries: resolving(QUERIES, people),
   };
@@ -1938,6 +1960,8 @@ export const creationsSeedSchema = z.object({
       author: true,
     })
   ),
+  /** The creations kept that were told wrong, each as the messages tell it. */
+  corrections: z.array(correctionSchema).optional(),
 });
 
 /** What `actions.amendCreation` takes (#20): which creation, its author, and why. */
@@ -2020,6 +2044,7 @@ const OWN_FACTS: Readonly<Record<string, string>> = {
   [FORWARDED_RECORD]: FORWARDED_EVENT,
   [GUARDIAN_FORWARDED_RECORD]: GUARDIAN_FORWARDED_EVENT,
   [BOT_RECORD]: BOT_EVENT,
+  [CORRECTED_RECORD]: CORRECTED_EVENT,
 };
 
 /**
@@ -2234,7 +2259,8 @@ async function create(ctx: PluginContext): Promise<Instance> {
   /**
    * The log's entries with the node's own facts, the forwarded creations: an item's
    * (`FORWARDED_RECORD`) handed to the reducer as `FORWARDED_EVENT`, a guardian's
-   * (`GUARDIAN_FORWARDED_RECORD`) as `GUARDIAN_FORWARDED_EVENT`, each at its place in the log.
+   * (`GUARDIAN_FORWARDED_RECORD`) as `GUARDIAN_FORWARDED_EVENT`, each at its place in the log; and
+   * the bots' and the corrections' (`OWN_FACTS`).
    */
   const withOwnFacts = (cursor: LogCursor, types: readonly string[] | undefined): LogTail => {
     const tail = ctx.events.after(
@@ -2448,8 +2474,19 @@ async function create(ctx: PluginContext): Promise<Instance> {
     if (s !== undefined) want(s);
     item(e);
     // An item made usable: what it holds, after its picture (`item`), whose bytes it may share.
-    if (e.type === GENERATED_EVENT && e['kind'] === 'utility')
-      wantContent(`${String(e['chat'])}/${String(e['answer'])}`);
+    if ((e.type === GENERATED_EVENT && e['kind'] === 'utility') || e.type === CONTENT_EVENT)
+      wantHeld(`${String(e['chat'])}/${String(e['answer'])}`);
+  };
+  /** Everything creation `id` holds that is still wanted: its content, one looked for, the others. */
+  const wantHeld = (id: string): void => {
+    wantContent(id);
+    wantSought(id);
+    wantOthers(id);
+  };
+  /** The creation `id`, as the state keeps it now. */
+  const creationKept = (id: string): Creation | undefined => {
+    const all = creationsKept();
+    return Object.hasOwn(all, id) ? all[id] : undefined;
   };
 
   /** The bytes kept of the message `c` was in, as a picture of its item (src/item-pictures.ts). */
@@ -2457,6 +2494,20 @@ async function create(ctx: PluginContext): Promise<Instance> {
     itemMediaOf(
       (reads['get']?.({ path: 'item_pictures' }) ?? {}) as LoreState['item_pictures']
     ).find((m) => m.id !== null && m.source.chat === c.chat && m.source.message === c.message);
+
+  /** Keeps the bytes of a content, whatever they are. */
+  const keepBytes = (m: Media & { name?: string }): Saved => {
+    const id = mediaIdOf(m.data);
+    const file = mediaFileOf(id) as string;
+    try {
+      if (ctx.store.files.info(file) === undefined)
+        ctx.store.files.write(file, m.data, { type: m.mime });
+    } catch (e) {
+      return { state: 'wanted', id: null, why: `not kept: ${message(e)}` };
+    }
+    const named = m.name === undefined ? {} : { name: m.name };
+    return { state: 'kept', id, mime: m.mime, size: m.data.length, ...named };
+  };
 
   /**
    * Fetches what `c` holds and keeps its bytes, whatever they are: a photo through `photo`, anything
@@ -2467,18 +2518,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
     const { photo, file } = account.actions;
     const request = { chat: c.chat, message: c.message };
     const wanted = (why: string): Saved => ({ state: 'wanted', id: null, why });
-    const keep = (m: Media & { name?: string }): Asked => {
-      const id = mediaIdOf(m.data);
-      const name = mediaFileOf(id) as string;
-      try {
-        if (ctx.store.files.info(name) === undefined)
-          ctx.store.files.write(name, m.data, { type: m.mime });
-      } catch (e) {
-        return { saved: wanted(`not kept: ${message(e)}`) };
-      }
-      const named = m.name === undefined ? {} : { name: m.name };
-      return { saved: { state: 'kept', id, mime: m.mime, size: m.data.length, ...named } };
-    };
+    const keep = (m: Media & { name?: string }): Asked => ({ saved: keepBytes(m) });
     const picture = pictureHeld(c);
     const kept =
       picture?.id == null ? undefined : ctx.store.files.info(mediaFileOf(picture.id) ?? '');
@@ -2533,10 +2573,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
   const wantContent = (id: string, attempt = 0): void => {
     const tag = `content:${id}`;
     const account = ctx.useOptional<Photos>(PHOTO_INPUT);
-    const held = (): Creation | undefined => {
-      const all = creationsKept();
-      return Object.hasOwn(all, id) ? all[id] : undefined;
-    };
+    const held = (): Creation | undefined => creationKept(id);
     if (account === undefined || fetching.has(tag) || held()?.saved?.state !== 'wanted') return;
     ctx.clock.clearTimeout(retries.get(tag));
     retries.delete(tag);
@@ -2548,6 +2585,8 @@ async function create(ctx: PluginContext): Promise<Instance> {
         const { saved, again: wait } = await fetchContent(c.content, account);
         if (!live) return;
         deliver?.({ type: SAVED_EVENT, t: ctx.clock.now(), creation: id, saved }, undefined);
+        // Found to be of another kind than its confirmation names: the right one is looked for.
+        wantSought(id);
         if (saved.state === 'kept') return;
         const what = `what ${c.name ?? id} holds (message ${c.content.message})`;
         const why = saved.why ?? 'its message holds no file and no photo';
@@ -2572,6 +2611,196 @@ async function create(ctx: PluginContext): Promise<Instance> {
             if (live) wantContent(id, attempt + 1);
           }, delay)
         );
+      })
+      .finally(() => fetching.delete(tag));
+  };
+
+  /**
+   * Looks for what the item of `c` holds among the messages of its flow, each asked of the account
+   * by its id: those of the kind its confirmation names, their bytes kept. `again` if a fetch
+   * failed, after how long (ms); `why`, what could not be read.
+   */
+  const search = async (
+    c: Creation,
+    s: Seeking,
+    account: Photos
+  ): Promise<{
+    found: { content: UtilityContent; saved: Saved }[];
+    why?: string;
+    again?: number;
+  }> => {
+    const { photo, file } = account.actions;
+    const what = c.what ?? null;
+    const found: { content: UtilityContent; saved: Saved }[] = [];
+    const unread: string[] = [];
+    const image = fitsWhat('photo', what);
+    if (file === undefined && !image) return { found, why: 'the account offers no `file`' };
+    for (let n = Number(s.after) + 1; n < Number(s.before); n += 1) {
+      const at = String(n);
+      if (s.not.includes(at)) continue;
+      const request = { chat: s.chat, message: at };
+      const r = file === undefined ? undefined : await file(request);
+      if (!live) return { found, again: 0 };
+      if (r?.ok === false) {
+        if (r.reason === 'gone') continue;
+        if (r.reason === 'retry') return { found, why: r.error, again: r.retryAfterMs ?? 0 };
+        unread.push(`message ${at}: ${r.error}`);
+        continue;
+      }
+      let media: (Media & { name?: string }) | null = r?.media ?? null;
+      let kind: UtilityContent['kind'] = 'photo';
+      let document: UtilityContent['file'] = null;
+      if (media !== null) {
+        const { name = '', mime, data } = media;
+        document = { name, mime, size: data.length };
+        kind = contentKindOf({ text: '', media: { kind: 'file' }, document });
+      } else if (image) {
+        const p = await photo(request);
+        if (!live) return { found, again: 0 };
+        if (!p.ok) return { found, why: p.error, again: 0 };
+        media = p.media;
+      }
+      if (media === null || kind === 'other' || !fitsWhat(kind, what)) continue;
+      const picture = kind === 'photo' || kind === 'file' ? kind : null;
+      found.push({
+        content: {
+          ...request,
+          media: picture,
+          kind,
+          text: null,
+          file: document,
+          url: null,
+          via: 'search',
+        },
+        saved: keepBytes(media),
+      });
+    }
+    return { found, ...(unread.length === 0 ? {} : { why: unread.join('; ') }) };
+  };
+
+  /**
+   * The content of creation `id` looked for, if it still is, queued after the pictures: its
+   * `attempt`th search, 0 the first. The last message of the right kind is the one, the bot having
+   * asked again after an earlier; the others are kept beside it. Not sure but in a chat of the
+   * owner's own, with no other: the account tells no one's name with a file. The owner is told of
+   * one not found; a fetch that failed is tried again as a content's is.
+   */
+  const wantSought = (id: string, attempt = 0): void => {
+    const tag = `sought:${id}`;
+    const account = ctx.useOptional<Photos>(PHOTO_INPUT);
+    const wanted = (): Creation | undefined => {
+      const c = creationKept(id);
+      return c?.sought?.state === 'wanted' ? c : undefined;
+    };
+    if (account === undefined || fetching.has(tag) || wanted() === undefined) return;
+    ctx.clock.clearTimeout(retries.get(tag));
+    retries.delete(tag);
+    fetching.add(tag);
+    queue = queue
+      .then(async () => {
+        const c = wanted();
+        const s = c?.sought;
+        if (!live || c === undefined || s === undefined) return;
+        const r = await search(c, s, account).catch(
+          (e: unknown): Awaited<ReturnType<typeof search>> => ({
+            found: [],
+            why: message(e),
+            again: 0,
+          })
+        );
+        if (!live) return;
+        const now = { type: SAVED_EVENT, t: ctx.clock.now(), creation: id };
+        const what = `what ${c.name ?? id} holds (${c.what ?? 'not named'})`;
+        const where = `messages ${s.after} to ${s.before}`;
+        if (r.again !== undefined) {
+          ctx.log.warn(`${what}: looked for in ${where}: ${r.why ?? 'stopped'}`);
+          deliver?.({ ...now, seeking: { state: 'wanted', why: r.why ?? 'stopped' } }, undefined);
+          const delay = PICTURE_RETRIES[Math.min(attempt, PICTURE_RETRIES.length - 1)] as number;
+          retries.set(
+            tag,
+            ctx.clock.setTimeout(
+              () => {
+                retries.delete(tag);
+                if (live) wantSought(id, attempt + 1);
+              },
+              Math.max(r.again, delay)
+            )
+          );
+          return;
+        }
+        const last = r.found.at(-1);
+        if (last === undefined) {
+          const why = r.why ?? `none of the ${where} holds it`;
+          // One that could not be read may be it: asked for again at the next start.
+          const state = r.why === undefined ? 'none' : 'wanted';
+          deliver?.({ ...now, seeking: { state, why } }, undefined);
+          told(`Not found${state === 'none' ? '' : ' yet'}: ${what}: ${why}`);
+          return;
+        }
+        const others = r.found.slice(0, -1).map((x) => {
+          const { via: _, ...content } = x.content;
+          return { ...content, kept: x.saved.id };
+        });
+        const sure = others.length === 0 && isPrivate({ chat: s.chat });
+        const content: UtilityContent = {
+          ...last.content,
+          ...(sure ? {} : { unsure: true as const }),
+          ...(others.length === 0 ? {} : { others }),
+        };
+        deliver?.({ ...now, content, saved: last.saved, found: true }, undefined);
+        ctx.log.info(
+          `${what}: found in message ${content.message}, of ${where}${sure ? '' : ', whose sender the account does not tell'}${others.length === 0 ? '' : `; ${others.length} other(s) could be it`}`
+        );
+        // Its picture, as one heard is (`item`): readers show it as the item's, so only if sure.
+        if (sure && content.media === 'photo' && last.saved.id !== null && c.name !== null)
+          give(
+            {
+              entity: 'item',
+              key: c.name,
+              name: c.name,
+              chat: content.chat,
+              message: content.message,
+              via: 'utility',
+              at: c.at,
+              by: { player: c.author.player, owner: false },
+            },
+            {
+              id: last.saved.id,
+              kind: 'image',
+              mime: last.saved.mime ?? 'image/jpeg',
+              source: { chat: content.chat, message: content.message, via: 'utility', at: c.at },
+            }
+          );
+        wantContent(id);
+      })
+      .finally(() => fetching.delete(tag));
+  };
+
+  /**
+   * The bytes of the other messages creation `id`'s content could be, each fetched once a start
+   * until kept, or found to hold none.
+   */
+  const wantOthers = (id: string): void => {
+    const tag = `others:${id}`;
+    const account = ctx.useOptional<Photos>(PHOTO_INPUT);
+    const wanted = (creationKept(id)?.content?.others ?? []).filter(
+      (o) => o.kept === undefined && o.kind !== 'text'
+    );
+    if (account === undefined || fetching.has(tag) || wanted.length === 0) return;
+    fetching.add(tag);
+    queue = queue
+      .then(async () => {
+        for (const o of wanted) {
+          if (!live) return;
+          const { saved } = await fetchContent(o, account);
+          if (!live) return;
+          if (saved.state === 'wanted') {
+            ctx.log.warn(`message ${o.message}, which ${id} could hold: ${saved.why ?? '?'}`);
+            continue;
+          }
+          const other = { message: o.message, kept: saved.id };
+          deliver?.({ type: SAVED_EVENT, t: ctx.clock.now(), creation: id, other }, undefined);
+        }
       })
       .finally(() => fetching.delete(tag));
   };
@@ -2726,9 +2955,13 @@ async function create(ctx: PluginContext): Promise<Instance> {
     ctx.log.info(`the items' uses' pictures still wanted: ${uses.length} asked for at the start`);
     // What each item made usable holds, not fetched yet: a live one whose fetch failed, one the
     // node's file space had no room for, or a past one the log or a seed told.
-    const contents = Object.entries(creationsKept()).filter(([, c]) => c.saved?.state === 'wanted');
-    for (const [id] of contents) wantContent(id);
-    ctx.log.info(`the contents still wanted: ${contents.length} asked for at the start`);
+    const all = Object.entries(creationsKept());
+    const contents = all.filter(([, c]) => c.saved?.state === 'wanted').length;
+    const sought = all.filter(([, c]) => c.sought?.state === 'wanted').length;
+    for (const [id, c] of all) if (c.kind === 'utility') wantHeld(id);
+    ctx.log.info(
+      `the contents still wanted: ${contents} asked for at the start, ${sought} looked for`
+    );
   };
 
   /**
@@ -2839,6 +3072,21 @@ async function create(ctx: PluginContext): Promise<Instance> {
       { type: CREATIONS_EVENT, t: ctx.clock.now(), creations: r.data.creations },
       undefined
     );
+    const { corrections = [] } = r.data;
+    const was = creationsKept();
+    if (corrected(was, corrections) !== was) {
+      // A dated fact of the node's own log, so that a rebuild makes them again.
+      ctx.record(CORRECTED_RECORD, { corrections });
+      deliver?.({ type: CORRECTED_EVENT, t: ctx.clock.now(), corrections }, undefined);
+    }
+    const now = creationsKept();
+    for (const c of corrections) {
+      const id = `${c.chat}/${c.message}`;
+      const made = Object.hasOwn(now, id) && now[id]?.name === c.name;
+      ctx.log[made ? 'info' : 'warn'](
+        `${CREATIONS_SEED}: the correction of ${c.kind} ${c.name}: ${made ? `kept as ${id}` : `not made, no such creation kept as ${c.was}, or another has its outcome`}`
+      );
+    }
     queueMicrotask(() => ctx.store.remove(CREATIONS_SEED));
     const added = Object.keys(creationsKept()).length - before;
     ctx.log.info(`${CREATIONS_SEED} taken: ${r.data.creations.length} creation(s), ${added} new`);
@@ -3019,7 +3267,11 @@ async function create(ctx: PluginContext): Promise<Instance> {
         } as LoreState,
         input.id
       );
-      const content = Object.values(creationsKept()).find((c) => c.saved?.id === input.id)?.saved;
+      const all = Object.values(creationsKept());
+      const content = all.find((c) => c.saved?.id === input.id)?.saved;
+      const other = all
+        .flatMap((c) => c.content?.others ?? [])
+        .find((o) => o.kept === input.id)?.file;
       const size = imageSize(data);
       const width = entry?.width ?? size?.width;
       const height = entry?.height ?? size?.height;
@@ -3027,7 +3279,12 @@ async function create(ctx: PluginContext): Promise<Instance> {
         ok: true,
         media: {
           data,
-          mime: entry?.mime ?? content?.mime ?? sniffMime(data) ?? 'application/octet-stream',
+          mime:
+            entry?.mime ??
+            content?.mime ??
+            other?.mime ??
+            sniffMime(data) ??
+            'application/octet-stream',
           ...(width === undefined ? {} : { width }),
           ...(height === undefined ? {} : { height }),
         },

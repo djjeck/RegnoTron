@@ -112,8 +112,13 @@
  * parser's store, each with its own 15 minutes, and so are the messages an answer in a flow may
  * still be to (`flow-said`), so that a creation a restart falls into is published all the same. An
  * outcome whose player is not known is published of none, never dropped.
+ *
+ * **Messages come out of order** (src/order.ts): an outcome whose confirmation, player or content is
+ * not heard yet is held a moment (`HOLD_MS`) for them, then published with what is known; and what
+ * an item made usable holds, told by a message heard later still, is published as
+ * `loregame.content`.
  */
-import { type Inbound, ME, type Plugin } from '@megabottron1999/core';
+import { type Inbound, ME, type Plugin, type TimerHandle } from '@megabottron1999/core';
 import {
   type BotMessage,
   firstInPrivate,
@@ -134,10 +139,10 @@ import {
   AccumuloWatch,
   parseAccumulo,
 } from '#src/accumulo.ts';
-import { type LateAnswer, type PlayerAnswer } from '#src/answer-watch.ts';
+import { HOLD_MS, type LateAnswer, type PlayerAnswer } from '#src/answer-watch.ts';
 import { BanWatch, type Heard } from '#src/bans.ts';
 import { parseEquip } from '#src/equipment.ts';
-import { type Flow, FlowWatch, type KeptSaid } from '#src/flows.ts';
+import { type Flow, type FlowHeard, FlowWatch, type KeptSaid } from '#src/flows.ts';
 import { isKnownFormat } from '#src/formats.ts';
 import {
   BOX,
@@ -146,8 +151,10 @@ import {
   FLOW_KINDS,
   GenerationWatch,
   parseBox,
+  parseGenerated,
   pictureKindOf,
   previewPictureOf,
+  soughtSchema,
   USE_COMMAND,
   USE_MEDIA,
   type Waiting,
@@ -165,6 +172,7 @@ import {
   MarketWatch,
   parseMarket,
 } from '#src/market.ts';
+import { compare } from '#src/order.ts';
 import {
   parseNeutrality,
   parseTravel,
@@ -203,6 +211,7 @@ import {
   TrainingWatch,
 } from '#src/training.ts';
 import { UseWatch } from '#src/uses.ts';
+import { type Holding, type UtilityStep } from '#src/utility-content.ts';
 
 export const LOREGAME_PARSER = 'loregame';
 /**
@@ -276,6 +285,8 @@ export const GENERATED_EVENT = `${LOREGAME_PARSER}.generated`;
 export const USED_EVENT = `${LOREGAME_PARSER}.used`;
 /** The event of a player's `/usa` the bot answered with a picture (#33; its own message, #37). */
 export const USE_PICTURE_EVENT = `${LOREGAME_PARSER}.usePicture`;
+/** The event of what an item made usable holds, told by a message heard after it was published. */
+export const CONTENT_EVENT = `${LOREGAME_PARSER}.content`;
 /** The events of the recipes (§5.14): a player's list, a recipe's needs, a recipe made. */
 export const RECIPES_EVENT = `${LOREGAME_PARSER}.recipes`;
 export const RECIPE_EVENT = `${LOREGAME_PARSER}.recipe`;
@@ -312,6 +323,11 @@ const WAITING_DOC = 'waiting';
 const SAID_DOC = 'flow-said';
 /** The store's document of the players' flows it follows, kept across a restart. */
 const FLOWS_DOC = 'flows';
+/** How long, on the messages' times, a message heard late may still change a content published. */
+const LATE_CONTENT_MS = 5 * 60_000;
+
+/** An outcome of a generator, or of a recipe's creation, as far as its event needs its message. */
+type Outcome = Pick<Inbound, 'chat' | 'id' | 'time' | 'text' | 'media' | 'playback'>;
 
 /** A ban, as an answer to a command other than the turn: nothing spent, every command held. */
 const bannedReading = (until: number): TurnReading => ({
@@ -968,11 +984,34 @@ const generatedEvent = z
       .nullable()
       .optional()
       .describe(
-        "An item made usable: its content, the player's latest message while its flow waited for input; none if not heard, or another kind (game-bots 0.70.0, #33)"
+        "An item made usable: its content, the player's message sent between the bot's question and its confirmation; none if not heard, or another kind (game-bots 0.70.0, #33)"
+      ),
+    sought: soughtSchema
+      .optional()
+      .describe(
+        'An item made usable whose content was not heard, or is of another kind than its confirmation names: where to look for it'
       ),
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe("A player's generator used, as @LoreGameBot told its outcome");
+const contentEvent = z
+  .object({
+    chat: z.string(),
+    ...named,
+    owner: z.boolean().describe('The player is the owner of the account'),
+    kind: z.literal('utility'),
+    name: z.string().nullable().describe('The item made usable'),
+    what: z.string().nullable().describe('What it holds, as its confirmation names it'),
+    content: contentSchema
+      .nullable()
+      .describe('Its content, as it is known now; none if not heard'),
+    sought: soughtSchema.optional().describe('Where to look for a content not heard'),
+    answer: z.string().nullable().describe("Its outcome's message id"),
+    playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
+  })
+  .describe(
+    'What an item made usable holds, told anew by a message heard after `loregame.generated`: it replaces what that said'
+  );
 const usedEvent = z
   .object({
     chat: z.string(),
@@ -1263,6 +1302,7 @@ export const loregamePlugin: Plugin = {
       [SHOP_EVENT]: shopEvent,
       [PURCHASE_EVENT]: purchaseEvent,
       [GENERATED_EVENT]: generatedEvent,
+      [CONTENT_EVENT]: contentEvent,
       [USED_EVENT]: usedEvent,
       [USE_PICTURE_EVENT]: usePictureEvent,
       [RECIPES_EVENT]: recipesEvent,
@@ -1629,30 +1669,39 @@ export const loregamePlugin: Plugin = {
     };
     const purchases = new PurchaseWatch();
     // The messages an answer of the bot's may still be to, heard before a restart.
-    const recalled = ctx.store.read<{ said?: unknown }>(SAID_DOC)?.said;
-    let saidKept = Array.isArray(recalled) ? (recalled as KeptSaid[]) : [];
-    flows.recall(saidKept);
+    const recalled = ctx.store.read<{ said?: unknown; steps?: unknown }>(SAID_DOC);
+    let saidKept = Array.isArray(recalled?.said) ? (recalled.said as KeptSaid[]) : [];
+    let stepsKept = Array.isArray(recalled?.steps) ? (recalled.steps as UtilityStep[]) : [];
+    flows.recall(saidKept, stepsKept);
     for (const s of saidKept)
       players.recall(s, s.kind === undefined ? undefined : FLOW_COMMANDS[s.kind]);
     /** Those messages now, kept once they changed. */
     const keepSaid = (t: number): void => {
       const now = flows.keptSaid(t);
+      const steps = flows.keptSteps(now, t);
       const key = (all: KeptSaid[]) =>
         all.map((s) => `${s.key} ${s.chat}/${s.id} ${String(s.waits)}`).join();
-      if (key(now) === key(saidKept)) return;
+      const keyOfSteps = (all: UtilityStep[]) => all.map((s) => `${s.chat}/${s.id}`).join();
+      if (key(now) === key(saidKept) && keyOfSteps(steps) === keyOfSteps(stepsKept)) return;
       saidKept = now;
-      ctx.store.write(SAID_DOC, { said: now });
+      stepsKept = steps;
+      ctx.store.write(SAID_DOC, { said: now, steps });
     };
-    const waited = ctx.store.read<{ generations?: unknown; recipes?: unknown }>(WAITING_DOC);
+    const waited = ctx.store.read<{ generations?: unknown; recipes?: unknown; held?: unknown }>(
+      WAITING_DOC
+    );
     const listOf = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
     const generations = new GenerationWatch(listOf<Waiting>(waited?.generations));
     /** The recipes being created (#24): each preview, its edits, until its outcome. */
     const recipesMade = new RecipeWatch(listOf<WaitingPreview>(waited?.recipes));
-    /** What waits for its outcome, kept once it changed. */
+    /** The outcomes held for what is heard late, the earliest first. */
+    let held = listOf<Outcome>(waited?.held);
+    /** What waits for its outcome, and the outcomes held, kept once changed. */
     const keepWaiting = (): void =>
       ctx.store.write(WAITING_DOC, {
         generations: generations.kept(),
         recipes: recipesMade.kept(),
+        ...(held.length === 0 ? {} : { held }),
       });
     /** A recipe's preview, its latest version kept: whether `m` is one. */
     const previewed = (m: Inbound): boolean => {
@@ -1661,7 +1710,7 @@ export const loregamePlugin: Plugin = {
       return is;
     };
     /** A recipe created (#24): its preview's author, by the name it gives them. */
-    const recipeCreated = (m: Inbound): void => {
+    const recipeCreated = (m: Outcome): void => {
       const r = recipesMade.created(m, m.time);
       if (r === undefined) {
         // No preview heard: whose it is, and what it takes, are not known.
@@ -1716,6 +1765,181 @@ export const loregamePlugin: Plugin = {
         },
         m.time
       );
+    };
+    /**
+     * The items made usable just published, each with what it holds as last told: a message heard
+     * late may tell otherwise (`retold`).
+     */
+    let told: { m: Outcome; confirmation: string; event: Record<string, unknown>; as: string }[] =
+      [];
+    const holdingFields = (h: Holding) => ({
+      content: h.content,
+      ...(h.sought === null ? {} : { sought: h.sought }),
+    });
+    /**
+     * The outcome `m` published, of a generator (§5.13) or a recipe, with the confirmation it
+     * answers; false, and nothing published, while something of it is not heard yet, unless `last`:
+     * its confirmation (or one of its words), its player, or what the item made usable holds.
+     */
+    const settled = (m: Outcome, last: boolean): boolean => {
+      if (parseRecipeCreated(m.text) !== undefined) {
+        if (!last && !recipesMade.waits(m, m.time)) return false;
+        recipeCreated(m);
+        return true;
+      }
+      const next = generations.next(m, m.time);
+      if (next === undefined) return true;
+      const { waiting: w } = next;
+      const at = { chat: m.chat, id: m.id, t: m.time };
+      const holding =
+        w?.kind === 'utility' && w.message !== null
+          ? flows.holding(m.chat, w.message, at)
+          : undefined;
+      // Its player, their command heard after its confirmation.
+      const late =
+        w?.player === '' && !w.owner && w.command != null
+          ? flows.whoseIs(m.chat, w.command, chat.self())
+          : undefined;
+      const known = w !== undefined && (w.owner || w.player !== '' || late !== undefined);
+      if (!last && (!known || !next.sure || (holding?.sought ?? null) !== null)) return false;
+      if (w !== undefined && !next.sure)
+        ctx.log.warn(
+          `the outcome #${m.id ?? '?'} in ${m.chat} is paired with the only confirmation waiting, #${w.message ?? '?'}, of other words`
+        );
+      const made = generations.take(next);
+      const { player, owner } = late ?? made;
+      const utility = {
+        ...(holding === undefined ? { content: made.content } : holdingFields(holding)),
+      };
+      publish(
+        GENERATED_EVENT,
+        {
+          chat: m.chat,
+          player,
+          owner,
+          kind: made.kind,
+          name: made.name,
+          code: made.code,
+          gained: made.gained,
+          reward: made.reward,
+          cost: made.cost,
+          removed: made.removed,
+          text: made.text,
+          answer: m.id ?? null,
+          confirmation: made.confirmation,
+          media: m.media?.kind ?? null,
+          ...(made.kind === 'utility' ? { what: made.what, ...utility } : {}),
+          ...made.extra,
+          ...(m.playback ? { playback: true as const } : {}),
+        },
+        m.time
+      );
+      if (holding !== undefined && made.confirmation !== null) {
+        flows.made(made.confirmation, at);
+        const { kind, name, what } = made;
+        const event = { chat: m.chat, player, owner, kind, name, what, answer: m.id ?? null };
+        told.push({
+          m,
+          confirmation: made.confirmation,
+          event,
+          as: JSON.stringify(holdingFields(holding)),
+        });
+      }
+      return true;
+    };
+    /** The outcomes held that may now be told; every one of them, with `last`. */
+    const release = (last = false): void => {
+      const now = held;
+      if (now.length === 0) return;
+      held = now.filter((m) => !settled(m, last));
+      if (held.length !== now.length) keepWaiting();
+    };
+    /** What an item just made usable holds, told anew by the message heard at `t`. */
+    const retold = (t: number): void => {
+      told = told.filter((x) => t - x.m.time <= LATE_CONTENT_MS);
+      for (const x of told) {
+        const at = { chat: x.m.chat, id: x.m.id, t: x.m.time };
+        const holding = flows.holding(x.m.chat, x.confirmation, at);
+        if (holding === undefined) continue;
+        const fields = holdingFields(holding);
+        const as = JSON.stringify(fields);
+        if (as === x.as) continue;
+        x.as = as;
+        publish(
+          CONTENT_EVENT,
+          { ...x.event, ...fields, ...(x.m.playback ? { playback: true as const } : {}) },
+          x.m.time
+        );
+      }
+    };
+    const holds = new Set<TimerHandle>();
+    /** Gives the outcomes held now a moment more, then tells them as they are. */
+    const holdOn = (these: readonly Outcome[]): void => {
+      const timer = ctx.clock.setTimeout(() => {
+        holds.delete(timer);
+        const now = held.filter((m) => these.includes(m));
+        held = held.filter((m) => !these.includes(m));
+        for (const m of now) settled(m, true);
+        if (now.length > 0) keepWaiting();
+      }, HOLD_MS);
+      holds.add(timer);
+    };
+    if (held.length > 0) holdOn(held);
+    /** A message of the bot's: told if an outcome, or held for what is not heard yet. */
+    const outcome = (m: Inbound): void => {
+      if (parseGenerated(m.text) === undefined && parseRecipeCreated(m.text) === undefined) return;
+      if (settled(m, m.playback)) return keepWaiting();
+      const { chat: where, id, time, text, media, playback } = m;
+      const o: Outcome = {
+        chat: where,
+        time,
+        text,
+        playback,
+        ...(id === undefined ? {} : { id }),
+        ...(media === undefined ? {} : { media }),
+      };
+      held = [...held, o].sort((a, b) =>
+        compare({ chat: a.chat, id: a.id, t: a.time }, { chat: b.chat, id: b.id, t: b.time })
+      );
+      keepWaiting();
+      holdOn([o]);
+    };
+    /** What a player's flow did at the bot's message `m` (§5.13, #27): opened, closed, refused. */
+    const flowOf = (m: Heard & { playback?: boolean }, flow: FlowHeard): void => {
+      const old = m.playback === true ? { playback: true as const } : {};
+      if (flow.news !== undefined)
+        publish(FLOW_EVENT, { chat: m.chat, ...flow.news, message: m.id ?? null, ...old }, m.time);
+      // One several players' flows could be of; or in no format known, replying to nothing: whose
+      // it is, and that it is a refusal at all, are not sure.
+      const unread =
+        flow.mayBe !== undefined && m.text.trim() !== '' && !isKnownFormat(m)
+          ? { ...refusalOf(m.text), step: 'unread', text: m.text, command: false, cost: null }
+          : undefined;
+      const refused = flow.among === undefined ? unread : flow.refused;
+      if (refused !== undefined && (flow.among ?? flow.mayBe) !== undefined)
+        publish(
+          FLOW_REFUSED_EVENT,
+          {
+            chat: m.chat,
+            player: null,
+            owner: false,
+            flow: flow.step?.flow ?? null,
+            ...refused,
+            among: flow.among ?? flow.mayBe,
+            message: m.id ?? null,
+            ...old,
+          },
+          m.time
+        );
+      if (flow.refused !== undefined && flow.of !== undefined) {
+        const { how: _, ...of } = flow.of;
+        if (of.owner || of.player !== '')
+          publish(
+            FLOW_REFUSED_EVENT,
+            { chat: m.chat, ...of, ...flow.refused, message: m.id ?? null, ...old },
+            m.time
+          );
+      }
     };
     /**
      * A shop listing (§5.12), published for the player it names, at `t`; and the purchase its edit
@@ -1939,39 +2163,8 @@ export const loregamePlugin: Plugin = {
       const flow = flows.hear(m, ownerKey());
       if (flow.changed === true) ctx.store.write(FLOWS_DOC, { flows: flows.kept() });
       keepSaid(m.time);
-      if (flow.news !== undefined)
-        publish(FLOW_EVENT, { chat: m.chat, ...flow.news, message: m.id ?? null, ...old }, m.time);
-      // One several players' flows could be of; or in no format known, replying to nothing: whose
-      // it is, and that it is a refusal at all, are not sure.
-      const unread =
-        flow.mayBe !== undefined && m.text.trim() !== '' && !isKnownFormat(m)
-          ? { ...refusalOf(m.text), step: 'unread', text: m.text, command: false, cost: null }
-          : undefined;
-      const refused = flow.among === undefined ? unread : flow.refused;
-      if (refused !== undefined && (flow.among ?? flow.mayBe) !== undefined)
-        publish(
-          FLOW_REFUSED_EVENT,
-          {
-            chat: m.chat,
-            player: null,
-            owner: false,
-            flow: flow.step?.flow ?? null,
-            ...refused,
-            among: flow.among ?? flow.mayBe,
-            message: m.id ?? null,
-            ...old,
-          },
-          m.time
-        );
-      if (flow.refused !== undefined && flow.of !== undefined) {
-        const { how: _, ...of } = flow.of;
-        if (of.owner || of.player !== '')
-          publish(
-            FLOW_REFUSED_EVENT,
-            { chat: m.chat, ...of, ...flow.refused, message: m.id ?? null, ...old },
-            m.time
-          );
-      }
+      flowOf(m, flow);
+      for (const late of flows.takeLate()) flowOf(late.m, late.heard);
       const self = chat.self();
       const turn = players.hear(m, self);
       if (turn !== undefined) publish(PLAYER_TURN_EVENT, { chat: m.chat, ...turn, ...old }, m.time);
@@ -2064,38 +2257,12 @@ export const loregamePlugin: Plugin = {
               : { player: '', owner: false }
             : (players.whose(m.chat, m.replyTo, self) ??
               (isPrivate(m) ? { player: self ?? '', owner: true } : { player: '', owner: false }));
-        // A recipe being created: its preview kept (an edit replaces it), created at its outcome.
-        if (!previewed(m)) recipeCreated(m);
-        // An item made usable's confirmation: its content, the flow's latest input (#33).
-        if (generations.asked(m, asker, m.time, flow.input ?? null)) keepWaiting();
-        else {
-          const made = generations.answer(m, m.time);
-          if (made !== undefined) keepWaiting();
-          if (made !== undefined)
-            publish(
-              GENERATED_EVENT,
-              {
-                chat: m.chat,
-                player: made.player,
-                owner: made.owner,
-                kind: made.kind,
-                name: made.name,
-                code: made.code,
-                gained: made.gained,
-                reward: made.reward,
-                cost: made.cost,
-                removed: made.removed,
-                text: made.text,
-                answer: m.id ?? null,
-                confirmation: made.confirmation,
-                media: m.media?.kind ?? null,
-                ...(made.kind === 'utility' ? { what: made.what, content: made.content } : {}),
-                ...made.extra,
-                ...old,
-              },
-              m.time
-            );
-        }
+        // A recipe being created: its preview kept (an edit replaces it).
+        previewed(m);
+        if (generations.asked(m, asker, m.time)) keepWaiting();
+        // An outcome held for this message, before this one's own.
+        release();
+        outcome(m);
         usePicture(m, self);
         // The moving box opened: it names its player.
         const box = parseBox(m.text);
@@ -2196,6 +2363,9 @@ export const loregamePlugin: Plugin = {
           );
         }
       }
+      // Any message may be the one an outcome waited for, or tell a content published otherwise.
+      release();
+      retold(m.time);
     });
     // The skills menu, as its buttons change it (D144): the bot edits the menu at each point spent.
     // An edit of a menu replying to a player's /abilita is that player's menu now, published at the
@@ -2210,6 +2380,10 @@ export const loregamePlugin: Plugin = {
       usePicture(m, chat.self());
       // A recipe's preview, edited while its buttons are pressed (#24): the last version counts.
       previewed(m);
+      // A generator's confirmation, its button pressed: its buttons are gone.
+      if ((m.buttons ?? []).length === 0 && generations.pressed(m, m.edited ?? m.time))
+        keepWaiting();
+      release();
       const menu = parseSkillMenu(m.text);
       const of = menu === undefined ? undefined : answerTo(m, SKILLS_COMMAND, chat.self());
       if (menu === undefined || of === undefined) return;
@@ -2224,6 +2398,7 @@ export const loregamePlugin: Plugin = {
       ...instance,
       stop: async () => {
         ctx.clock.clearTimeout(tick);
+        for (const timer of holds) ctx.clock.clearTimeout(timer);
         await instance.stop?.();
       },
       interface: {
@@ -2250,6 +2425,7 @@ export const loregamePlugin: Plugin = {
             else turns.actions.sent(sent);
             changed(health.sent(sent));
             flows.sent(sent, ownerKey());
+            for (const late of flows.takeLate()) flowOf(late.m, late.heard);
             keepSaid(sent.t);
             gifts.sent(sent, input);
             for (const w of [marketAsked, invests, cashouts]) w.sent(sent, input);

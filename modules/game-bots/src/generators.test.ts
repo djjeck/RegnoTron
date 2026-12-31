@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  type ContentKind,
+  fitsWhat,
   FLOOD_GUARD,
   FLOW_COMMANDS,
   flowCommandOf,
@@ -13,6 +13,7 @@ import {
   parseGenerated,
   parseGenerationAsked,
   pictureKindOf,
+  PRESSED_MS,
   previewPictureOf,
 } from './generators.ts';
 
@@ -239,24 +240,70 @@ describe('pairing an outcome with its confirmation', () => {
     expect(made()).toMatchObject({ ...bob, text: 'Tre.' });
   });
 
-  it('marks a content its confirmation calls by another kind: the one taken was not heard', () => {
+  it('tells whether a content is of the kind its confirmation names', () => {
+    expect(fitsWhat('text', "l'audio")).toBe(false);
+    expect(fitsWhat('text', 'lo script')).toBe(false);
+    expect(fitsWhat('voice', "l'audio")).toBe(true);
+    expect(fitsWhat('script', 'lo script')).toBe(true);
+    // An export tells of a file nothing more, but that it is no text.
+    expect(fitsWhat('other', 'lo script')).toBe(true);
+    expect(fitsWhat('other', 'il messaggio')).toBe(false);
+    // A word not known, or none, says nothing.
+    expect(fitsWhat('text', 'il pacco')).toBe(true);
+    expect(fitsWhat('text', null)).toBe(true);
+    expect(fitsWhat(undefined, "l'audio")).toBe(true);
+  });
+
+  it('an item made usable by the outcome’s words, whatever the order confirmed in', () => {
+    const use = (name: string, what: string) =>
+      `Stai per rendere usabile l'oggetto ${name}. Questa operazione non può essere annullata e ${what} non potrà più essere modificato. Sei sicuro?`;
+    const SCRIPT = 'Script installato con successo!';
+    const OBJECT = 'Oggetto reso usabile con successo!';
     const w = new GenerationWatch();
-    const asked = (what: string) =>
-      `Stai per rendere usabile l'oggetto una pigna. Questa operazione non può essere annullata e ${what} non potrà più essere modificato. Sei sicuro?`;
-    const held = (what: string, kind: ContentKind) => {
-      const content = { chat: 'g', message: '4', media: null, kind };
-      w.asked({ chat: 'g', text: asked(what) }, bob, T, content);
-      return w.answer({ chat: 'g', text: 'Oggetto reso usabile con successo!' }, T + 1)?.content;
+    w.asked({ chat: 'g', text: use('una pigna', 'lo script'), id: '10' }, bob, T);
+    w.asked({ chat: 'g', text: use('un sasso', 'il messaggio'), id: '12' }, carol, T);
+    expect(w.answer({ chat: 'g', text: OBJECT, id: '13' }, T)).toMatchObject({ name: 'un sasso' });
+    expect(w.answer({ chat: 'g', text: SCRIPT, id: '14' }, T)).toMatchObject({ name: 'una pigna' });
+    // Of other words alone: not sure.
+    w.asked({ chat: 'g', text: use('un ramo', 'il messaggio'), id: '20' }, bob, T);
+    expect(w.next({ chat: 'g', text: SCRIPT, id: '21' }, T)).toMatchObject({
+      sure: false,
+      waiting: { name: 'un ramo' },
+    });
+    // One sent before the confirmation is not its outcome, whenever heard.
+    expect(w.next({ chat: 'g', text: OBJECT, id: '19' }, T)).toEqual({
+      made: expect.objectContaining({ kind: 'utility' }),
+      sure: false,
+    });
+  });
+
+  it('two of the same words by the button just pressed, else by the order asked in', () => {
+    const story = (text: string) =>
+      `Stai per generare una nuova storia che recita: "${text}". Sei sicuro?`;
+    const MADE_ONE = `${MADE}una nuova storia [B1]!`;
+    const two = () => {
+      const w = new GenerationWatch();
+      // Heard the later first: by their ids all the same.
+      w.asked({ chat: 'g', text: story('Due.'), id: '12' }, carol, T);
+      w.asked({ chat: 'g', text: story('Uno.'), id: '10' }, bob, T);
+      return w;
     };
-    expect(held("l'audio", 'text')).toMatchObject({ message: '4', unsure: true });
-    for (const [what, kind] of [
-      ["l'audio", 'voice'],
-      ['lo script', 'script'],
-      // An export tells of a file nothing more; a word not known says nothing.
-      ['lo script', 'other'],
-      ['il pacco', 'text'],
-    ] as const)
-      expect(held(what, kind)).not.toHaveProperty('unsure');
+    const w = two();
+    expect(w.pressed({ chat: 'g', id: '12' }, T + 1000)).toBe(true);
+    expect(w.pressed({ chat: 'g', id: '12' }, T + 1000)).toBe(false);
+    expect(w.pressed({ chat: 'g', id: '99' }, T + 1000)).toBe(false);
+    expect(w.answer({ chat: 'g', text: MADE_ONE, id: '13' }, T + 1000)?.text).toBe('Due.');
+    expect(two().answer({ chat: 'g', text: MADE_ONE, id: '13' }, T + 1000)?.text).toBe('Uno.');
+    // Pressed long before, with no outcome: cancelled.
+    const cancelled = two();
+    cancelled.pressed({ chat: 'g', id: '10' }, T + 1000);
+    const later = T + 1000 + PRESSED_MS + 1;
+    expect(cancelled.answer({ chat: 'g', text: MADE_ONE, id: '13' }, later)?.text).toBe('Due.');
+    // A player's earlier one heard after their later one was left already.
+    const w2 = new GenerationWatch();
+    w2.asked({ chat: 'g', text: story('Seconda.'), id: '12' }, bob, T);
+    w2.asked({ chat: 'g', text: story('Prima.'), id: '10' }, bob, T);
+    expect(w2.kept()).toMatchObject([{ text: 'Seconda.' }]);
   });
 
   it('an item made usable by the name its confirmation gave', () => {
@@ -271,34 +318,31 @@ describe('pairing an outcome with its confirmation', () => {
     ).toMatchObject({ kind: 'utility', name: 'una pigna', player: 'bob', text: null });
   });
 
-  it('an item made usable with what it holds and its content; another kind with neither (#33)', () => {
+  it('an item made usable with what it holds; another kind without (#33)', () => {
     const w = new GenerationWatch();
-    const content = { chat: 'p', message: '7', media: 'photo' as const };
     w.asked(
       {
         chat: 'g',
         text: "Stai per rendere usabile l'oggetto una pigna. Questa operazione non può essere annullata e l'immagine non potrà più essere modificata. Sei sicuro?",
       },
       bob,
-      T,
-      content
+      T
     );
-    w.asked(
-      { chat: 'g', text: "Stai per generare l'oggetto un sasso. Sei sicuro?" },
-      carol,
-      T,
-      content
-    );
-    expect(w.answer({ chat: 'g', text: 'Script installato con successo!' }, T + 1)).toMatchObject({
-      kind: 'utility',
-      name: 'una pigna',
-      what: "l'immagine",
-      content,
-    });
+    w.asked({ chat: 'g', text: "Stai per generare l'oggetto un sasso. Sei sicuro?" }, carol, T);
+    expect(
+      w.answer({ chat: 'g', text: 'Oggetto reso usabile con successo!' }, T + 1)
+    ).toMatchObject({ kind: 'utility', name: 'una pigna', what: "l'immagine" });
     expect(w.answer({ chat: 'g', text: `${MADE}un sasso [B1]!` }, T + 2)).toMatchObject({
       what: null,
       content: null,
     });
+    // A confirmation a store of 0.86.0 kept, with its content.
+    const content = { chat: 'p', message: '7', media: null };
+    const older = { kind: 'utility', name: 'un ramo', what: 'lo script', message: '9' } as const;
+    const asked = { text: null, code: null, cost: 0, chat: 'g', t: T, ...bob, ...older, content };
+    expect(
+      new GenerationWatch([asked]).answer({ chat: 'g', text: 'Script installato con successo!' }, T)
+    ).toMatchObject({ player: 'bob', name: 'un ramo', content });
   });
 
   it('tells the picture a message carries: a photo, a GIF, a picture sent as a file (#33)', () => {

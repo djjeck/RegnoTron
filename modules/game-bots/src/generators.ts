@@ -17,10 +17,12 @@
  *   successo!" (or "Script installato con successo!"); "Il tuo equipaggiamento prende forma... hai
  *   assemblato e ottenuto 1x <item>!"; "Hai duplicato <item>!". It may end in a reward, "Hai
  *   ottenuto <n>₭!". `GenerationWatch` pairs it with the confirmation it answers: by the name it
- *   repeats, or, for a story or an item made usable, which name nothing, the oldest waiting in its
- *   chat (a story's of its place first; a player's latest confirmation only). The outcome takes
- *   from its confirmation what it does not say: the name of an item made usable, a story's text
- *   (#20).
+ *   repeats, or, for a story or an item made usable, which name nothing, by its words ("Script
+ *   installato …" is a script's, "Oggetto reso usabile …" anything else's; a story's place), then
+ *   the one whose button was just pressed, then the oldest waiting in its chat (a player's latest
+ *   confirmation only). The outcome takes from its confirmation what it does not say: the name of
+ *   an item made usable, a story's text (#20). What an item made usable holds is told by the
+ *   messages between (src/utility-content.ts).
  *
  * Each generator used is one of its kind consumed: "un generatore di oggetti" … (`GENERATORS`).
  *
@@ -29,6 +31,7 @@
  */
 import { z } from 'zod';
 import { type Listed } from '#src/inventory.ts';
+import { compare } from '#src/order.ts';
 
 /** What a generator makes, but a recipe (src/recipes.ts), which is created another way. */
 export const GENERATED_KINDS = [
@@ -100,6 +103,8 @@ export interface Generated {
   reward: number;
   /** A season made: the faction whose season generators were all removed. */
   removed: 'Bene' | 'Male' | 'Neutrale' | null;
+  /** An item made usable: its outcome says a script was installed, or not; none for another kind. */
+  script?: boolean;
 }
 
 const num = (s: string): number => Number(s.replaceAll('.', ''));
@@ -236,7 +241,13 @@ export function parseGenerated(raw: string): Generated | undefined {
     return undefined;
   }
   if (first === 'Oggetto reso usabile con successo!' || first === 'Script installato con successo!')
-    return { kind: 'utility', name: null, code: null, ...base };
+    return {
+      kind: 'utility',
+      name: null,
+      code: null,
+      ...base,
+      script: first.startsWith('Script '),
+    };
   if (
     (m = new RegExp(
       String.raw`^Il tuo equipaggiamento prende forma\.\.\. hai assemblato e ottenuto 1x ${ITEM}!$`,
@@ -307,11 +318,28 @@ export const CONTENT_KINDS = [
 ] as const;
 export type ContentKind = (typeof CONTENT_KINDS)[number];
 
+/** A script's trial run beside the first, in a message of the bot's of its own. */
+export interface TrialRun {
+  message: string;
+  /** The bot's message, whole. */
+  text: string;
+  /** It replies to nothing, and several players' scripts could have been run. */
+  unsure?: true | undefined;
+}
+
+/** What the bot said of a script's trial runs. */
+export interface TrialRuns {
+  /** The first, whole; none if not heard. */
+  output?: string | null | undefined;
+  /** The others, each a message of its own; absent without any. */
+  outputs?: TrialRun[] | undefined;
+}
+
 /**
- * What an item made usable holds (#33): its player's message the bot took as its content, the
- * latest they sent while its flow waited for input (src/flows.ts), and what it carries.
+ * What an item made usable holds (#33): its player's message the bot took as its content, sent
+ * between the bot's question and its confirmation (src/utility-content.ts), and what it carries.
  */
-export interface UtilityContent {
+export interface UtilityContent extends TrialRuns {
   chat: string;
   message: string;
   /** The picture it carries; none for anything else (a text, an audio, a script). */
@@ -324,10 +352,32 @@ export interface UtilityContent {
   file?: { name: string; mime: string; size: number } | null | undefined;
   /** The page a link's preview under it is of; none without one. */
   url?: string | null | undefined;
-  /** A script: what the bot said of its trial run, whole; none if not heard. */
-  output?: string | null | undefined;
-  /** The confirmation names another kind than this message: the one it took was likely not heard. */
+  /**
+   * Not sure to be the message the bot took: the confirmation names another kind, several messages
+   * could be it (`others`), or it was found by a search in a chat of many (`via`).
+   */
   unsure?: true | undefined;
+  /**
+   * The other messages that could be it as well, or that were first taken for it, their bytes kept;
+   * absent without any.
+   */
+  others?: UtilityContent[] | undefined;
+  /** Never heard: found by the state among the messages of its flow (docs/game-bots.md §6.9). */
+  via?: 'search' | undefined;
+  /** One of `others`: its bytes' id, once kept by the state; none if it holds none. */
+  kept?: string | null | undefined;
+}
+
+/**
+ * Where a content not heard is to be looked for: the ids of its chat after the bot's question and
+ * before its confirmation, but those of the messages heard (`not`), which are not it; with the trial
+ * runs heard, whose script is not known.
+ */
+export interface Sought extends TrialRuns {
+  chat: string;
+  after: string;
+  before: string;
+  not: string[];
 }
 
 /** What a content carries, beside its kind. */
@@ -353,11 +403,28 @@ const carriedFields = {
     .describe("The page a link's preview under it is of; none without one"),
 };
 
-/**
- * What an item made usable holds, its player's message (`UtilityContent`), as the parser publishes
- * it; what one published without a `kind` is, its `media` alone tells.
- */
-export const contentSchema = z.object({
+const runsFields = {
+  output: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("A script: the bot's message of its trial run, whole; none if not heard"),
+  outputs: z
+    .array(
+      z.object({
+        message: z.string(),
+        text: z.string(),
+        unsure: z
+          .literal(true)
+          .optional()
+          .describe("It could be another player's script's, sent meanwhile"),
+      })
+    )
+    .optional()
+    .describe("A script: the bot's other messages of its trial runs, whole; absent without any"),
+};
+
+const heldFields = {
   chat: z.string(),
   message: z.string(),
   media: z
@@ -369,17 +436,51 @@ export const contentSchema = z.object({
     .optional()
     .describe('What it is: a text, a picture, an audio, a voice note, a video, a script, or else'),
   ...carriedFields,
-  output: z
-    .string()
-    .nullable()
-    .optional()
-    .describe("A script: the bot's message of its trial run, whole; none if not heard"),
+};
+
+/**
+ * What an item made usable holds, its player's message (`UtilityContent`), as the parser publishes
+ * it; what one published without a `kind` is, its `media` alone tells.
+ */
+export const contentSchema = z.object({
+  ...heldFields,
+  ...runsFields,
   unsure: z
     .literal(true)
     .optional()
     .describe(
-      'The confirmation names another kind than this message, the latest heard of its player: the one the bot took was likely not heard. Absent when they agree'
+      'Not sure to be the message the bot took: the confirmation names another kind, several messages could be it (`others`), or it was found by a search in a chat of many (`via`). Absent when sure'
     ),
+  others: z
+    .array(
+      z.object({
+        ...heldFields,
+        kept: z
+          .string()
+          .nullable()
+          .optional()
+          .describe(
+            "sha256:<hex> of its bytes, for the state's `media({ id })`; none if it holds none, absent while not fetched, or for a text"
+          ),
+      })
+    )
+    .optional()
+    .describe(
+      'The other messages that could be it as well, or were first taken for it; absent without any'
+    ),
+  via: z
+    .literal('search')
+    .optional()
+    .describe('Its message was never heard: found among the ids of its flow'),
+});
+
+/** Where a content not heard is to be looked for (`Sought`). */
+export const soughtSchema = z.object({
+  chat: z.string(),
+  after: z.string().describe("The bot's question's message id: it was sent after"),
+  before: z.string().describe("The confirmation's message id: it was sent before"),
+  not: z.array(z.string()).describe('The messages between them that were heard, and are not it'),
+  ...runsFields,
 });
 
 /** What a message is made of, as `contentOf` reads it. */
@@ -435,11 +536,15 @@ export interface Waiting extends GenerationAsked {
   chat: string;
   /** The confirmation's message id, if known: a guardian's is a photo of it (#31). */
   message: string | null;
+  /** The message it replies to, its player's command; none if not known. */
+  command?: string | null;
   player: string;
   owner: boolean;
   t: number;
-  /** An item made usable: its content, if heard (#33). */
-  content: UtilityContent | null;
+  /** When its button was pressed (ms), the bot having edited its buttons away; absent if not. */
+  pressed?: number;
+  /** An item made usable's content, as a store of 0.86.0 kept it in its confirmation. */
+  content?: UtilityContent | null;
 }
 
 /** The kinds each content a confirmation names may be (`utilityWhat`), in the bot's words. */
@@ -451,16 +556,30 @@ const KINDS_OF: Readonly<Record<string, readonly ContentKind[]>> = {
   "l'immagine": ['photo', 'file'],
 };
 
-/** `c` as the content of an item whose confirmation names it `what`: unsure if they disagree. */
-function contentAs(c: UtilityContent | null, what: string | null): UtilityContent | null {
+/**
+ * Whether a content of `kind` may be what its confirmation names (`what`): any may, where it names
+ * none known. An export tells of a file only that there is one (`other`): any but a text.
+ */
+export function fitsWhat(kind: ContentKind | undefined, what: string | null): boolean {
   const kinds = what !== null && Object.hasOwn(KINDS_OF, what) ? KINDS_OF[what] : undefined;
-  // An export tells of a file only that there is one (`other`): nothing disagrees.
-  if (c?.kind === undefined || c.kind === 'other' || kinds?.includes(c.kind) !== false) return c;
-  return { ...c, unsure: true };
+  if (kind === undefined || kinds === undefined) return true;
+  return kind === 'other' ? !kinds.includes('text') : kinds.includes(kind);
 }
+
+/** Whether what a confirmation names (`what`) is a text, whose words alone are the content. */
+export const isWords = (what: string | null | undefined): boolean => what === 'il messaggio';
+
+/** What a script is called in its confirmation. */
+export const SCRIPT_WHAT = 'lo script';
 
 /** How long a confirmation waits for its button: the player may think it over. */
 export const GENERATION_WAIT_MS = 15 * 60_000;
+
+/**
+ * How long after its button an outcome comes, at most: the bot edits the confirmation, then tells
+ * the outcome, within a second [M]. One pressed longer before was cancelled, or refused.
+ */
+export const PRESSED_MS = 10_000;
 
 /** A generator's outcome, its player's. */
 export interface PlayerGenerated extends Generated {
@@ -481,12 +600,21 @@ export interface PlayerGenerated extends Generated {
   content: UtilityContent | null;
 }
 
+/** An outcome with the confirmation it answers, if one waits. */
+export interface NextOutcome {
+  made: Generated;
+  waiting?: Waiting;
+  /** The confirmation is of the outcome's words too: its name, its place, a script or not. */
+  sure: boolean;
+}
+
 /**
- * The generators' outcomes, each paired with the confirmation it answers (§5.13): one naming what
- * was made, by that name (a confirmation's item, its full text for a blueprint); a story, or an
- * item made usable, which name nothing, the oldest of its kind waiting in that chat, a story's of
- * its place (the code both name, when its confirmation names one). One no confirmation waits for,
- * or whose confirmation is of a player not known, is told of no one.
+ * The generators' outcomes, each paired with the confirmation it answers (§5.13), one sent before
+ * it by their ids, whatever the order they were heard in: one naming what was made, by that name (a
+ * confirmation's item, its full text for a blueprint); a story, or an item made usable, which name
+ * nothing, by their words (a story's place, the code both name; a script installed, or an object
+ * made usable), then the one whose button was just pressed, then the oldest waiting in that chat.
+ * One no confirmation waits for, or whose confirmation is of a player not known, is told of no one.
  *
  * A player asked again for a story, or an item made usable, in the same chat is waited for once,
  * by their latest confirmation: the earlier was left, or cancelled (`Operazione annullata.`, which
@@ -509,60 +637,85 @@ export class GenerationWatch {
 
   /**
    * A confirmation of `who`'s (the one whose command it replies to; a `player` of `''`, not the
-   * owner's, is one not known), at `t`; `content`, an item made usable's, its player's message the
-   * flow took (#33).
+   * owner's, is one not known), at `t`.
    */
   asked(
-    m: { chat: string; text: string; id?: string | undefined },
+    m: { chat: string; text: string; id?: string | undefined; replyTo?: string | undefined },
     who: { player: string; owner: boolean },
-    t: number,
-    content: UtilityContent | null = null
+    t: number
   ): boolean {
     const asked = parseGenerationAsked(m.text);
     if (asked === undefined) return false;
     this.waiting = this.waiting.filter((w) => t - w.t <= GENERATION_WAIT_MS);
+    const { chat, id = null, replyTo = null } = m;
     const unnamed = asked.kind === 'story' || asked.kind === 'utility';
     // Two of players not known may be of two players: neither replaces the other.
-    if (unnamed && (who.owner || who.player !== ''))
-      this.waiting = this.waiting.filter(
-        (w) =>
-          w.chat !== m.chat ||
-          w.kind !== asked.kind ||
-          w.player !== who.player ||
-          w.owner !== who.owner
-      );
-    this.waiting.push({
-      ...asked,
-      chat: m.chat,
-      message: m.id ?? null,
-      ...who,
-      t,
-      content: asked.kind === 'utility' ? contentAs(content, asked.what) : null,
-    });
+    if (unnamed && (who.owner || who.player !== '')) {
+      const theirs = (w: Waiting): boolean =>
+        w.chat === chat &&
+        w.kind === asked.kind &&
+        w.player === who.player &&
+        w.owner === who.owner;
+      // One heard after their later one: left already.
+      const after = (w: Waiting): boolean =>
+        compare({ chat, id, t }, { chat, id: w.message, t: w.t }) < 0;
+      if (this.waiting.some((w) => theirs(w) && after(w))) return true;
+      this.waiting = this.waiting.filter((w) => !theirs(w));
+    }
+    this.waiting.push({ ...asked, chat, message: id, command: replyTo, ...who, t });
     return true;
   }
 
-  /**
-   * A message of the bot's at `t`: the outcome it is, with the player whose confirmation waits for
-   * it; no one's (a `player` of `''`, not the owner's), told whole all the same, if none does.
-   */
-  answer(m: { chat: string; text: string }, t: number): PlayerGenerated | undefined {
+  /** A confirmation edited at `t`, its buttons gone: pressed. Whether one waiting is. */
+  pressed(m: { chat: string; id?: string | undefined }, t: number): boolean {
+    const w = this.waiting.find((x) => x.chat === m.chat && x.message === (m.id ?? null));
+    if (w === undefined || w.message === null || w.pressed !== undefined) return false;
+    this.waiting = this.waiting.map((x) => (x === w ? { ...w, pressed: t } : x));
+    return true;
+  }
+
+  /** A message of the bot's at `t`: the outcome it is, with the confirmation it answers. */
+  next(
+    m: { chat: string; text: string; id?: string | undefined },
+    t: number
+  ): NextOutcome | undefined {
     this.waiting = this.waiting.filter((w) => t - w.t <= GENERATION_WAIT_MS);
     const made = parseGenerated(m.text);
     if (made === undefined) return undefined;
-    const fits = (w: Waiting): boolean => {
+    const at = (w: Waiting) => ({ chat: w.chat, id: w.message, t: w.t });
+    const could = (w: Waiting): boolean => {
       if (w.chat !== m.chat || w.kind !== made.kind) return false;
+      if (compare(at(w), { chat: m.chat, id: m.id, t }) > 0) return false;
       if (made.kind === 'story' || made.kind === 'utility') return true;
       if (made.kind === 'blueprint' || made.kind === 'equipment')
         return w.name === null || (made.name !== null && w.name.startsWith(made.name));
       return w.name === made.name;
     };
-    // A story's of its place first, else any: a code told otherwise is no reason to lose it.
-    const placed = this.waiting.findIndex(
-      (w) => fits(w) && (made.kind !== 'story' || w.code === null || w.code === made.code)
-    );
-    const i = placed < 0 ? this.waiting.findIndex(fits) : placed;
-    if (i < 0)
+    // A place, or a content, told otherwise is no reason to lose it: another's of its kind first.
+    const agrees = (w: Waiting): boolean => {
+      if (made.kind === 'story') return w.code === null || w.code === made.code;
+      return made.script === undefined || w.what === null
+        ? true
+        : made.script === (w.what === SCRIPT_WHAT);
+    };
+    // Just pressed, in the order pressed; then not pressed, the oldest first; then pressed long ago.
+    const rank = (w: Waiting): number =>
+      w.pressed === undefined ? 1 : t - w.pressed <= PRESSED_MS ? 0 : 2;
+    const all = this.waiting
+      .filter(could)
+      .sort(
+        (a, b) => rank(a) - rank(b) || (a.pressed ?? 0) - (b.pressed ?? 0) || compare(at(a), at(b))
+      );
+    const waiting = all.find(agrees) ?? all[0];
+    return waiting === undefined ? { made, sure: false } : { made, waiting, sure: agrees(waiting) };
+  }
+
+  /**
+   * `next`'s outcome, its confirmation waiting no more; no one's (a `player` of `''`, not the
+   * owner's), told whole all the same, if none waited.
+   */
+  take({ made, waiting: w }: NextOutcome): PlayerGenerated {
+    if (w === undefined)
       return {
         ...made,
         player: '',
@@ -573,7 +726,7 @@ export class GenerationWatch {
         what: null,
         content: null,
       };
-    const [w] = this.waiting.splice(i, 1) as [Waiting];
+    this.waiting = this.waiting.filter((x) => x !== w);
     // An item made usable is named by its confirmation alone (#20).
     return {
       ...made,
@@ -584,8 +737,17 @@ export class GenerationWatch {
       text: w.text,
       confirmation: w.message,
       what: w.what,
-      content: w.content,
+      content: w.content ?? null,
     };
+  }
+
+  /** A message of the bot's at `t`: the outcome it is, with the player whose confirmation waits. */
+  answer(
+    m: { chat: string; text: string; id?: string | undefined },
+    t: number
+  ): PlayerGenerated | undefined {
+    const next = this.next(m, t);
+    return next === undefined ? undefined : this.take(next);
   }
 }
 
@@ -793,6 +955,22 @@ export function generatorStepOf(message: string | { text: string }): GeneratorSt
   if (made !== undefined) return stepOf([made.kind], 'outcome');
   if (RECIPE_CREATED.test(text)) return stepOf(['recipe'], 'outcome');
   return undefined;
+}
+
+/**
+ * What a message of the bot's is in a `/generautilizzo` flow, as far as its content goes: the item's
+ * `name` asked (or asked again), its `content` asked (or asked again), `work` on a file, a script's
+ * trial `run`, or the `confirmation`; none for anything else.
+ */
+export type UtilityAsk = 'name' | 'content' | 'work' | 'run' | 'confirmation';
+export function utilityAskOf(text: string): UtilityAsk | undefined {
+  const step = generatorStepOf(text);
+  if (step?.flows.includes('utility') !== true) return undefined;
+  const said = text.trim();
+  if (step.step === 'confirmation') return 'confirmation';
+  if (step.step === 'progress') return said.startsWith('Script compilato') ? 'run' : 'work';
+  if (step.step !== 'prompt' && step.step !== 'retry') return undefined;
+  return /^(?:Manda|Errore|Il file) /u.test(said) ? 'content' : 'name';
 }
 
 /** The command that uses an item, `/usa <item>` (§5.13), as its first word. */

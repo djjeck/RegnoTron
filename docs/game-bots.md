@@ -783,24 +783,38 @@ the story's is the picture its turns then show, §5); whether a guardian's is, n
 (none of the 17 made since the reset is in it). It may end in a reward, `Hai ottenuto <n>₭!`; a
 season made ends in `Tutti i generatori di stagione de <faction> … sono stati rimossi!`: every
 season generator of that faction's players is gone. The parser pairs an outcome with the
-confirmation it answers (`src/generators.ts`): by the name it repeats (an equipment's or a
-blueprint's by the name it starts with), or, for a story or an item made usable, which name nothing,
-the oldest of its kind waiting in its chat, a story's of the place its outcome names first (the code
-both name, else any); a confirmation waits 15 minutes. A player's new confirmation of a story or a
-use in the same chat replaces their earlier one: the earlier was left or cancelled
-(`Operazione annullata.`, replying to nothing, names no one), and its text is not the one made [M:
-of the season's 60 stories, the oldest alone credited 2 to another player than the one whose
-confirmation came seconds before (one of another place, one behind a player's earlier confirmation
-they had asked again), and gave 6 a text their player had left]. An outcome nothing waits for, or
-whose confirmation replies to a message never heard, is published all the same, of no player
-(`player` none), with whatever its confirmation said. Each generator used is one of its kind
-consumed (`un generatore di oggetti`, `… di storie`, `… di guardiani`, `… di stagioni`,
-`… di utilizzi`, `… di equipaggiabili`, `… di blueprint`, `… di ricette`). **A restart** loses
-nothing: the parser keeps in its store the confirmations and the previews waiting for their outcome
-(`waiting`), each with its own 15 minutes; and the messages an answer of the bot's may still be to
-(`flow-said`: each `/genera…` of the last 30 minutes, and every message of a player whose flow is
-open or confirmed), so that a prompt, a picker or a confirmation heard after the restart is still
-its player's.
+confirmation it answers (`src/generators.ts`), one sent before it: by the name it repeats (an
+equipment's or a blueprint's by the name it starts with), or, for a story or an item made usable,
+which name nothing, by its words first: a story's of the place its outcome names (the code both
+name), `Script installato …` a script's, `Oggetto reso usabile …` anything else's; of several, the
+one whose button was pressed within the 10 seconds before (the bot edits the confirmation's buttons
+away, then tells the outcome, within a second [M: live]), else the oldest waiting in its chat. One
+of other words is taken only when no other waits, with a warning in the log. A confirmation waits 15
+minutes. A player's new confirmation of a story or a use in the same chat replaces their earlier
+one: the earlier was left or cancelled (`Operazione annullata.`, replying to nothing, names no one),
+and its text is not the one made [M: of the season's 60 stories, the oldest alone credited 2 to
+another player than the one whose confirmation came seconds before (one of another place, one behind
+a player's earlier confirmation they had asked again), and gave 6 a text their player had left]. An
+outcome nothing waits for, or whose confirmation replies to a message never heard, is published all
+the same, of no player (`player` none), with whatever its confirmation said.
+
+**Telegram delivers messages out of order** [M: about one in ninety over 16 hours, a bot's answer
+before the message it answers among them, by 1 or 2 ids and 159 ms at most]: within a chat the
+parser goes by the messages' ids, across chats by their times, never by the order heard
+(`src/order.ts`). An outcome whose confirmation, player or content is not heard yet is held up to 2
+seconds for them, then published with what is known; a recipe's outcome waits so for its preview
+(§5.14); an outcome read from history (`playback`) is not held. A step of a flow sent before the
+flow's last one moves nothing back, and one replying to a message not heard is no one's, in the
+group, until that message is.
+
+Each generator used is one of its kind consumed (`un generatore di oggetti`, `… di storie`,
+`… di guardiani`, `… di stagioni`, `… di utilizzi`, `… di equipaggiabili`, `… di blueprint`,
+`… di ricette`). **A restart** loses nothing: the parser keeps in its store the confirmations and
+the previews waiting for their outcome (`waiting`), each with its own 15 minutes; and the messages
+an answer of the bot's may still be to (`flow-said`: each `/genera…` of the last 30 minutes, and
+every message of a player whose flow is open or confirmed, with what it carries and the bot's
+answers for a `/generautilizzo`), so that a prompt, a picker or a confirmation heard after the
+restart is still its player's, and a content sent before it still known.
 
 **`/usa <item>`** uses an item. Of the game's own, only two are consumed [M]: the neutrality ticket
 (§5.9) and the moving box, `uno scatolone da trasloco 📦`, whose answer names its player and what it
@@ -832,18 +846,40 @@ a new story (`Stai per generare una nuova storia …`) and one added to a place'
 quotes kept. An item made usable is named by its confirmation (`name`), its outcome naming none. An
 item made usable's carries `what`, what it holds as its confirmation names it, in the bot's words
 (`il messaggio`, `l'audio`, `lo script`, `la GIF`, `l'immagine`; none if it names none), and
-`content`, its player's message the bot took as its content: the latest they sent while their flow
-waited for input (`src/flows.ts`), from any chat,
-`{ chat, message, media, kind, text, file, url, output?, unsure? }`: `media` the picture it carries
-(`photo`, `animation` a GIF, `file` a picture sent as a file; none for anything else); `kind` what
-it is (`text`, one of the pictures', `audio`, `voice`, `video`, `sticker`, `script` for a `.ts`
-file, whatever media type Telegram gives it, or `other`); `text` its words, whole: a text's, or a
-file's or a picture's caption; `file` its file's name, media type and size (its bytes are the
-state's to fetch, §6.9); `url` the page its link's preview is of; `output`, a script's, the bot's
-message of its trial run (`Script compilato con successo! …`), whole; and `unsure` where the
-confirmation names another kind than this message (`l'audio`, the latest heard being a text): the
-one the bot took was likely not heard. None if none was heard. **`loregame.used`** carries each box
-opened: `player`, `owner`, `item` and `found` (each `item`, `rarity`, `tags`, `level`).
+`content`, its player's message the bot took as its content (below),
+`{ chat, message, media, kind, text, file, url, output?, outputs?, unsure?, others? }`: `media` the
+picture it carries (`photo`, `animation` a GIF, `file` a picture sent as a file; none for anything
+else); `kind` what it is (`text`, one of the pictures', `audio`, `voice`, `video`, `sticker`,
+`script` for a `.ts` file, whatever media type Telegram gives it, or `other`); `text` its words,
+whole: a text's, or a file's or a picture's caption; `file` its file's name, media type and size
+(its bytes are the state's to fetch, §6.9); `url` the page its link's preview is of; `output`, a
+script's, the bot's message of its trial run (`Script compilato con successo! …`), whole, and
+`outputs`, those of its other runs, each with its `message`. None if none was heard.
+**`loregame.used`** carries each box opened: `player`, `owner`, `item` and `found` (each `item`,
+`rarity`, `tags`, `level`).
+
+**What an item made usable holds** is told by the messages of its flow, by their ids
+(`src/utility-content.ts`):
+
+- **The content is the message its player sent**, from any chat, **between the bot's last request
+  for it** (`Manda un messaggio, una foto …`, or a refusal that asks again,
+  `Errore durante la compilazione …`) **and the confirmation**, of the kind the confirmation names:
+  `il messaggio` a text, `l'audio` an audio or a voice note, `lo script` a `.ts` file, `la GIF` a
+  GIF or a video, `l'immagine` a photo or a picture sent as a file. The item's name, typed before
+  the request, is never it; where the request was not heard, the first text after the request for
+  the name is the name.
+- **Of several that fit, the first after the request** is taken, as the bot takes one and asks for
+  no more [?], `unsure`, the rest in `others`.
+- **None that fits** leaves the content not known: the latest message of another kind, if any, is
+  told as `content`, `unsure`, and `sought` says where the right one is to be looked for: `chat`,
+  the ids `after` the request and `before` the confirmation, those of them heard, which are `not`
+  it, and the trial runs heard (§6.9).
+- **A trial run replying to the player's command is theirs.** The bot may tell a second one replying
+  to nothing [M: live, 4 seconds after the first, the same script's]: it is of the flow of its chat
+  that has a script; with several, each has it, `unsure`.
+- **A message heard after the outcome was published**, within 5 minutes, that tells any of it
+  otherwise is published as **`loregame.content`**: `chat`, `player`, `owner`, `kind`, `name`,
+  `what`, `answer`, and `content` and `sought` as they are now, in place of the first.
 
 **A `/usa` answered with a picture**: an item made usable that holds a picture answers the player's
 `/usa[@LoreGameBot] <text>` with a photo and no caption, in reply to the command, in the group as in
@@ -935,7 +971,7 @@ accent.
 | utility            | retry        | `Manda il file dello script in formato .ts!`, `… in formato .ts o un file audio!` (older)                                                                                                                                                               | message          |                                                                                                     |
 | utility            | retry        | `Errore durante la compilazione dello script, riprova: <error>`, `Il file supera la dimensione massima [di caricamento ]di <n>MB! Riprova.`                                                                                                             | command          |                                                                                                     |
 | utility            | progress     | `Elaborazione del file in corso...`                                                                                                                                                                                                                     | command          |                                                                                                     |
-| utility            | progress     | `Script compilato con successo! Di seguito il risultato di esecuzione: <output>`                                                                                                                                                                        | nothing          |                                                                                                     |
+| utility            | progress     | `Script compilato con successo! Di seguito il risultato di esecuzione: <output>`                                                                                                                                                                        | command, nothing |                                                                                                     |
 | utility            | confirmation | `Stai per rendere usabile l'oggetto <item>. Questa operazione non può essere annullata e <what> non potrà più essere modificat<o/a>. Sei sicuro?`, `<what>` what was sent: `il messaggio`, `l'audio`, `lo script`, `la GIF`, `l'immagine`               | command          | `[A·C]`                                                                                             |
 | utility            | outcome      | `Oggetto reso usabile con successo!`, `Script installato con successo!`                                                                                                                                                                                 | nothing          |                                                                                                     |
 | equipment          | prompt       | `Inserisci il nome dell'equipaggiamento.`                                                                                                                                                                                                               | command          |                                                                                                     |
@@ -995,7 +1031,8 @@ account reads, by time:
   fits; else the one who wrote, reopened); a picker to the player whose `/genera…` of its flow waits
   there, else to the flow at its picker there; a cancel to the flow open or confirmed there; an
   outcome or a refusal after the button to the flow confirmed there, two told apart by the name
-  their confirmation gave; each within 30 minutes of the flow's last step. **One that several flows
+  their confirmation gave, or by the words of an item made usable's; a script's trial run to the
+  flow that has a script; each within 30 minutes of the flow's last step. **One that several flows
   could continue is ambiguous**: none is chosen, and the Flows check counts it (`tools/lore-check`).
 - **`loregame.flow`** is published for any player, only when their flow opens or closes, never at
   each step, as the bans are: `chat` (the bot's message's), `player`, `owner`, `open`, `flow`
@@ -1063,12 +1100,12 @@ Scrivi /ricetta <nome ricetta> per vedere quali oggetti ti mancano per una certa
   5·n·(n+1) for n ingredients [M]). Its **ending**:
   `La tua idea si materializza... hai creato la ricetta <name>! Hai consumato <c>₭.`, or
   `Devi avere almeno <c> ₭!`, a cancellation, or nothing (its buttons expired). The parser keeps
-  each chat's previews, the last version of each, and at an ending of the same name and cost within
-  15 minutes publishes `loregame.generated` of kind `recipe` (`name`, `code` its level, `text` its
-  description, `gained` the product, `used` the ingredients, `cost`, `confirmation` the preview's
-  message id), by the preview's `@<p>`: never by whoever answered the prompts, which in the group
-  the bot sometimes took from another player. A recipe made later recites its description exactly
-  (§6.6).
+  each chat's previews, the last version of each, and at an ending of the same name and cost, sent
+  after it (by their ids: a preview may be edited in its ending's second) within 15 minutes,
+  publishes `loregame.generated` of kind `recipe` (`name`, `code` its level, `text` its description,
+  `gained` the product, `used` the ingredients, `cost`, `confirmation` the preview's message id), by
+  the preview's `@<p>`: never by whoever answered the prompts, which in the group the bot sometimes
+  took from another player. A recipe made later recites its description exactly (§6.6).
 
 **`/generaricetta`'s steps**, as §5.13 reads every flow's (its flow rules there; the shared refusals
 and the cancel too):
@@ -1830,9 +1867,9 @@ who made it.
   and `gives`, the item it makes, which a consumer credits to the recipe's author when no creation
   of that item accounts for it; the game's secret until the recipe is made (§6).
 - **A guardian's** `place` is the code of the place it was made at, where its player surely stood;
-  none if not known. **An item made usable's** `what` and `content` are what it holds (§5.13), and
-  `saved` what became of its bytes (§6.9). **A story's** `media` is its picture (§6.2), `unknown`
-  until fetched; absent without one.
+  none if not known. **An item made usable's** `what` and `content` are what it holds (§5.13),
+  `saved` what became of its bytes, and `sought` where a content not known is looked for (§6.9). **A
+  story's** `media` is its picture (§6.2), `unknown` until fetched; absent without one.
 - **The migration to 0.85.0** leaves a mark in the node's store (`creations-backfill`): the next
   start reads the event log once and fills in what the state lacks of the creations in it
   (`src/backfill.ts`): a recipe's level, ingredients and `gives`; the level range of equipment a
@@ -1844,6 +1881,16 @@ who made it.
   (`unknown`), so that the start asks for it, and leaves the same mark: the next start fills in,
   from the log, the message that held what each item made usable holds, where not known, and asks
   for its bytes (§6.9).
+- **The migration to 0.86.1** marks each content that is not what its confirmation names, by its
+  kind or because its message was found to hold no file, as not sure, and to be looked for (§6.9):
+  the next start does.
+- **Corrected as the messages tell it:** a creation kept with another's outcome, or another content,
+  is put right by a seed's `corrections` (tools/creations-seed/README.md), each the id it is kept by
+  (`was`), its kind and name, its outcome's `chat`, `message` and `at`, and its `content`. They are
+  made together, so that two creations may take each other's outcome; one that names no creation
+  kept so, or an outcome another creation has, is left out and logged. What they change is written
+  to the node's own log as a dated fact (`loregame-state.corrected`), so that a rebuild makes them
+  again. A creation's id is its outcome's message, so it changes with it.
 - **Reads:** `state.creations({ player?, kind?, name?, text?, since? })`, the earliest first, by a
   player (a username in any case, or an id); `state.creation({ id? | kind + name | kind + text })`,
   one. **`loregame-state.created`** announces each new one, from live news alone.
@@ -1921,8 +1968,9 @@ reaches the past too.
 - **Nothing is announced** of the rebuild but one `loregame-state.changed`, the catch-up's: history,
   not news (MegaBotTron1999's D83).
 - **The node's own facts** in its log, the forwarded creations (an item's, §6,
-  `loregame-state.forwarded`; a guardian's, §6.7, `loregame-state.guardianForwarded`), are read with
-  the log's events, each at its place in it: a rebuild keeps them as the live state did.
+  `loregame-state.forwarded`; a guardian's, §6.7, `loregame-state.guardianForwarded`), and the
+  creations corrected (§6.4, `loregame-state.corrected`), are read with the log's events, each at
+  its place in it: a rebuild keeps them as the live state did.
 - **The same exports give the same state:** a rebuild is a function of the history, the log and the
   amendments. A history that does not fit (another format) is left in the store, logged, and the
   state is as it was. To undo one, put `state-before-history` back as `state` with the instance
@@ -2100,8 +2148,9 @@ picture rather than one drawn for it.
   **The latest version** is kept: an edit of the answer is fetched again and replaces the picture of
   the same message.
 - **From its creation** (`loregame.generated` of kind `utility`, §5.13): its `content`, the player's
-  message the flow took, the image they sent with `l'immagine`. The account sees only the group and
-  its own private chat with the bot, so only the creations made there.
+  message the bot took, the image they sent with `l'immagine`, heard, or found by a search and sure
+  (§6.9): one not sure is never shown as the item's. The account sees only the group and its own
+  private chat with the bot, so only the creations made there.
 - **Which media:** a photo is fetched through `photo` and kept as the places' are (§6.2: `image`; a
   failure `unknown`, tried again, bounded; a message found to hold no photo `other`, the owner
   told). **A link preview's picture** (§5.13: a `/usa` answered with a text whose hidden link
@@ -2183,6 +2232,19 @@ for any other kind, `saved`: `{ state, id, mime?, size?, name?, why? }`.
   (`Not kept yet: what <item> holds (message <id>): <why>`, `Not kept: …` when for good) of one over
   the space, gone, or refused, once for each reason, and of one still failing after the last retry;
   every failure is in the log. The space is the owner's to give (the node's `filesMaxMb`).
+- **A content not known is looked for** (`sought`, §5.13): one never heard, one of another kind than
+  its confirmation names, or one whose message turns out, once fetched, to be so or to hold no file
+  (then after that message, up to the outcome). At its creation and at each start, each message id
+  of its flow not heard is asked of `file`, and of `photo` for an image, one at a time, and those of
+  the kind named are kept: the last is the content, the bot having asked again after an earlier one,
+  `via` `search`, the others in its `others`, each with its bytes' id (`kept`), one of another kind
+  first taken for it too. **It stays `unsure` in a group**, since the account tells no file's
+  sender, and is sure in the owner's own chat with the bot, if alone; the words of its caption are
+  not known. `sought.state` is `wanted` while still to look for, `why` what failed (tried again as a
+  fetch is, or, for a message the account could not read, at the next start), and `none` once no
+  message holds it, which the owner is told (`Not found: what <item> holds (<what>): <why>`). A text
+  is not looked for (`none`): its words are only heard, or read from an export. A sure telling, a
+  seed's or a message heard late, replaces one found or not sure.
 - **The past ones** are asked for too: the migration to 0.86.0 fills the messages in from the event
   log (§6.4), and a seed of the exports (tools/creations-seed) those from before it. An export tells
   the words of a text, which the account's actions do not: a text whose words neither the log nor an

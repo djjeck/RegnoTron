@@ -187,7 +187,7 @@ describe('a player’s generator flow (#27)', () => {
     expect(c.watch.flowOf()).toMatchObject({ open: true });
   });
 
-  it('tells a refusal several could be of, each named; a script’s run with its content', () => {
+  it('tells a refusal several could be of, each named', () => {
     const c = chat();
     for (const p of ['bob', 'carol']) {
       const cmd = c.player(p, '/generaoggetto');
@@ -201,12 +201,6 @@ describe('a player’s generator flow (#27)', () => {
       ],
       refused: { reason: 'exists', text: "L'oggetto esiste già!" },
     });
-    const usable = c.player('dave', '/generautilizzo');
-    c.bot("Inserisci il nome dell'oggetto che vuoi rendere usabile.", GROUP, usable);
-    c.player('dave', 'eccolo');
-    const run = 'Script compilato con successo! Di seguito il risultato di esecuzione: ok';
-    c.bot(run, GROUP);
-    expect(c.watch.flowOf('dave')?.input).toMatchObject({ text: 'eccolo', output: run });
   });
 
   it('gives a message replying to nothing in the group to the flow it can continue, or counts it ambiguous', () => {
@@ -293,7 +287,6 @@ describe('a player’s generator flow (#27)', () => {
     ).toMatchObject({
       of: { player: 'bob', how: 'order' },
     });
-    expect(c.watch.flowOf('bob')?.input).toBeUndefined();
     // A reply no step to their text: unread input, told whole, the flow kept.
     const text = c.player('bob', 'eccolo');
     expect(c.bot('Un messaggio qualunque', GROUP, text)).toMatchObject({
@@ -451,113 +444,119 @@ describe('a refusal in a flow', () => {
   });
 });
 
-describe('an item made usable’s content (#33)', () => {
+describe('messages heard out of order', () => {
   const ASK_NAME = "Inserisci il nome dell'oggetto che vuoi rendere usabile.";
   const ASK_CONTENT =
     'Manda un messaggio, una foto, un file audio o dello script TypeScript. Verrà fatta una prova di esecuzione senza argomenti solo per gli script.';
-  const CONFIRMED =
-    "Stai per rendere usabile l'oggetto una pigna. Questa operazione non può essere annullata e l'immagine non potrà più essere modificata. Sei sicuro?";
-  let t = T0;
-  const at = () => (t += 1000);
-
-  it('is the player’s latest message while the flow waited for input, given at its confirmation', () => {
-    const w = new FlowWatch('LoreGameBot');
-    const bob = { chat: GROUP, senderUsername: 'bob' };
-    const bot = { chat: GROUP, senderUsername: 'LoreGameBot' };
-    w.hear({ ...bob, id: '1', time: at(), text: '/generautilizzo' }, 'alice');
-    w.hear({ ...bot, id: '2', time: at(), text: ASK_NAME, replyTo: '1' }, 'alice');
-    expect(w.hear({ ...bob, id: '3', time: at(), text: 'una pigna' }, 'alice')).toEqual({
-      changed: true,
-    });
-    w.hear({ ...bot, id: '4', time: at(), text: ASK_CONTENT, replyTo: '1' }, 'alice');
-    // Its content, a photo; another player's message is not theirs.
-    w.hear({ ...bob, id: '5', time: at(), text: '', media: { kind: 'photo' } }, 'alice');
-    expect(
-      w.hear({ chat: GROUP, senderUsername: 'carol', id: '6', time: at(), text: 'ciao' }, 'alice')
-    ).toEqual({});
-    const photo = { chat: GROUP, message: '5', media: 'photo', kind: 'photo', text: null };
-    expect(w.flowOf('bob')?.input).toEqual({ ...photo, file: null, url: null });
-    expect(
-      w.hear({ ...bot, id: '7', time: at(), text: CONFIRMED, replyTo: '1' }, 'alice')
-    ).toMatchObject({
-      of: { player: 'bob', flow: 'utility' },
-      input: { chat: GROUP, message: '5', media: 'photo' },
-    });
-    // After the confirmation, no input; a new flow starts with none.
-    expect(w.hear({ ...bob, id: '8', time: at(), text: 'altro' }, 'alice')).toEqual({});
-    w.hear({ ...bob, id: '9', time: at(), text: '/generautilizzo' }, 'alice');
-    w.hear({ ...bot, id: '10', time: at(), text: ASK_NAME, replyTo: '9' }, 'alice');
-    expect(w.flowOf('bob')).not.toHaveProperty('input');
-    const confirmed = w.hear(
-      { ...bot, id: '11', time: at(), text: CONFIRMED, replyTo: '9' },
-      'alice'
-    );
-    expect(confirmed).not.toHaveProperty('input');
+  const RUN = 'Script compilato con successo! Di seguito il risultato di esecuzione: ok';
+  const USABLE = (what: string) =>
+    `Stai per rendere usabile l'oggetto una pigna. Questa operazione non può essere annullata e ${what} non potrà più essere modificato. Sei sicuro?`;
+  const bot = (id: string, text: string, replyTo?: string) => ({
+    chat: GROUP,
+    senderUsername: 'LoreGameBot',
+    id,
+    time: T0,
+    text,
+    ...(replyTo === undefined ? {} : { replyTo }),
+  });
+  const player = (senderUsername: string, id: string, text: string) => ({
+    chat: GROUP,
+    senderUsername,
+    id,
+    time: T0,
+    text,
   });
 
-  it('is the owner’s from any chat; another flow’s input is none', () => {
+  it('gives a step replying to a message not heard to no one, until it is heard', () => {
     const w = new FlowWatch('LoreGameBot');
-    const owner = { senderUsername: 'alice', own: true };
-    w.hear({ chat: DM, ...owner, id: '1', time: at(), text: '/generautilizzo' }, 'alice');
-    w.hear(
-      {
-        chat: DM,
-        senderUsername: 'LoreGameBot',
-        id: '2',
-        time: at(),
-        text: ASK_CONTENT,
-        replyTo: '1',
-      },
-      'alice'
-    );
-    w.hear(
-      {
-        chat: GROUP,
-        ...owner,
-        id: '3',
-        time: at(),
-        text: '',
-        media: { kind: 'file' },
-        document: { name: 'pigna.png', mime: 'image/png', size: 12 },
-      },
-      'alice'
-    );
-    expect(w.flowOf()?.input).toEqual({
-      chat: GROUP,
-      message: '3',
-      media: 'file',
-      kind: 'file',
-      text: null,
-      file: { name: 'pigna.png', mime: 'image/png', size: 12 },
-      url: null,
+    w.hear(player('carol', '1', '/generaoggetto'), 'alice');
+    w.hear(bot('2', PROMPT, '1'), 'alice');
+    // The answer to bob's command, before it: not carol's, whose flow is open there.
+    const early = bot('4', PROMPT, '3');
+    expect(w.hear(early, 'alice')).toEqual({ step: expect.anything() });
+    expect(w.flowOf('bob')).toBeUndefined();
+    expect(w.hear(player('bob', '3', '/generaoggetto'), 'alice')).toEqual({});
+    expect(w.takeLate()).toMatchObject([
+      { m: early, heard: { of: { player: 'bob' }, news: { open: true, player: 'bob' } } },
+    ]);
+    expect(w.takeLate()).toEqual([]);
+    // The owner's, told by a shell player after its answer.
+    w.hear(bot('6', PROMPT, '5'), 'alice');
+    w.sent({ chat: GROUP, id: '5', command: '/generaoggetto', t: T0 }, 'alice');
+    expect(w.takeLate()).toMatchObject([{ heard: { of: { player: 'alice', owner: true } } }]);
+  });
+
+  it('moves nothing back on a step sent before the flow’s last one', () => {
+    const w = new FlowWatch('LoreGameBot');
+    w.hear(player('bob', '1', '/generaoggetto'), 'alice');
+    w.hear(bot('4', CONFIRM('una pigna'), '1'), 'alice');
+    const late = w.hear(bot('2', PROMPT, '1'), 'alice');
+    expect(late).toMatchObject({ of: { player: 'bob', flow: 'item' } });
+    expect(late).not.toHaveProperty('news');
+    expect(w.flowOf('bob')).toMatchObject({ open: false, step: 'confirmation' });
+  });
+
+  it('gives a trial run replying to nothing to the one whose script it is, moving no other', () => {
+    const w = new FlowWatch('LoreGameBot');
+    for (const [who, id] of [
+      ['bob', '1'],
+      ['carol', '3'],
+    ] as const) {
+      w.hear(player(who, id, '/generautilizzo'), 'alice');
+      w.hear(bot(String(Number(id) + 1), ASK_CONTENT, id), 'alice');
+    }
+    const document = { name: 'pigna.ts', mime: 'video/mp2t', size: 3 };
+    w.hear({ ...player('carol', '5', ''), media: { kind: 'file' }, document }, 'alice');
+    expect(w.hear(bot('6', RUN), 'alice')).toMatchObject({ of: { player: 'carol' } });
+    expect(w.waitsForInput('bob')).toBe(true);
+    // Once more after her confirmation: hers still, opening nothing.
+    w.hear(bot('7', USABLE('lo script'), '3'), 'alice');
+    const again = w.hear(bot('8', RUN), 'alice');
+    expect(again).toMatchObject({ of: { player: 'carol' } });
+    expect(again).not.toHaveProperty('news');
+    expect(w.waitsForInput('bob')).toBe(true);
+    // Two outcomes of two confirmed there, told apart by their words.
+    w.hear(bot('9', USABLE('il messaggio'), '1'), 'alice');
+    expect(w.hear(bot('10', 'Oggetto reso usabile con successo!'), 'alice')).toMatchObject({
+      of: { player: 'bob', how: 'name' },
     });
-    w.hear(
-      { chat: DM, ...owner, id: '4', time: at(), text: '', media: { kind: 'audio' } },
-      'alice'
+  });
+
+  it('keeps what a flow’s player sent across a restart, a store of 0.86.0’s input too', () => {
+    const w = new FlowWatch('LoreGameBot');
+    w.hear(player('bob', '1', '/generautilizzo'), 'alice');
+    w.hear(bot('2', ASK_NAME, '1'), 'alice');
+    w.hear(bot('4', ASK_CONTENT, '1'), 'alice');
+    w.hear(player('bob', '5', 'Ciao a chi mi usa.'), 'alice');
+    w.hear(player('carol', '6', 'buongiorno'), 'alice');
+    const said = w.keptSaid(T0);
+    expect(said).toMatchObject([
+      { id: '1', kind: 'utility' },
+      { id: '5', content: { text: 'Ciao a chi mi usa.' } },
+    ]);
+    const back = new FlowWatch('LoreGameBot', w.kept());
+    back.recall(said, w.keptSteps(said, T0));
+    back.hear(bot('7', USABLE('il messaggio'), '1'), 'alice');
+    expect(back.holding(GROUP, '7')).toMatchObject({
+      content: { message: '5', text: 'Ciao a chi mi usa.' },
+      sought: null,
+    });
+    expect(back.holding(GROUP, '7')?.content).not.toHaveProperty('unsure');
+    expect(back.holding(GROUP, '8')).toBeUndefined();
+    // As 0.86.0 kept it: the flow with its input, the messages without what they carried.
+    const input = { chat: GROUP, message: '5', media: null, kind: 'text' as const, text: 'Ciao.' };
+    const older = new FlowWatch(
+      'LoreGameBot',
+      w.kept().map((f) => ({ ...f, input }))
     );
-    expect(w.flowOf()?.input).toMatchObject({ chat: DM, message: '4', media: null, kind: 'audio' });
-    // An item's flow keeps no input.
-    w.hear({ chat: DM, ...owner, id: '5', time: at(), text: '/generaoggetto' }, 'alice');
-    w.hear(
-      { chat: DM, senderUsername: 'LoreGameBot', id: '6', time: at(), text: PROMPT, replyTo: '5' },
-      'alice'
-    );
-    expect(w.hear({ chat: DM, ...owner, id: '7', time: at(), text: 'una pigna' }, 'alice')).toEqual(
-      {}
-    );
-    expect(
-      w.hear(
-        {
-          chat: DM,
-          senderUsername: 'LoreGameBot',
-          id: '8',
-          time: at(),
-          text: CONFIRM('una pigna'),
-          replyTo: '5',
-        },
-        'alice'
-      )
-    ).not.toHaveProperty('input');
+    older.recall(said.map(({ content: _, ...s }) => s));
+    expect(older.kept()[0]).not.toHaveProperty('input');
+    older.hear(bot('6', ASK_CONTENT, '1'), 'alice');
+    older.hear(player('bob', '7', 'Ciao davvero.'), 'alice');
+    older.hear(bot('8', USABLE('il messaggio'), '1'), 'alice');
+    expect(older.holding(GROUP, '8')).toMatchObject({ content: { text: 'Ciao davvero.' } });
+    expect(w.whoseIs(GROUP, '5', 'alice')).toEqual({ player: 'bob', owner: false });
+    expect(w.whoseIs(GROUP, '99', 'alice')).toBeUndefined();
   });
 });
 

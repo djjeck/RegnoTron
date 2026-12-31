@@ -32,7 +32,7 @@ import { z } from 'zod';
 import { PICTURE_KINDS, type PictureKind, USE_MEDIA } from '#src/generators.ts';
 import { type MediaEntry, mediaEntrySchema, type Sight } from '#src/media.ts';
 import { isUsername, type PlayerRef, playerRefSchema, refOfKey } from '#src/player-ref.ts';
-import { GENERATED_EVENT, USE_PICTURE_EVENT } from '#src/plugins/loregame.ts';
+import { CONTENT_EVENT, GENERATED_EVENT, USE_PICTURE_EVENT } from '#src/plugins/loregame.ts';
 
 /** The tag an item usable carries, as the bot writes it (`[usabile]`). */
 export const USABLE_TAG = 'usabile';
@@ -295,7 +295,7 @@ export function itemAskOf(
       };
     }
     media = u.data.media;
-  } else if (e.type === GENERATED_EVENT) {
+  } else if (e.type === GENERATED_EVENT || e.type === CONTENT_EVENT) {
     const g = utilitySchema.safeParse(e);
     if (!g.success) return undefined;
     item = g.data.name;

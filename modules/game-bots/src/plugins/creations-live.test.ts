@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { HOLD_MS } from '#src/answer-watch.ts';
 import { mediaIdOf } from '#src/media.ts';
 import { bootState, GROUP, MIN, T0 } from '#test/state-run.ts';
 
@@ -42,6 +43,9 @@ const PREVIEW = [
   'Costo: 60₭',
 ].join('\n');
 const MADE = 'La tua idea si materializza... hai generato ';
+const ASK_NAME = "Inserisci il nome dell'oggetto che vuoi rendere usabile.";
+const ASK_CONTENT =
+  'Manda un messaggio, una foto, un file audio o dello script TypeScript. Verrà fatta una prova di esecuzione senza argomenti solo per gli script.';
 const usable = (item: string, what = 'lo script'): string =>
   `Stai per rendere usabile l'oggetto ${item}. Questa operazione non può essere annullata e ${what} non potrà più essere modificato. Sei sicuro?`;
 const CREATED = 'La tua idea si materializza... hai creato la ricetta La zuppa! Hai consumato 60₭.';
@@ -80,6 +84,7 @@ describe('a creation a restart falls into', () => {
     await back.core.stop();
     const again = await bootState(d, { group: true, at: T0 + 7 * MIN });
     await again.group(BOT, CREATED);
+    again.clock.advance(HOLD_MS);
     expect(again.of('loregame.generated')).toMatchObject([{ name: 'La zuppa', player: null }]);
     await again.core.stop();
   });
@@ -95,6 +100,8 @@ describe('a creation a restart falls into', () => {
     await run.group(BOT, "Inserisci il nome dell'oggetto che vuoi rendere usabile.", {
       replyTo: dave,
     });
+    await run.group('dave', 'un ramo');
+    await run.group(BOT, ASK_CONTENT, { replyTo: dave });
     const content = await run.group('dave', 'Ciao a chi mi usa.');
     await run.core.stop();
     const back = await bootState(d, { group: true, at: T0 + 6 * MIN });
@@ -131,6 +138,9 @@ describe('a creation a restart falls into', () => {
     const story = await run.group(BOT, `${MADE}una nuova storia [B1]!`, { photo });
     const pigna = await run.group(BOT, `${MADE}una pigna [B1]!`);
     await run.group(BOT, CREATED);
+    // Each held a moment, for what may be heard late.
+    expect(run.of('loregame.generated')).toEqual([]);
+    run.clock.advance(HOLD_MS);
     await run.fetched();
     expect(run.read('creations')).toMatchObject([
       {
@@ -156,10 +166,74 @@ describe('a creation a restart falls into', () => {
     await run.core.stop();
     const back = await bootState(d, { group: true, at: T0 + 16 * MIN });
     await back.group(BOT, CREATED);
+    back.clock.advance(HOLD_MS);
     expect(back.of('loregame.generated')).toMatchObject([
       { kind: 'recipe', name: 'La zuppa', player: null, owner: false, cost: 60 },
     ]);
     await back.core.stop();
+  });
+});
+
+describe('a creation whose messages come out of order', () => {
+  /** Hears `messages` in the group, each `[id, sender, text, replyTo]`, at one time. */
+  const hear = async (run: Run, messages: [string, string, string, string?][]): Promise<void> => {
+    for (const [id, senderUsername, text, replyTo] of messages)
+      run.account.hear({
+        chat: GROUP,
+        id,
+        senderUsername,
+        text,
+        time: run.clock.now(),
+        ...(replyTo === undefined ? {} : { replyTo }),
+      });
+    await run.settle();
+  };
+  const PIGNA = "Stai per generare l'oggetto una pigna. Sei sicuro?";
+
+  it('waits a moment for its confirmation, its command or its preview', async () => {
+    const run = await bootState(path.join(dir, 'order'), { group: true });
+    // The outcome first; then the confirmation; the command last.
+    await hear(run, [
+      ['4', BOT, `${MADE}una pigna [B1]!`],
+      ['3', BOT, PIGNA, '1'],
+    ]);
+    expect(run.of('loregame.generated')).toEqual([]);
+    await hear(run, [['1', 'bob', '/generaoggetto']]);
+    expect(run.of('loregame.generated')).toMatchObject([
+      { name: 'una pigna', player: { username: 'bob' }, confirmation: '3', answer: '4' },
+    ]);
+    await hear(run, [
+      ['7', BOT, CREATED],
+      ['6', BOT, PREVIEW, '5'],
+    ]);
+    expect(run.of('loregame.generated')[1]).toMatchObject({
+      kind: 'recipe',
+      player: { username: 'bob' },
+      confirmation: '6',
+      used: INGREDIENTS,
+    });
+    run.clock.advance(HOLD_MS);
+    expect(run.of('loregame.generated')).toHaveLength(2);
+    await run.core.stop();
+  });
+
+  it('a recipe’s outcome told with its preview edited a second later is its', async () => {
+    const run = await bootState(path.join(dir, 'edited'), { group: true });
+    const asked = await run.group('bob', '/generaricetta');
+    const id = await run.group(BOT, PREVIEW, { replyTo: asked });
+    const time = run.clock.now();
+    run.clock.advance(1000);
+    await run.edit(id, PREVIEW, { replyTo: asked, time });
+    run.account.hear({
+      chat: GROUP,
+      id: String(Number(id) + 1),
+      senderUsername: BOT,
+      text: CREATED,
+      time,
+    });
+    await run.settle();
+    expect(run.of('loregame.generated')).toMatchObject([{ player: { username: 'bob' } }]);
+    await run.core.stop();
   });
 });
 
@@ -222,8 +296,6 @@ describe('a story’s picture', () => {
 });
 
 describe('what an item made usable holds', () => {
-  const ASK =
-    'Manda un messaggio, una foto, un file audio o dello script TypeScript. Verrà fatta una prova di esecuzione senza argomenti solo per gli script.';
   it('is kept: a message’s words, not sure to be it where the bot names another kind', async () => {
     const run = await bootState(path.join(dir, 'content'), { group: true });
     for (const [item, what] of [
@@ -231,7 +303,7 @@ describe('what an item made usable holds', () => {
       ['un ramo', "l'audio"],
     ]) {
       const asked = await run.group('bob', '/generautilizzo');
-      await run.group(BOT, ASK, { replyTo: asked });
+      await run.group(BOT, ASK_CONTENT, { replyTo: asked });
       await run.group('bob', 'Ciao a chi mi usa.');
       await run.group(
         BOT,
@@ -240,6 +312,7 @@ describe('what an item made usable holds', () => {
       );
       await run.group(BOT, 'Oggetto reso usabile con successo!');
       run.clock.advance(MIN);
+      await run.settle();
     }
     expect(run.read('creations', { kind: 'utility' })).toMatchObject([
       { name: 'una pigna', content: { kind: 'text', text: 'Ciao a chi mi usa.', file: null } },
@@ -266,14 +339,19 @@ describe('the bytes of what an item made usable holds', () => {
   /** Bob makes `item` usable with the message `m`: its message's id. */
   const makes = async (run: Run, item: string, m: File, text = ''): Promise<string> => {
     const asked = await run.group('bob', '/generautilizzo');
-    await run.group(BOT, "Inserisci il nome dell'oggetto che vuoi rendere usabile.", {
-      replyTo: asked,
-    });
+    await run.group(BOT, ASK_NAME, { replyTo: asked });
+    await run.group('bob', item);
+    await run.group(BOT, ASK_CONTENT, { replyTo: asked });
     const message = await run.group('bob', text, m);
     const kind = m.photo === undefined ? m.media?.kind : 'photo';
     const what = WHAT[kind ?? 'text'] ?? 'lo script';
     await run.group(BOT, usable(item, what), { replyTo: asked });
-    await run.group(BOT, 'Oggetto reso usabile con successo!');
+    await run.group(
+      BOT,
+      what === 'lo script'
+        ? 'Script installato con successo!'
+        : 'Oggetto reso usabile con successo!'
+    );
     await run.fetched();
     run.clock.advance(1000);
     return message;
@@ -481,7 +559,7 @@ describe('the migration to 0.86.0', () => {
     }
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const { version } = json(path.join(docs, '_meta.json'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: version - 1 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: version - 2 }));
     const data = Uint8Array.from([1, 2, 3]);
     const back = await bootState(d, {
       at: T0 + 60 * MIN,
@@ -569,7 +647,7 @@ describe('the migration to 0.85.0', () => {
     kept.state.recipes['La zuppa'].ingredients = [];
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const { version } = json(path.join(docs, '_meta.json'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: version - 2 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: version - 3 }));
     return { docs, kept };
   };
 

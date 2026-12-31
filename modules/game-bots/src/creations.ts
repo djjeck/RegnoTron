@@ -21,8 +21,26 @@
  * Creations and players are named by players, anything, `__proto__` included.
  */
 import { z } from 'zod';
-import { laterSaved, type Saved, savedAtFirst, savedSchema, withFile } from '#src/contents.ts';
-import { contentSchema, FLOW_KINDS, type UtilityContent } from '#src/generators.ts';
+import {
+  isSettled,
+  laterSaved,
+  type Saved,
+  savedAtFirst,
+  savedSchema,
+  type Seeking,
+  seekingAtFirst,
+  seekingSchema,
+  withFile,
+} from '#src/contents.ts';
+import {
+  contentSchema,
+  fitsWhat,
+  FLOW_KINDS,
+  isWords,
+  type Sought,
+  type TrialRuns,
+  type UtilityContent,
+} from '#src/generators.ts';
 import { type MediaEntry, mediaEntrySchema } from '#src/media.ts';
 import { isUsername, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 
@@ -85,6 +103,11 @@ export const creationSchema = z.object({
     .optional()
     .describe(
       "An item made usable: the bytes of what it holds, in the node's files; absent for a text, or while what it holds is not known"
+    ),
+  sought: seekingSchema
+    .optional()
+    .describe(
+      'An item made usable whose content was not heard, or is of another kind than its confirmation names: where it is looked for, and what of its trial runs was heard; absent once known'
     ),
   tags: z
     .array(z.string())
@@ -198,8 +221,24 @@ function mergedContent(
     text: was.text ?? told.text,
     file: was.file ?? told.file,
     url: was.url ?? told.url,
-    output: was.output ?? told.output,
+    ...runsOf(was, told),
   };
+}
+
+/** The trial runs `a` tells, else `b`'s, each field absent where neither tells it. */
+function runsOf(a: TrialRuns | undefined, b?: TrialRuns): TrialRuns {
+  const output = a?.output ?? b?.output;
+  const outputs = a?.outputs ?? b?.outputs;
+  return {
+    ...(output === undefined ? {} : { output }),
+    ...(outputs === undefined ? {} : { outputs }),
+  };
+}
+
+/** `c` without what became of its content, or where it was looked for. */
+function bare(c: Creation): Creation {
+  const { saved: _, sought: __, ...rest } = c;
+  return rest;
 }
 
 /** `all` with `c` kept: new, or merged into the one it is (its message, the earliest time, the author). */
@@ -230,6 +269,9 @@ export function withCreation(all: Creations, c: Creation): Creations {
   const saved = (same ? was.saved : undefined) ?? c.saved ?? savedAtFirst(content).saved;
   if (!same) delete merged.saved;
   if (saved !== undefined) merged.saved = saved;
+  const sought = isSettled(content) ? undefined : (was.sought ?? c.sought);
+  delete merged.sought;
+  if (sought !== undefined) merged.sought = sought;
   const tags = was.tags ?? c.tags;
   if (tags !== undefined) merged.tags = tags;
   const level = was.level ?? c.level;
@@ -264,20 +306,68 @@ export function withCreationMedia(all: Creations, id: string, entry: MediaEntry)
 }
 
 /**
- * `all` with what the item made usable of creation `id` holds, as the log or a seed tells it, where
- * not known, or not sure and now told surely: its file wanted. `all` itself if known, or `id` is no
- * such creation.
+ * `all` with what the item made usable of creation `id` holds, as the log, a seed or the state
+ * before a rebuild tells it, where not known, or not sure and now told surely, or of a kind never
+ * told and now told: its file wanted. `all` itself if known, or `id` is no such creation.
  */
 export function withContent(all: Creations, id: string, content: UtilityContent): Creations {
   const was = ownOf(all, id);
-  if (was?.kind !== 'utility' || (was.content != null && was.content.unsure !== true)) return all;
-  if (was.content != null && content.unsure === true) return all;
-  const { saved: _, ...rest } = was;
+  if (was?.kind !== 'utility') return all;
+  const known = was.content;
+  const better =
+    known == null ||
+    (known.unsure === true && content.unsure !== true) ||
+    (isSettled(content) && !isSettled(known)) ||
+    (known.kind === undefined && content.kind !== undefined);
+  if (!better) return all;
   return withKey<Creation>(all, id, {
-    ...rest,
+    ...bare(was),
     content: contentSchema.parse(content),
     ...savedAtFirst(content),
+    ...(isSettled(content) || was.sought === undefined ? {} : { sought: was.sought }),
   });
+}
+
+/**
+ * `all` with what creation `id`, the item `name` made usable, holds as the parser tells it anew, a
+ * message of its flow heard late: in place of what it told before, but for one found since. The
+ * bytes of the same message stay kept.
+ */
+export function withRetold(
+  all: Creations,
+  id: string,
+  name: string | null,
+  told: { content: UtilityContent | null; sought?: Sought | undefined }
+): Creations {
+  const was = ownOf(all, id);
+  if (was?.kind !== 'utility' || was.name !== name) return all;
+  const { content, sought } = told;
+  if (was.content?.via !== undefined && !isSettled(content)) return all;
+  const same = content !== null && was.content?.message === content.message;
+  return withKey<Creation>(all, id, {
+    ...bare(was),
+    content,
+    ...(same && was.saved !== undefined ? { saved: was.saved } : savedAtFirst(content)),
+    ...(sought === undefined ? {} : { sought: seekingAtFirst(sought, was.what) }),
+  });
+}
+
+/**
+ * `c` with its content not sure, and looked for, where it is of another kind than its confirmation
+ * names: told so, or its message found to hold no file. It is looked for after that message (the
+ * item's name, typed before it), up to its outcome.
+ */
+export function doubted(c: Creation): Creation {
+  const { content, what = null, saved, sought, chat, message } = c;
+  if (c.kind !== 'utility' || content == null || sought !== undefined) return c;
+  const empty = saved?.state === 'none' && what !== null && !isWords(what);
+  if (isSettled(content) && content.via !== undefined) return c;
+  if (content.others !== undefined || (fitsWhat(content.kind, what) && !empty)) return c;
+  const { output: _, outputs: __, ...held } = content;
+  const doubt: Creation = { ...c, content: { ...held, unsure: true } };
+  if (chat === null || message === null || content.chat !== chat) return doubt;
+  const window = { chat, after: content.message, before: message, not: [], ...runsOf(content) };
+  return { ...doubt, sought: seekingAtFirst(window, what) };
 }
 
 /** `all` with the bytes of what creation `id` holds as `saved` tells; `all` itself if it adds none. */
@@ -286,7 +376,123 @@ export function withSaved(all: Creations, id: string, saved: Saved): Creations {
   if (was?.content == null) return all;
   const now = laterSaved(was.saved, saved);
   if (JSON.stringify(now) === JSON.stringify(was.saved)) return all;
-  return withKey<Creation>(all, id, { ...was, content: withFile(was.content, now), saved: now });
+  return withKey<Creation>(
+    all,
+    id,
+    doubted({ ...was, content: withFile(was.content, now), saved: now })
+  );
+}
+
+/**
+ * `all` with the content of creation `id` found by a search, its bytes `saved`, with the trial runs
+ * heard; one of another kind it had, its bytes kept, stays among the others. `all` itself if it is
+ * not looked for.
+ */
+export function withFound(
+  all: Creations,
+  id: string,
+  content: UtilityContent,
+  saved: Saved
+): Creations {
+  const was = ownOf(all, id);
+  if (was?.sought === undefined) return all;
+  const had = was.saved?.state === 'kept' && was.content != null ? [was.content] : [];
+  const before = had
+    .filter((c) => c.message !== content.message)
+    .map(({ unsure: _, ...c }) => ({ ...c, kept: was.saved?.id ?? null }));
+  const others = [...before, ...(content.others ?? [])];
+  const found = {
+    ...content,
+    ...runsOf(was.sought),
+    ...(others.length === 0 ? {} : { others }),
+  };
+  return withKey<Creation>(all, id, { ...bare(was), content: found, saved });
+}
+
+/** `all` with the search for creation `id`'s content as it stands: over, or why not yet. */
+export function withSeeking(
+  all: Creations,
+  id: string,
+  now: Pick<Seeking, 'state' | 'why'>
+): Creations {
+  const was = ownOf(all, id);
+  if (was?.sought === undefined || was.sought.state === 'none') return all;
+  if (was.sought.state === now.state && was.sought.why === now.why) return all;
+  return withKey<Creation>(all, id, { ...was, sought: { ...was.sought, ...now } });
+}
+
+/** `all` with the bytes `kept` of `message`, one of those creation `id`'s content could be too. */
+export function withOtherKept(
+  all: Creations,
+  id: string,
+  message: string,
+  kept: string | null
+): Creations {
+  const was = ownOf(all, id);
+  const others = was?.content?.others;
+  if (was?.content == null || others?.some((o) => o.message === message) !== true) return all;
+  const next = others.map((o) => (o.message === message ? { ...o, kept } : o));
+  return withKey<Creation>(all, id, { ...was, content: { ...was.content, others: next } });
+}
+
+/**
+ * A creation told wrong, as the messages themselves tell it (tools/creations-seed): the one kept as
+ * `was`, of that kind and name, with the outcome it had and what it holds.
+ */
+export const correctionSchema = z.object({
+  was: z.string().describe('The id it is kept by'),
+  kind: z.enum(CREATION_KINDS),
+  name: z.string(),
+  chat: z.string().describe("Its outcome's chat"),
+  message: z.string().describe("Its outcome's message id"),
+  at: z.string().describe('When it was made: its outcome’s time'),
+  content: contentSchema.optional().describe('What it holds; absent to leave it'),
+});
+export type Correction = z.infer<typeof correctionSchema>;
+
+/**
+ * `all` with `corrections` made, together, so that two creations may take each other's outcome. One
+ * is left out if it is not kept as it says, or if another creation has its outcome; `all` itself
+ * if none changes anything.
+ */
+export function corrected(all: Creations, corrections: readonly Correction[]): Creations {
+  let named = corrections.filter((c) => {
+    const kept = ownOf(all, c.was);
+    return kept?.kind === c.kind && kept.name === c.name;
+  });
+  const idOf = (c: Correction): string => `${c.chat}/${c.message}`;
+  // Each to an outcome no other has, or will have: those left out keep theirs.
+  for (;;) {
+    const moved = new Set(named.map((c) => c.was));
+    const free = named.filter(
+      (c) =>
+        (!Object.hasOwn(all, idOf(c)) || moved.has(idOf(c))) &&
+        named.filter((x) => idOf(x) === idOf(c)).length === 1
+    );
+    if (free.length === named.length) break;
+    named = free;
+  }
+  if (named.length === 0) return all;
+  const moved = new Set(named.map((c) => c.was));
+  let next: Creations = Object.fromEntries(Object.entries(all).filter(([id]) => !moved.has(id)));
+  for (const c of named) {
+    const was = ownOf(all, c.was) as Creation;
+    const { chat, message, at, content } = c;
+    const same = content !== undefined && was.content?.message === content.message;
+    next = withKey<Creation>(next, idOf(c), {
+      ...(content === undefined ? was : bare(was)),
+      chat,
+      message,
+      at,
+      ...(content === undefined
+        ? {}
+        : {
+            content,
+            ...(same && was.saved !== undefined ? { saved: was.saved } : savedAtFirst(content)),
+          }),
+    });
+  }
+  return JSON.stringify(ordered(next)) === JSON.stringify(ordered(all)) ? all : next;
 }
 
 /** Which creation an amendment names: by its id, or its kind and name, or a story's text. */

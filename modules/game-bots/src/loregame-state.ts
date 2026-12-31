@@ -90,13 +90,16 @@ import {
   withSighting,
 } from '#src/bestiary.ts';
 import { type Companies, type Company, companyOf, idOf, paged, quoted } from '#src/companies.ts';
-import { savedAtFirst, savedSchema } from '#src/contents.ts';
+import { savedAtFirst, savedSchema, seekingAtFirst, seekingSchema } from '#src/contents.ts';
 import {
   amended,
+  corrected,
+  correctionSchema,
   type Creation,
   CREATION_KINDS,
   type Creations,
   creationSchema,
+  doubted,
   linkedAuthors,
   madeSince,
   ordered,
@@ -104,7 +107,11 @@ import {
   withContent,
   withCreation,
   withCreationMedia,
+  withFound,
+  withOtherKept,
+  withRetold,
   withSaved,
+  withSeeking,
 } from '#src/creations.ts';
 import {
   type Discoveries,
@@ -122,7 +129,7 @@ import {
   withItemsFound,
   withRecipeFound,
 } from '#src/discoveries.ts';
-import { contentSchema, FLOW_KINDS, GENERATORS } from '#src/generators.ts';
+import { contentSchema, FLOW_KINDS, GENERATORS, soughtSchema } from '#src/generators.ts';
 import { HEALTH_STATES } from '#src/health.ts';
 import {
   itemMediaOf,
@@ -165,6 +172,7 @@ import {
   BAN_EVENT,
   CASHOUT_EVENT,
   COMPANY_EVENT,
+  CONTENT_EVENT,
   EQUIPMENT_EVENT,
   FLOW_EVENT,
   FLOW_REFUSED_EVENT,
@@ -278,6 +286,16 @@ export const GUARDIAN_FORWARDED_EVENT = `${LOREGAME_PARSER}.guardianForwarded`;
 export const GUARDIAN_FORWARDED_RECORD = `${LOREGAME_STATE}.guardianForwarded`;
 
 /**
+ * Creations told wrong, as the messages tell them (`corrections` of a seed, src/creations.ts):
+ * written to the node's own log as `CORRECTED_RECORD` and handed to the reducer as this, live and
+ * from the log alike, so that a rebuild makes them again; never published.
+ */
+export const CORRECTED_EVENT = `${LOREGAME_PARSER}.corrected`;
+
+/** The dated fact of creations corrected in the node's own log, read back as `CORRECTED_EVENT`. */
+export const CORRECTED_RECORD = `${LOREGAME_STATE}.corrected`;
+
+/**
  * A username the state may keep alone, now known to be an id's (game-bots 0.67.0): `{ id,
  * username }`, from the people directory, handed to the reducer by the node, never published. It
  * swaps the username for the id wherever the state keeps it (`relink`). An exception to the player
@@ -346,6 +364,7 @@ export const CONSUMES: readonly string[] = [
   SHOP_EVENT,
   PURCHASE_EVENT,
   GENERATED_EVENT,
+  CONTENT_EVENT,
   USED_EVENT,
   // A /usa answered with a picture (#33): the state fetches it, its reducer keeps nothing of it.
   USE_PICTURE_EVENT,
@@ -362,6 +381,7 @@ export const CONSUMES: readonly string[] = [
   FLOW_REFUSED_EVENT,
   CREATED_FACTS_EVENT,
   SAVED_EVENT,
+  CORRECTED_EVENT,
 ];
 
 /**
@@ -2242,6 +2262,7 @@ export const creationEventSchema = z.looseObject({
   gained: z.object({ item: z.string() }).nullable().optional(),
   what: z.string().nullable().optional(),
   content: contentSchema.nullable().optional(),
+  sought: soughtSchema.optional(),
   tags: z.array(z.string()).optional(),
   level: levelSchema.optional(),
   media: z.string().nullable().optional(),
@@ -2259,6 +2280,15 @@ const seededSchema = creationSchema.pick({
   message: true,
   author: true,
 });
+/** What `loregame.content` tells of what an item made usable holds. */
+const retoldSchema = z.looseObject({
+  chat: z.string(),
+  answer: z.string(),
+  name: z.string().nullable(),
+  content: contentSchema.nullable(),
+  sought: soughtSchema.optional(),
+});
+const correctionsSchema = z.looseObject({ corrections: z.array(correctionSchema) });
 const creationsSeedEventSchema = z.looseObject({ creations: z.array(seededSchema) });
 const amendSchema = z.looseObject({
   id: z.string().optional(),
@@ -2308,12 +2338,10 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
     let all = state.creations;
     for (const c of r.data.creations)
       if (inSeason(state, c.at))
-        all = withCreation(all, {
-          ...c,
-          source: 'export',
-          history: [],
-          ...savedAtFirst(c.content),
-        });
+        all = withCreation(
+          all,
+          doubted({ ...c, source: 'export', history: [], ...savedAtFirst(c.content) })
+        );
     return keep(all);
   }
   if (e.type === AMEND_EVENT) {
@@ -2326,6 +2354,16 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
     const ref = { id, kind, name, text };
     const done = amended(state.creations, ref, author, asIso(e.t), reason, made);
     return done === undefined ? state : keep(done.creations);
+  }
+  if (e.type === CORRECTED_EVENT) {
+    const r = correctionsSchema.safeParse(e);
+    return r.success ? keep(corrected(state.creations, r.data.corrections)) : state;
+  }
+  if (e.type === CONTENT_EVENT) {
+    const r = retoldSchema.safeParse(e);
+    if (!r.success) return state;
+    const { chat, answer, name, content, sought } = r.data;
+    return keep(withRetold(state.creations, `${chat}/${answer}`, name, { content, sought }));
   }
   if (e.type !== GENERATED_EVENT) return state;
   const g = creationEventSchema.safeParse(e);
@@ -2357,6 +2395,9 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
           what: g.data.what ?? null,
           content: g.data.content ?? null,
           ...savedAtFirst(g.data.content),
+          ...(g.data.sought === undefined
+            ? {}
+            : { sought: seekingAtFirst(g.data.sought, g.data.what) }),
         }
       : {}),
     // An item's outcome may say more after its rarity.
@@ -2366,7 +2407,7 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
     ...(g.data.kind === 'guardian' ? { place: standingAt(state, e) } : {}),
     ...(source === undefined ? {} : { media: [{ id: null, kind: 'unknown' as const, source }] }),
   };
-  return keep(withCreation(state.creations, c));
+  return keep(withCreation(state.creations, doubted(c)));
 }
 
 /**
@@ -2708,20 +2749,33 @@ const savedEventSchema = z.looseObject({
   creation: z.string(),
   content: contentSchema.optional(),
   saved: savedSchema.optional(),
+  /** Its content is one found by a search. */
+  found: z.literal(true).optional(),
+  /** The search for its content, over, or why it is not yet. */
+  seeking: seekingSchema.pick({ state: true, why: true }).optional(),
+  /** The bytes of another message that could be its content. */
+  other: z.object({ message: z.string(), kept: z.string().nullable() }).optional(),
 });
 
 /**
  * What became of the bytes of a creation's content (`SAVED_EVENT`), and the content itself where the
- * state lacks it.
+ * state lacks it, or where a search found it; how that search stands.
  */
 function reduceSaved(state: LoreState, e: BusEvent): LoreState {
   if (e.type !== SAVED_EVENT) return state;
   const s = savedEventSchema.safeParse(e);
   if (!s.success) return state;
-  const { creation, content, saved } = s.data;
-  const known =
-    content === undefined ? state.creations : withContent(state.creations, creation, content);
-  const creations = saved === undefined ? known : withSaved(known, creation, saved);
+  const { creation, content, saved, found, seeking, other } = s.data;
+  let { creations } = state;
+  if (found === true && content !== undefined && saved !== undefined)
+    creations = withFound(creations, creation, content, saved);
+  else {
+    if (content !== undefined) creations = withContent(creations, creation, content);
+    if (saved !== undefined) creations = withSaved(creations, creation, saved);
+  }
+  if (seeking !== undefined) creations = withSeeking(creations, creation, seeking);
+  if (other !== undefined)
+    creations = withOtherKept(creations, creation, other.message, other.kept);
   return creations === state.creations ? state : { ...state, creations };
 }
 

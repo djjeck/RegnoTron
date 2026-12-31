@@ -104,6 +104,7 @@ describe('the loregame state', () => {
       'loregame.shop',
       'loregame.purchase',
       'loregame.generated',
+      'loregame.content',
       'loregame.used',
       'loregame.usePicture',
       'loregame.recipes',
@@ -117,6 +118,7 @@ describe('the loregame state', () => {
       'loregame.flowRefused',
       'loregame.createdFacts',
       'loregame.saved',
+      'loregame.corrected',
     ]);
   });
 

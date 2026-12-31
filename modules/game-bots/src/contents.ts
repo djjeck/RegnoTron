@@ -10,9 +10,18 @@
  * - **What is not kept says why** (`why`) and stays `wanted`, asked for again: a fetch that failed,
  *   or bytes the node's file space would not take. Two answers are final: its message found to hold
  *   nothing to fetch (`none`), and its message gone from the chat (`gone`).
+ * - **A content not heard, or of another kind than its confirmation names, is looked for**
+ *   (`sought`) among the messages of its flow, by their ids; one that is a text is not, the account
+ *   giving a message's file and never its words.
  */
 import { z } from 'zod';
-import { contentKindOf, type UtilityContent } from '#src/generators.ts';
+import {
+  contentKindOf,
+  isWords,
+  type Sought,
+  soughtSchema,
+  type UtilityContent,
+} from '#src/generators.ts';
 
 export const savedSchema = z.object({
   state: z
@@ -30,6 +39,26 @@ export const savedSchema = z.object({
   why: z.string().optional().describe('Why it is not kept'),
 });
 export type Saved = z.infer<typeof savedSchema>;
+
+/** Where a content is looked for, and whether it still is. */
+export const seekingSchema = soughtSchema.extend({
+  state: z
+    .enum(['wanted', 'none'])
+    .describe('Wanted, still to look for; none, looked for and not found, or a text'),
+  why: z.string().optional().describe('Why it is not found'),
+});
+export type Seeking = z.infer<typeof seekingSchema>;
+
+/** Why a text not heard is not looked for. */
+export const NO_WORDS = "a text's words are only heard, or read from an export";
+
+/** What looking for the content `what` names starts as. */
+export const seekingAtFirst = (s: Sought, what: string | null | undefined): Seeking =>
+  isWords(what) ? { ...s, state: 'none', why: NO_WORDS } : { ...s, state: 'wanted' };
+
+/** Whether `c` is known, as well as it may be: sure, found by a search, or one of several. */
+export const isSettled = (c: UtilityContent | null | undefined): boolean =>
+  c != null && (c.unsure !== true || c.via !== undefined || c.others !== undefined);
 
 /** Whether `c` holds something to fetch: anything but a text alone. */
 export const holdsFile = (c: UtilityContent | null | undefined): boolean =>

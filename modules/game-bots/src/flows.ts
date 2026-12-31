@@ -33,8 +33,11 @@
  * told with why and its amounts for the player it is of; with the coins their confirmation said the
  * creation costs, when it comes after it.
  *
- * A `/generautilizzo` flow keeps its input (#33): its player's latest message while it waits for
- * input, which the bot takes as the item's content; its confirmation gives it (`FlowHeard.input`).
+ * **Messages come out of order** (src/order.ts), a bot's before the player's it answers: a step
+ * sent before its flow's last one, by their ids, moves nothing back; and one replying to a message
+ * not heard, in a chat of many, is no one's until that message comes, when it is read again
+ * (`takeLate`). What an item made usable holds is worked out from the messages kept, at its outcome
+ * (`holding`, src/utility-content.ts), never followed step by step.
  *
  * The flood guard (`Stai calmo maschio...`) answers a command before reading it: it changes no flow.
  *
@@ -55,11 +58,21 @@ import {
   generatorStepOf,
   parseGenerated,
   parseGenerationAsked,
+  SCRIPT_WHAT,
+  utilityAskOf,
   type UtilityContent,
 } from '#src/generators.ts';
+import { compare, type Placed } from '#src/order.ts';
 import { isId } from '#src/player-ref.ts';
 import { parseRecipePreview } from '#src/recipes.ts';
 import { type Refusal, refusalOf } from '#src/refusals.ts';
+import {
+  type Holding,
+  holdingOf,
+  scriptsRun,
+  type Sent,
+  type UtilityStep,
+} from '#src/utility-content.ts';
 
 /** How long before a retry replying to nothing its player wrote in its chat: "just wrote" [M]. */
 export const JUST_WROTE_MS = 10_000;
@@ -67,6 +80,10 @@ export const JUST_WROTE_MS = 10_000;
 export const FLOW_ACTIVE_MS = 30 * 60_000;
 /** How many messages' senders a watch remembers, the oldest forgotten first. */
 const KEPT_SAID = 5000;
+/** How many of the bot's messages in `/generautilizzo` flows a watch remembers. */
+const KEPT_STEPS = 1000;
+/** How long a step replying to a message not heard waits for it, on the messages' times. */
+const LATE_MS = 10_000;
 /** How many players' flows a watch keeps, the closed ones longest unchanged dropped first. */
 const KEPT_FLOWS = 1000;
 /** The owner's key among the flows: their username may be unknown, or change. */
@@ -90,16 +107,18 @@ export interface Flow {
   /** When and in which chat its last step came. */
   at: number;
   where: string;
+  /** Its last step's message; absent if not known. */
+  message?: string;
   /** What its confirmation named, to tell two outcomes apart. */
   name: string | null;
+  /** An item made usable: what its confirmation says it holds, for the same. */
+  what?: string | null;
   /** The coins its confirmation said it costs, beside its generator. */
   cost?: number;
-  /**
-   * A `/generautilizzo` flow's input (#33): its player's latest message while it waited for input,
-   * the one the bot takes as the item's content at its last prompt; none before one.
-   */
-  input?: UtilityContent;
 }
+
+/** A flow as a store of 0.86.0 may keep it: a `/generautilizzo`'s latest message with it. */
+type KeptFlow = Flow & { input?: UtilityContent };
 
 /** A flow opened or closed: what the parser publishes as `loregame.flow`. */
 export interface FlowNews {
@@ -153,8 +172,12 @@ export interface FlowHeard {
   changed?: true;
   /** A refusal of a player's flow (`of`): why, and its amounts. */
   refused?: FlowRefused;
-  /** A `/generautilizzo` confirmation: its flow's input, the item's content (#33), if heard. */
-  input?: UtilityContent;
+}
+
+/** A message of the bot's read again, the message it replies to heard after it. */
+export interface LateStep {
+  m: Heard;
+  heard: FlowHeard;
 }
 
 /** A message a player sent: whose, when, and whether a command, which flow's. */
@@ -169,10 +192,17 @@ interface Said {
   chat: string;
   id: string;
   t: number;
+  /** When it was heard: a count. */
+  n: number;
+  /** What it carries; absent for a message kept without it. */
+  content?: UtilityContent | undefined;
 }
 
-/** A message a watch keeps across a restart (`FlowWatch.keptSaid`). */
-export interface KeptSaid extends Omit<Said, 'kind'> {
+/**
+ * A message a watch keeps across a restart (`FlowWatch.keptSaid`): what it carries too, of a player
+ * in a `/generautilizzo` flow.
+ */
+export interface KeptSaid extends Omit<Said, 'kind' | 'n'> {
   kind?: FlowKind | undefined;
   /** A `/genera…` the bot had not answered yet. */
   waits?: boolean;
@@ -221,6 +251,13 @@ export class FlowWatch {
   /** The `/genera…` commands the bot has not answered yet, newest last. */
   private pending: Said[] = [];
   private readonly flows: Map<string, Flow>;
+  /** The bot's messages in `/generautilizzo` flows, as heard. */
+  private steps: UtilityStep[] = [];
+  /** The bot's steps replying to a message not heard. */
+  private orphans: Heard[] = [];
+  private late: LateStep[] = [];
+  /** How many messages it heard. */
+  private n = 0;
   private readonly keyOf: (username: string, id: string | undefined) => string;
 
   /**
@@ -229,12 +266,28 @@ export class FlowWatch {
    */
   constructor(
     bot: string,
-    kept: readonly Flow[] = [],
+    kept: readonly KeptFlow[] = [],
     keyOf: (username: string, id: string | undefined) => string = (u, id) => id ?? u
   ) {
     this.bot = bot.toLowerCase();
-    this.flows = new Map(kept.map((f) => [f.owner ? OWNER : f.player, f]));
+    this.flows = new Map(
+      kept.map(({ input: _, ...f }) => [f.owner ? OWNER : f.player, f] as const)
+    );
     this.keyOf = keyOf;
+    for (const { input, ...f } of kept)
+      if (input !== undefined)
+        this.said.set(`${input.chat}\n${input.message}`, {
+          key: f.owner ? OWNER : f.player,
+          player: f.player,
+          owner: f.owner,
+          command: input.text?.trim().startsWith('/') === true,
+          kind: undefined,
+          chat: input.chat,
+          id: input.message,
+          t: f.at,
+          n: ++this.n,
+          content: input,
+        });
   }
 
   /** The usernames it keeps a player's flow by, alone (no id known yet); the owner's included. */
@@ -284,22 +337,88 @@ export class FlowWatch {
       const f = this.flows.get(s.key);
       return f !== undefined && f.step !== 'ended' && s.t >= f.since - FLOW_ACTIVE_MS;
     };
-    return [...this.said.values()]
-      .filter((s) => (s.kind !== undefined && t - s.t <= FLOW_ACTIVE_MS) || live(s))
-      .map(({ kind, ...s }) => ({
-        ...s,
-        ...(kind === undefined ? {} : { kind }),
-        ...(this.pending.some((p) => p.chat === s.chat && p.id === s.id) ? { waits: true } : {}),
-      }));
+    const all = [...this.said.values()].filter(
+      (s) => (s.kind !== undefined && t - s.t <= FLOW_ACTIVE_MS) || live(s)
+    );
+    const making = new Set(all.filter((s) => s.kind === 'utility').map((s) => s.key));
+    return all.map(({ kind, n: _, content, ...s }) => ({
+      ...s,
+      ...(kind === undefined ? {} : { kind }),
+      ...(content !== undefined && making.has(s.key) ? { content } : {}),
+      ...(this.pending.some((p) => p.chat === s.chat && p.id === s.id) ? { waits: true } : {}),
+    }));
   }
 
-  /** The messages kept at its last stop (`keptSaid`), remembered again. */
-  recall(kept: readonly KeptSaid[]): void {
+  /** The bot's messages to keep with them: those of the `/generautilizzo` flows of `said`. */
+  keptSteps(said: readonly KeptSaid[], t: number): UtilityStep[] {
+    const ids = new Set(said.map((s) => `${s.chat}\n${s.id}`));
+    return this.steps.filter(
+      (s) => t - s.t <= FLOW_ACTIVE_MS || (s.to !== null && ids.has(`${s.chat}\n${s.to}`))
+    );
+  }
+
+  /** The messages kept at its last stop (`keptSaid`, `keptSteps`), remembered again. */
+  recall(kept: readonly KeptSaid[], steps: readonly UtilityStep[] = []): void {
     for (const { waits, kind, ...s } of kept) {
-      const said: Said = { ...s, kind };
-      this.said.set(`${s.chat}\n${s.id}`, said);
+      const key = `${s.chat}\n${s.id}`;
+      const content = s.content ?? this.said.get(key)?.content;
+      const said: Said = { ...s, kind, n: ++this.n, content };
+      this.said.set(key, said);
       if (waits === true) this.pending.push(said);
     }
+    this.steps.push(...steps);
+    this.n = Math.max(this.n, ...steps.map((s) => s.n ?? 0));
+  }
+
+  /**
+   * What the item made usable of the confirmation `id` of `chat` holds, by what was heard so far;
+   * its script's trial runs up to its outcome, `until`. None of a confirmation not heard.
+   */
+  holding(chat: string, id: string, until?: Placed): Holding | undefined {
+    const c = this.steps.find((s) => s.ask === 'confirmation' && s.chat === chat && s.id === id);
+    if (c === undefined) return undefined;
+    const said = this.players();
+    const command =
+      c.to === null
+        ? said
+            .filter((s) => s.kind === 'utility' && s.chat === chat && compare(s, c) < 0)
+            .sort(compare)
+            .at(-1)
+        : said.find((s) => s.chat === chat && s.id === c.to);
+    return holdingOf(c, command, said, this.steps, until);
+  }
+
+  /** The outcome `m` of the flow of the confirmation `id` was told: it is over. */
+  made(id: string, m: Placed): void {
+    const c = this.steps.find((s) => s.ask === 'confirmation' && s.chat === m.chat && s.id === id);
+    if (c === undefined || m.id == null) return;
+    this.step({ chat: m.chat, id: m.id, t: m.t, to: c.to, ask: 'over' });
+  }
+
+  /** The player whose message `id` of `chat` is, if heard. */
+  whoseIs(chat: string, id: string, self: string | undefined): FlowHeard['answered'] {
+    const s = this.said.get(`${chat}\n${id}`);
+    if (s === undefined) return undefined;
+    return { player: s.key === OWNER ? (self ?? s.player) : s.player, owner: s.owner };
+  }
+
+  /** The bot's steps read again since last asked, the message each replies to heard late. */
+  takeLate(): LateStep[] {
+    const late = this.late;
+    this.late = [];
+    return late;
+  }
+
+  /** Every player's message kept. */
+  private players(): Sent[] {
+    return [...this.said.values()];
+  }
+
+  /** Keeps a step of a `/generautilizzo` flow, once. */
+  private step(s: UtilityStep): void {
+    if (this.steps.some((x) => x.chat === s.chat && x.id === s.id)) return;
+    this.steps.push({ ...s, n: ++this.n });
+    if (this.steps.length > KEPT_STEPS) this.steps.shift();
   }
 
   /** A player's flow, the owner's unless named, if it knows one. */
@@ -334,7 +453,17 @@ export class FlowWatch {
       chat: s.chat,
       id: s.id,
       t: s.t,
+      content: contentOf({ text: s.command, chat: s.chat, id: s.id }),
     });
+    this.reread(s.chat, s.id, self);
+  }
+
+  /** The bot's steps that replied to the message `id` before it was heard, read again. */
+  private reread(chat: string, id: string, self: string | undefined): void {
+    const theirs = this.orphans.filter((o) => o.chat === chat && o.replyTo === id);
+    if (theirs.length === 0) return;
+    this.orphans = this.orphans.filter((o) => !theirs.includes(o));
+    for (const m of theirs) this.late.push({ m, heard: this.hear(m, self) });
   }
 
   /** Every message the parser reads: a player's remembered; the bot's read for the flows. */
@@ -356,17 +485,25 @@ export class FlowWatch {
         chat: m.chat,
         id: m.id,
         t: m.time,
+        content: contentOf({ ...m, id: m.id }),
       });
-      // A `/generautilizzo` flow waiting for input: this message is its input, the latest the
-      // item's content at its confirmation (#33).
-      const f = this.flows.get(key);
-      if (f?.flow !== 'utility' || !f.open || !WAITING.has(f.step)) return {};
-      this.keep(key, { ...f, input: contentOf({ ...m, id: m.id }) });
-      return { changed: true };
+      this.reread(m.chat, m.id, self);
+      return {};
     }
     const target = m.replyTo === undefined ? undefined : this.said.get(`${m.chat}\n${m.replyTo}`);
     if (target !== undefined) this.pending = this.pending.filter((p) => p !== target);
     const step = generatorStepOf(m.text);
+    const ask = utilityAskOf(m.text);
+    if (ask !== undefined && m.id !== undefined)
+      this.step({
+        chat: m.chat,
+        id: m.id,
+        t: m.time,
+        to: m.replyTo ?? null,
+        ask,
+        ...(ask === 'run' ? { text: m.text } : {}),
+        ...(ask === 'confirmation' ? { what: parseGenerationAsked(m.text)?.what ?? null } : {}),
+      });
     const heard: FlowHeard = {
       ...(step === undefined ? {} : { step }),
       ...(target?.kind === undefined ? {} : { toCommand: target.kind }),
@@ -420,6 +557,11 @@ export class FlowWatch {
       const who = { player: name(target.key, target.player), owner: target.owner };
       return { answered: who, ...this.close(target.key, m.time, self) };
     }
+    if (target === undefined && m.replyTo !== undefined && !isPrivate(m)) {
+      // A reply to a message not heard, or not yet: no one's by any other sign.
+      this.orphans = [...this.orphans.filter((o) => m.time - o.time <= LATE_MS), m];
+      return heard;
+    }
     const whose = this.whose(m, step, target, self);
     if (whose === undefined) return heard;
     if (Array.isArray(whose)) {
@@ -432,6 +574,15 @@ export class FlowWatch {
       };
     }
     const was = this.flows.get(whose.key);
+    if (
+      was?.message !== undefined &&
+      m.id !== undefined &&
+      compare({ ...m, t: m.time, id: m.id }, { chat: was.where, id: was.message, t: was.at }) < 0
+    ) {
+      // Sent before the flow's last step: it moves nothing back.
+      const flow = whose.command?.kind ?? step.flow ?? was.flow;
+      return { ...heard, of: { player: whose.player, owner: whose.owner, flow, how: whose.how } };
+    }
     const told = this.apply(whose, step, m);
     if (told.of === undefined) return { ...heard, ...told };
     return { ...heard, ...told, ...refused(m.text, step, target?.kind !== undefined, was) };
@@ -535,9 +686,23 @@ export class FlowWatch {
       const named = confirmed.filter(
         ([, f]) => made !== null && f.name !== null && (f.name === made || f.name.startsWith(made))
       );
-      return named.length === 1
-        ? one([named[0]?.[0] as string], 'name')
+      if (named.length === 1) return one([named[0]?.[0] as string], 'name');
+      // Items made usable, by the outcome's words: a script installed, or anything else.
+      const script = parseGenerated(m.text)?.script;
+      const worded = confirmed.filter(
+        ([, f]) => script !== undefined && f.what != null && (f.what === SCRIPT_WHAT) === script
+      );
+      return worded.length === 1
+        ? one([worded[0]?.[0] as string], 'name')
         : each(confirmed.map(([k]) => k));
+    }
+    if (utilityAskOf(m.text) === 'run') {
+      // A script's trial run: of a flow whose script it could be.
+      const could = scriptsRun({ ...m, t: m.time, id: m.id }, this.players(), this.steps);
+      return one(
+        [...new Set(could.map((s) => s.key))].filter((k) => this.flows.has(k)),
+        'order'
+      );
     }
     return one(
       active.filter(([, f]) => f.open && fits(step, f)).map(([k]) => k),
@@ -583,8 +748,13 @@ export class FlowWatch {
     const kind = who.command?.kind ?? step.flow ?? was?.flow ?? null;
     const of = { player: who.player, owner: who.owner, flow: kind, how: who.how };
     const command = who.command === undefined ? null : `${who.command.chat}\n${who.command.id}`;
+    const last = {
+      at: m.time,
+      where: m.chat,
+      ...(m.id === undefined ? {} : { message: m.id }),
+    };
     const moved = (f: Flow): FlowHeard => {
-      this.keep(who.key, { ...f, player: who.player, step: step.step, at: m.time, where: m.chat });
+      this.keep(who.key, { ...f, player: who.player, step: step.step, ...last });
       return { of, changed: true };
     };
     const opened = (): FlowHeard => {
@@ -597,8 +767,7 @@ export class FlowWatch {
         chat: m.chat,
         command,
         step: step.step,
-        at: m.time,
-        where: m.chat,
+        ...last,
         name: null,
       });
       return {
@@ -618,14 +787,9 @@ export class FlowWatch {
       case 'retry':
         return was !== undefined && was.open ? moved(was) : opened();
       case 'progress':
-        if (was !== undefined && was.open) {
-          // A script's trial run (its output follows), of the input it was given.
-          const tried = m.text.startsWith('Script compilato') && was.input !== undefined;
-          return moved(
-            tried ? { ...was, input: { ...(was.input as UtilityContent), output: m.text } } : was
-          );
-        }
-        return who.command === undefined ? {} : { of };
+        if (was !== undefined && was.open) return moved(was);
+        // A trial run again, its flow confirmed already.
+        return who.command === undefined && was?.step !== 'confirmation' ? {} : { of };
       case 'confirmation': {
         const asked = parseGenerationAsked(m.text);
         const name = asked?.name ?? null;
@@ -639,8 +803,7 @@ export class FlowWatch {
           chat: m.chat,
           command,
           step: 'confirmation',
-          at: m.time,
-          where: m.chat,
+          ...last,
           name,
         };
         this.keep(who.key, {
@@ -649,17 +812,14 @@ export class FlowWatch {
           flow: kind,
           open: false,
           step: 'confirmation',
-          at: m.time,
-          where: m.chat,
+          ...last,
           name,
           cost,
+          ...(kind === 'utility' ? { what: asked?.what ?? null } : {}),
         });
-        // An item made usable: its content, the flow's latest input (#33).
-        const input =
-          was?.flow === 'utility' && was.input !== undefined ? { input: was.input } : {};
         return was !== undefined && open
-          ? { of, changed: true, news: this.newsOf(was, false, 'confirmation'), ...input }
-          : { of, changed: true, ...input };
+          ? { of, changed: true, news: this.newsOf(was, false, 'confirmation') }
+          : { of, changed: true };
       }
       default: {
         // An outcome, an ending refusal, a cancel: the flow is over. One that ends no flow of theirs
@@ -672,8 +832,7 @@ export class FlowWatch {
           player: who.player,
           open: false,
           step: 'ended',
-          at: m.time,
-          where: m.chat,
+          ...last,
         });
         return was.open
           ? { of, changed: true, news: this.newsOf(was, false, step.step) }
@@ -703,7 +862,8 @@ export class FlowWatch {
     if (oldest !== undefined) this.flows.delete(oldest[0]);
   }
 
-  private remember(s: Said): void {
+  private remember(message: Omit<Said, 'n'>): void {
+    const s: Said = { ...message, n: ++this.n };
     const key = `${s.chat}\n${s.id}`;
     this.said.delete(key);
     this.said.set(key, s);

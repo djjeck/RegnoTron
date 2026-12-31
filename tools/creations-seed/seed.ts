@@ -37,8 +37,12 @@ export interface CreationsSeed {
 function contentIn(e: BusEvent, chats: Record<string, string>): UtilityContent | null {
   const c = contentSchema.safeParse(e['content']);
   if (!c.success) return null;
-  const { chat } = c.data;
-  return { ...c.data, chat: Object.hasOwn(chats, chat) ? (chats[chat] as string) : chat };
+  const named = <T extends { chat: string }>(x: T): T => ({
+    ...x,
+    chat: Object.hasOwn(chats, x.chat) ? (chats[x.chat] as string) : x.chat,
+  });
+  const { others } = c.data;
+  return { ...named(c.data), ...(others === undefined ? {} : { others: others.map(named) }) };
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);

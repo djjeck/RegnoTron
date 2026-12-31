@@ -8,6 +8,8 @@ The turns of the group's game bots, read on the turn plugins of `@megabottron199
   gain with the count and the stats, its level-up: [docs/game-bots.md](../../docs/game-bots.md) §5),
   and `loregame.turn` publishes it so;
 - `src/loregame-state.ts`: the owner's state at @LoreGameBot (its schema, reducer and freshness);
+- `src/order.ts`: which of two messages came first, by their ids; `src/utility-content.ts`: what an
+  item made usable holds, told from the messages of its flow;
 - `src/refusals.ts`: why the bot refuses a step of a flow, with its amounts; `src/backfill.ts`: what
   the event log tells of the creations that the state lacks;
 - `src/media.ts`: the pictures the state keeps: an entry's schema, its id (`sha256:<hex>`) and file,
@@ -233,16 +235,18 @@ is no step, and reopens at a retry answering a message of theirs (a stuck picker
 command that is no `/genera…` (a `/usa` refused with `Troppi oggetti trovati …`) is that command's,
 never a step that opens or moves a flow, unless their flow waits for input and took the command as
 its input. A message replying to nothing goes to the flow it can continue (docs/game-bots.md §5.13);
-one that several could is ambiguous, none chosen. It publishes `loregame.flow` (`chat`, `player`,
-`owner`, `open`, `flow`, `step`, `message`) only when one opens or closes, and keeps the flows
-across a restart (its store's `flows`), as the bans. Each refusal in a flow is
-`loregame.flowRefused`, with the bot's words whole, why and its amounts (`src/refusals.ts`), after
-the confirmation too; one several players' could be of names each (`among`), and an answer in a flow
-in words never seen is one too (`step` `unread`). The group's edge must deliver every sender, as for
-the bans. A command the owner sends while their flow waits for input (open at a prompt, a picker or
-a retry) is the flow's input, not a turn: no `loregame.sent` is published for it, and no watch waits
-for its answer; a player's send then is treated the same, with a warning. The recipe picker's filter
-menus (`Filtra ingredienti …`, `<category>\n\nScegli un filtro:`) are its picker's states.
+one that several could is ambiguous, none chosen. Messages come out of order, so the parser goes by
+their ids, and holds an outcome up to 2 seconds for what is not heard yet (docs/game-bots.md §5.13).
+It publishes `loregame.flow` (`chat`, `player`, `owner`, `open`, `flow`, `step`, `message`) only
+when one opens or closes, and keeps the flows across a restart (its store's `flows`), as the bans.
+Each refusal in a flow is `loregame.flowRefused`, with the bot's words whole, why and its amounts
+(`src/refusals.ts`), after the confirmation too; one several players' could be of names each
+(`among`), and an answer in a flow in words never seen is one too (`step` `unread`). The group's
+edge must deliver every sender, as for the bans. A command the owner sends while their flow waits
+for input (open at a prompt, a picker or a retry) is the flow's input, not a turn: no
+`loregame.sent` is published for it, and no watch waits for its answer; a player's send then is
+treated the same, with a warning. The recipe picker's filter menus (`Filtra ingredienti …`,
+`<category>\n\nScegli un filtro:`) are its picker's states.
 
 **The recipes.** A player's list of recipes (`/ricetta`), a recipe's answer (`/ricetta <name>`: what
 they lack, and what they hold of what it takes) and a recipe made are published as
@@ -423,14 +427,18 @@ It reads **`/generaricetta`**: a recipe created is a creation of kind `recipe` (
 description, and `gives`, the item it makes), by the author its preview names, accepted at its
 outcome, the preview's edits read. A guardian's creation keeps the place it was made at (`place`),
 an item made usable's what it holds (`content`: its message, its words, its file's name, type and
-size; and `saved`: the bytes of any file, a script, an audio, a GIF or a picture, fetched over the
-same edge and kept in the node's files, docs/game-bots.md §6.9), an item's the tags and level its
-outcome gave, and a story's its picture (`media`, fetched through `photo` as a place's is). A
-creation whose player is not known has an author of none. **The migrations to 0.85.0 and 0.86.0**
-have the next start read the event log once for the recipes' ingredients, the equipment's levels,
-the guardians' places and the contents' messages the state lacks, and the latter asks for the
-picture of every story kept without one (docs/game-bots.md §6.4). Each discovery keeps its `place`
-too, and a craft's recipe is named by what it took or gave, else by its story.
+size; `saved`: the bytes of any file, a script, an audio, a GIF or a picture, fetched over the same
+edge and kept in the node's files; and `sought`, where one not heard, or not of the kind its
+confirmation names, is looked for by its id, docs/game-bots.md §6.9; `loregame.content` tells it
+anew when a message is heard late), an item's the tags and level its outcome gave, and a story's its
+picture (`media`, fetched through `photo` as a place's is). A creation whose player is not known has
+an author of none. **The migrations to 0.85.0 and 0.86.0** have the next start read the event log
+once for the recipes' ingredients, the equipment's levels, the guardians' places and the contents'
+messages the state lacks, and the latter asks for the picture of every story kept without one; **the
+migration to 0.86.1** has it look for each content that is not of the kind its confirmation names
+(docs/game-bots.md §6.4). A creation kept with another's outcome or content is put right by a seed's
+`corrections` (tools/creations-seed/README.md). Each discovery keeps its `place` too, and a craft's
+recipe is named by what it took or gave, else by its story.
 
 It keeps **who discovered what** this season (the section `discoveries`, docs/game-bots.md §6.6):
 **an item is discovered by its first owner**, whatever its rarity: its first drop for anyone, first
