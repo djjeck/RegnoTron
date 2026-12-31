@@ -21,21 +21,24 @@ npm run creations-seed -- <export folder>… --owner "<your display name>" --use
 - **Who is who:** an export gives each sender's id and display name, never a username. A creation is
   the author's whose command its confirmation replies to: of the bot's confirmations of its kind in
   its chat, in the 15 minutes before its outcome, the latest replying to a command of a sender of
-  the player's display name (the owner's own, for the owner's). A creation no message ties to an id
-  is left out. It prints how many it read, how many no message tied to an id, and those kept by
-  kind.
+  the player's display name (the owner's own, for the owner's). One no message ties to an id has no
+  author in the seed: the node merges what it tells into the creation it keeps, whose author stays,
+  or keeps it of a player not known. It prints how many it read, how many no message tied to an id,
+  and those kept by kind.
+- **What an item made usable holds** is in it (docs/game-bots.md §6.9): the message that held it,
+  its words, and its kind as far as an export tells it. The node fetches its file by that message.
 - **JSON exports** name a chat by its id, as the account does, so a creation seeded is matched to
   the same one heard live by its message. An HTML export names a chat by its title (a group renamed
-  between exports by its latest, as lore-check merges them): give its id with `--chat` (repeatable,
-  since game-bots 0.59.1), and its creations get the ids the state keeps them by live (an HTML
-  export's message ids are the network's). Without it, they are kept by the title, and matched to
-  those heard live by their kind and name within two minutes. Read the time zone right
-  (`--time-zone`, the one the export was made in): the times decide that match, and the season's
-  start.
+  between exports by one of its titles, as lore-check merges them): give its id with `--chat` for
+  each title the tool prints (repeatable, since game-bots 0.59.1), and its creations get the ids the
+  state keeps them by live (an HTML export's message ids are the network's). Without it, they are
+  kept by the title, and matched to those heard live by their kind and name within two minutes. Read
+  the time zone right (`--time-zone`, the one the export was made in): the times decide that match,
+  and the season's start.
 - **Loading it:** put the file in the state's store on the instance's volume, as
   `creations-seed.json` (`/data/instances/<the loregame-state node>/creations-seed.json`), and
   restart: at its next start `loregame-state` (game-bots 0.59.0 or later) merges each creation into
-  those it keeps (one kept already adds nothing; an amended author is never overridden), and removes
-  the file. It writes nothing else. A seed it cannot read is left in place, and logged.
+  those it keeps (one kept already takes only what it lacks; an amended author is never overridden),
+  and removes the file. It writes nothing else. A seed it cannot read is left in place, and logged.
 - **It names players:** the file stays on your computer and the instance's volume, never in the
   repository (CLAUDE.md).

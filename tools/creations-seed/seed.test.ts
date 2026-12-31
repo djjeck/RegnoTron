@@ -121,15 +121,21 @@ describe('the creations seed', () => {
         name: 'Gino',
         author: { player: { id: '1000' }, via: 'seen' },
       }),
+      // Tied to no id: kept, of no author.
+      expect.objectContaining({ name: 'Il sasso', author: { player: null, via: 'seen' } }),
+      expect.objectContaining({ message: '13', author: { player: null, via: 'seen' } }),
     ]);
-    // Without a season, every one read; without the owner's id, theirs is left out; one before
-    // its confirmation is no one's.
+    // Without a season, every one read; without the owner's id, theirs is no one's; nor is one
+    // before its confirmation.
     const all = creationsSeedOf(
       events,
       inbounds.filter((m) => m.own !== true)
     );
     expect(all.read).toBe(6);
-    expect(all.seed.creations.map((c) => c.message)).toEqual(['9', '10']);
+    expect(
+      all.seed.creations.filter((c) => c.author.player !== null).map((c) => c.message)
+    ).toEqual(['9', '10']);
+    expect(all.seed.creations).toHaveLength(6);
   });
 });
 
@@ -149,6 +155,27 @@ describe('an HTML export’s chats', () => {
     ).toMatchObject([{ chat: GROUP, message: '9' }]);
     // Without one, its title.
     expect(creationsSeedOf(events, inbounds).seed.creations).toMatchObject([{ chat: 'Il Lobby' }]);
+  });
+
+  it('take their id in what an item made usable holds too', () => {
+    const inbounds = [
+      msg('1', 'Bob Rossi', '2000', { chat: 'Il Lobby', text: '/generautilizzo' }),
+      msg('3', 'LoreGameBot', '9000', {
+        chat: 'Il Lobby',
+        text: "Stai per rendere usabile l'oggetto una pigna. Lo script …",
+        replyTo: '1',
+      }),
+    ];
+    const content = { chat: 'Il Lobby', message: '2', media: null, kind: 'other', text: null };
+    const usable = { kind: 'utility', name: 'una pigna', code: null, what: 'lo script' };
+    const event = (c: unknown) =>
+      ({ ...made({ ...usable, content: c }, 1), chat: 'Il Lobby' }) as BusEvent;
+    const seeded = (c: unknown) =>
+      creationsSeedOf([event(c)], inbounds, undefined, { 'Il Lobby': GROUP }).seed.creations;
+    expect(seeded(content)).toMatchObject([
+      { what: 'lo script', content: { ...content, chat: GROUP } },
+    ]);
+    expect(seeded(undefined)).toMatchObject([{ content: null }]);
   });
 
   it('are given on the command line, each `--chat <title>=<id>`', () => {

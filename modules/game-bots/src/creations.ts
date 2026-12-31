@@ -21,7 +21,8 @@
  * Creations and players are named by players, anything, `__proto__` included.
  */
 import { z } from 'zod';
-import { contentSchema, FLOW_KINDS } from '#src/generators.ts';
+import { laterSaved, type Saved, savedAtFirst, savedSchema, withFile } from '#src/contents.ts';
+import { contentSchema, FLOW_KINDS, type UtilityContent } from '#src/generators.ts';
 import { type MediaEntry, mediaEntrySchema } from '#src/media.ts';
 import { isUsername, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 
@@ -35,7 +36,9 @@ export type CreationKind = (typeof CREATION_KINDS)[number];
 export const authorSchema = z.object({
   player: playerRefSchema
     .nullable()
-    .describe('Who: their id, else their username until their id is known; none if not known'),
+    .describe(
+      'Who: their id, else their username until their id is known; none if not known: its outcome was seen, and whose it was could not be told'
+    ),
   via: z
     .enum(['seen', 'amended'])
     .describe('How it is known: their outcome seen (live, or in an export), or amended since'),
@@ -78,6 +81,20 @@ export const creationSchema = z.object({
     .nullable()
     .optional()
     .describe('An item made usable: what it holds; none if not heard; absent for another kind'),
+  saved: savedSchema
+    .optional()
+    .describe(
+      "An item made usable: the bytes of what it holds, in the node's files; absent for a text, or while what it holds is not known"
+    ),
+  tags: z
+    .array(z.string())
+    .optional()
+    .describe('An item: the tags its outcome gave after its rarity; absent if not told'),
+  level: z
+    .object({ low: z.number(), high: z.number() })
+    .nullable()
+    .optional()
+    .describe('An item: the level range its outcome gave; absent if not told'),
   media: z
     .array(mediaEntrySchema)
     .optional()
@@ -155,11 +172,34 @@ export function sameAs(all: Creations, c: Creation): string | undefined {
   )?.[0];
 }
 
-/** The author of two tellings of a creation: an amended one, else one with an id, else the first. */
+/** The author of two tellings of a creation: an amended one, else one with an id, else one known. */
 function authorOf(kept: Author, told: Author): Author {
   if (kept.via === 'amended') return kept;
   if (told.via === 'amended') return told;
-  return kept.player?.id === undefined && told.player?.id !== undefined ? told : kept;
+  if (kept.player === null) return told;
+  return kept.player.id === undefined && told.player?.id !== undefined ? told : kept;
+}
+
+/**
+ * What an item made usable holds, as two tellings of it say: one sure over one that is not; else
+ * what `was` lacks filled from `told`, where both are of the same message.
+ */
+function mergedContent(
+  was: UtilityContent | null | undefined,
+  told: UtilityContent | null | undefined
+): UtilityContent | null | undefined {
+  if (was?.unsure === true && told != null && told.unsure !== true) return told;
+  if (was == null || told == null || was.chat !== told.chat || was.message !== told.message)
+    return was ?? told;
+  return {
+    ...was,
+    media: was.media ?? told.media,
+    kind: was.kind === undefined || was.kind === 'other' ? (told.kind ?? was.kind) : was.kind,
+    text: was.text ?? told.text,
+    file: was.file ?? told.file,
+    url: was.url ?? told.url,
+    output: was.output ?? told.output,
+  };
 }
 
 /** `all` with `c` kept: new, or merged into the one it is (its message, the earliest time, the author). */
@@ -183,8 +223,17 @@ export function withCreation(all: Creations, c: Creation): Creations {
   if (what !== undefined) merged.what = what;
   const place = was.place ?? c.place;
   if (place !== undefined) merged.place = place;
-  const content = was.content ?? c.content;
+  const content = mergedContent(was.content, c.content);
   if (content !== undefined) merged.content = content;
+  // Another message's: its own bytes, not the earlier's.
+  const same = was.content == null || content?.message === was.content.message;
+  const saved = (same ? was.saved : undefined) ?? c.saved ?? savedAtFirst(content).saved;
+  if (!same) delete merged.saved;
+  if (saved !== undefined) merged.saved = saved;
+  const tags = was.tags ?? c.tags;
+  if (tags !== undefined) merged.tags = tags;
+  const level = was.level ?? c.level;
+  if (level !== undefined) merged.level = level;
   const media = was.media ?? c.media;
   if (media !== undefined) merged.media = media;
   if (JSON.stringify(merged) === JSON.stringify(was)) return all;
@@ -212,6 +261,32 @@ export function withCreationMedia(all: Creations, id: string, entry: MediaEntry)
   )
     return all;
   return withKey<Creation>(all, id, { ...was, media: [...media.filter((m) => !same(m)), entry] });
+}
+
+/**
+ * `all` with what the item made usable of creation `id` holds, as the log or a seed tells it, where
+ * not known, or not sure and now told surely: its file wanted. `all` itself if known, or `id` is no
+ * such creation.
+ */
+export function withContent(all: Creations, id: string, content: UtilityContent): Creations {
+  const was = ownOf(all, id);
+  if (was?.kind !== 'utility' || (was.content != null && was.content.unsure !== true)) return all;
+  if (was.content != null && content.unsure === true) return all;
+  const { saved: _, ...rest } = was;
+  return withKey<Creation>(all, id, {
+    ...rest,
+    content: contentSchema.parse(content),
+    ...savedAtFirst(content),
+  });
+}
+
+/** `all` with the bytes of what creation `id` holds as `saved` tells; `all` itself if it adds none. */
+export function withSaved(all: Creations, id: string, saved: Saved): Creations {
+  const was = ownOf(all, id);
+  if (was?.content == null) return all;
+  const now = laterSaved(was.saved, saved);
+  if (JSON.stringify(now) === JSON.stringify(was.saved)) return all;
+  return withKey<Creation>(all, id, { ...was, content: withFile(was.content, now), saved: now });
 }
 
 /** Which creation an amendment names: by its id, or its kind and name, or a story's text. */

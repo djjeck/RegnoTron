@@ -131,6 +131,15 @@ export class PlayerWatch {
     });
   }
 
+  /**
+   * A message heard before a restart, remembered again: whose, and its command's word (`FlowWatch`'s
+   * `keptSaid` keeps it, src/flows.ts).
+   */
+  recall(m: { chat: string; id: string; player: string; owner: boolean }, word?: string): void {
+    const { player, owner } = m;
+    this.remember(`${m.chat}\n${m.id}`, { player, owner, command: undefined, word });
+  }
+
   private remember(key: string, said: Said): void {
     this.said.delete(key);
     this.said.set(key, said);

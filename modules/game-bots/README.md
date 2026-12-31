@@ -214,10 +214,11 @@ oldest waiting in its chat, a story's of its place first, a player's latest only
 (docs/game-bots.md §5.13). The generator leaves its player's inventory, what it made or gave enters
 it, its reward and cost move their coins, a guardian made is recorded at their place, and a season
 made takes its faction's season generators. A recipe's creation costs its generator and coins, and
-gives its player nothing: its product is what the recipe makes. The confirmations and previews
-waiting for their outcome are kept in the parser's store (`waiting`), so that a creation a restart
-falls into is published all the same. The moving box opened (`/usa`) is `loregame.used`: the box
-out, what it held in (docs/game-bots.md §5.13, §6).
+gives its player nothing: its product is what the recipe makes. An outcome whose player is not known
+is published too, of none. The confirmations and previews waiting for their outcome (`waiting`), and
+the messages an answer of the bot's may still be to (`flow-said`), are kept in the parser's store,
+so that a creation a restart falls into is published all the same, with its player. The moving box
+opened (`/usa`) is `loregame.used`: the box out, what it held in (docs/game-bots.md §5.13, §6).
 
 **Generator flows.** While a player is in a `/genera…` flow, the bot takes their messages, from any
 chat, as its input, a command too. `generatorStepOf(message)` (`src/generators.ts`, pure, exported
@@ -235,12 +236,13 @@ its input. A message replying to nothing goes to the flow it can continue (docs/
 one that several could is ambiguous, none chosen. It publishes `loregame.flow` (`chat`, `player`,
 `owner`, `open`, `flow`, `step`, `message`) only when one opens or closes, and keeps the flows
 across a restart (its store's `flows`), as the bans. Each refusal in a flow is
-`loregame.flowRefused`, with why and its amounts (`src/refusals.ts`), after the confirmation too.
-The group's edge must deliver every sender, as for the bans. A command the owner sends while their
-flow waits for input (open at a prompt, a picker or a retry) is the flow's input, not a turn: no
-`loregame.sent` is published for it, and no watch waits for its answer; a player's send then is
-treated the same, with a warning. The recipe picker's filter menus (`Filtra ingredienti …`,
-`<category>\n\nScegli un filtro:`) are its picker's states.
+`loregame.flowRefused`, with the bot's words whole, why and its amounts (`src/refusals.ts`), after
+the confirmation too; one several players' could be of names each (`among`), and an answer in a flow
+in words never seen is one too (`step` `unread`). The group's edge must deliver every sender, as for
+the bans. A command the owner sends while their flow waits for input (open at a prompt, a picker or
+a retry) is the flow's input, not a turn: no `loregame.sent` is published for it, and no watch waits
+for its answer; a player's send then is treated the same, with a warning. The recipe picker's filter
+menus (`Filtra ingredienti …`, `<category>\n\nScegli un filtro:`) are its picker's states.
 
 **The recipes.** A player's list of recipes (`/ricetta`), a recipe's answer (`/ricetta <name>`: what
 they lack, and what they hold of what it takes) and a recipe made are published as
@@ -345,16 +347,17 @@ its `state` input to this node's interface. In the graph file:
 ```
 
 **Its pictures** need a third input, `photo`, optional: bind it to the owner's `telegram-user`
-node's interface (members `actions.photo`, MegaBotTron1999's D151; the edge is the leave to download
-from the chats it reads). It fetches each place's picture once, at its first sight heard live (its
-creation card, else an arrival or a `/v`), and each guardian's (its confirmation, else a turn that
-fought it), and keeps the bytes in its node's files (D149), `sha256-<hex>`, the same picture once;
-`state.places()` gives each place's `media` (each entry's `id`, `kind`, type, size and where it was
-seen) and `state.media({ id })` the bytes, as the core's `MediaResult` (D153). Unbound, it keeps
-where each place was first seen, no bytes. **It needs MegaBotTron1999 0.1.54 or later** (D149's
-files, D151's `photo`, D153's `Media`). The pictures the exports hold, and each place's requirements
-as last told in them, can be seeded (`tools/media-seed`): the file put in its store is taken at its
-next start, the requirements of a place only where those it holds are older, or none.
+node's interface (members `actions.photo`, MegaBotTron1999's D151, and `actions.file`, D255; the
+edge is the leave to download from the chats it reads). It fetches each place's picture once, at its
+first sight heard live (its creation card, else an arrival or a `/v`), and each guardian's (its
+confirmation, else a turn that fought it), and keeps the bytes in its node's files (D149),
+`sha256-<hex>`, the same picture once; `state.places()` gives each place's `media` (each entry's
+`id`, `kind`, type, size and where it was seen) and `state.media({ id })` the bytes, as the core's
+`MediaResult` (D153). Unbound, it keeps where each place was first seen, no bytes. **The module
+needs MegaBotTron1999 0.1.133 or later** (D255's `file`). The pictures the exports hold, and each
+place's requirements as last told in them, can be seeded (`tools/media-seed`): the file put in its
+store is taken at its next start, the requirements of a place only where those it holds are older,
+or none.
 
 **`/requisiti`** (`/req`) is among the bot's commands the parser names (its spec's `commands`), and
 the state declares it `interactive` (it asks a place's name, the person's to choose): a shell
@@ -419,12 +422,15 @@ live news, and `loregame-state.creationAmended` each amendment. A seed of the ex
 It reads **`/generaricetta`**: a recipe created is a creation of kind `recipe` (its name, level,
 description, and `gives`, the item it makes), by the author its preview names, accepted at its
 outcome, the preview's edits read. A guardian's creation keeps the place it was made at (`place`),
-an item made usable's what it holds (`content`: a message's words; another kind's file by its name,
-type and size), and a story's its picture (`media`, fetched through `photo` as a place's is). **The
-migration to 0.85.0** has the next start read the event log once for the recipes' ingredients, the
-equipment's levels and the guardians' places the state lacks (docs/game-bots.md §6.4). Each
-discovery keeps its `place` too, and a craft's recipe is named by what it took or gave, else by its
-story.
+an item made usable's what it holds (`content`: its message, its words, its file's name, type and
+size; and `saved`: the bytes of any file, a script, an audio, a GIF or a picture, fetched over the
+same edge and kept in the node's files, docs/game-bots.md §6.9), an item's the tags and level its
+outcome gave, and a story's its picture (`media`, fetched through `photo` as a place's is). A
+creation whose player is not known has an author of none. **The migrations to 0.85.0 and 0.86.0**
+have the next start read the event log once for the recipes' ingredients, the equipment's levels,
+the guardians' places and the contents' messages the state lacks, and the latter asks for the
+picture of every story kept without one (docs/game-bots.md §6.4). Each discovery keeps its `place`
+too, and a craft's recipe is named by what it took or gave, else by its story.
 
 It keeps **who discovered what** this season (the section `discoveries`, docs/game-bots.md §6.6):
 **an item is discovered by its first owner**, whatever its rarity: its first drop for anyone, first
@@ -492,19 +498,19 @@ It keeps **the pictures of the items made usable** (`item_pictures`, docs/game-b
 text names (exactly, else by every word of it, as the game matches), and the image a player gave at
 its creation (`loregame.generated`'s `content`, for `l'immagine`). Each is fetched through `photo`
 and kept as the places' are (failures `unknown`, tried again; another kind of media `other`), with
-who used it or made it usable. A use whose text names several items or none, and a GIF or a picture
-sent as a file (which `photo` does not fetch), are told the owner (`ctx.notify`). A `/usa` answered
-with a text whose link preview shows a picture is a use too: its picture fetched through `photo`
-(Telegram's copy, MegaBotTron1999's D250), one not built yet asked for later as a failed fetch is,
-one without a picture none, told no one; each such entry keeps the preview's `url`. The bot gives
-such an answer as a message of its own, not a reply: it is paired with the one `/usa` waiting in its
-chat, sent at most 5 seconds before it, and is none's if several wait. Live only: the exports keep
-no link preview. `state.itemPictures({ item? })` reads them: each item's latest use's picture
-(`use`), its creation's (`creation`), and every entry (`pictures`). The migration to 0.70.0 adds the
-section, empty. The reducer keeps a use as soon as it reads it (`unknown` until fetched), so a
-rebuild from the exports (tools/lore-history; the usual HTML ones too) gives the past uses, each one
-it could not keep told the owner once, and **each start asks once** for every use whose picture is
-not fetched, by its answer's message, with the bounded retries
+who used it or made it usable. A use whose text names several items or none, and one answered with a
+GIF or a picture sent as a file (which `photo` does not fetch), are told the owner (`ctx.notify`). A
+`/usa` answered with a text whose link preview shows a picture is a use too: its picture fetched
+through `photo` (Telegram's copy, MegaBotTron1999's D250), one not built yet asked for later as a
+failed fetch is, one without a picture none, told no one; each such entry keeps the preview's `url`.
+The bot gives such an answer as a message of its own, not a reply: it is paired with the one `/usa`
+waiting in its chat, sent at most 5 seconds before it, and is none's if several wait. Live only: the
+exports keep no link preview. `state.itemPictures({ item? })` reads them: each item's latest use's
+picture (`use`), its creation's (`creation`), and every entry (`pictures`). The migration to 0.70.0
+adds the section, empty. The reducer keeps a use as soon as it reads it (`unknown` until fetched),
+so a rebuild from the exports (tools/lore-history; the usual HTML ones too) gives the past uses,
+each one it could not keep told the owner once, and **each start asks once** for every use whose
+picture is not fetched, by its answer's message, with the bounded retries
 (`the items' uses' pictures still wanted: <n> asked for at the start`). The creations' pictures are
 not backfilled.
 
@@ -556,7 +562,7 @@ the time asked, are worked out at each call.
 | `state.held()`                                                                   | Every item held, with its count                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `state.inventory({ player? })`                                                   | A player's inventory (the owner's unless named), and when it was listed whole                                                                                                                                                                                                                                                                                                                                                         |
 | `state.places()`                                                                 | The game's places: what entering each takes, where one can go from it, their pictures (`media`)                                                                                                                                                                                                                                                                                                                                       |
-| `state.media({ id })`                                                            | A picture's (a place's, a guardian's, a profile's, an item's) bytes, by its id (`sha256:<hex>`): `{ ok, media: { data, mime, width?, height? } \| null }` or `{ ok: false, error }`                                                                                                                                                                                                                                                   |
+| `state.media({ id })`                                                            | A picture's (a place's, a guardian's, a profile's, a story's, an item's) bytes, or those of what an item made usable holds, by its id (`sha256:<hex>`): `{ ok, media: { data, mime, width?, height? } \| null }` or `{ ok: false, error }`                                                                                                                                                                                            |
 | `state.guardians()`                                                              | The places a guardian has been made at (by anyone), or not, as last told                                                                                                                                                                                                                                                                                                                                                              |
 | `state.market()`                                                                 | The market now: the companies there are, by id, each its name and latest value; the updates' interval, the next due, those missed                                                                                                                                                                                                                                                                                                     |
 | `state.marketHistory({ company?, since?, until?, gone? })`                       | Each company's values through time, by id: those there are (those gone too with `gone`; one by its id or any name it had), oldest first                                                                                                                                                                                                                                                                                               |

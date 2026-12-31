@@ -14,6 +14,7 @@ import {
   fakeConnectorPlugin,
   GraphFile,
   type Heard,
+  type InboundDocument,
   type InboundMedia,
   type Instance,
   type Media,
@@ -25,6 +26,8 @@ import path from 'node:path';
 import { LOREGAME_STATE } from '#src/loregame-state.ts';
 import { loregamePlugin } from '#src/plugins/loregame.ts';
 import { loregameStatePlugin } from '#src/plugins/loregame-state.ts';
+
+type FakeFile = NonNullable<FakeConnectorOptions['files']>[number];
 
 const OWNER = 'alice';
 /** The owner's id, with `ids` (D167). */
@@ -58,7 +61,8 @@ class KeptPeopleConnector extends FakeConnector {
  * game's group (`GROUP`), from every sender, as a graph that names the bans' players needs;
  * `photos`: the account fetches the photos a test gives (MegaBotTron1999's D151), and the state's
  * `photo` input is bound to it (with the group); `given`, the photos it holds from its start, of
- * messages an earlier start heard; `ids`: the account has an id and a people directory (D167);
+ * messages an earlier start heard; `files`, that it fetches files too (D255), and those it holds;
+ * `fileLimits`, the most the state's files may take; `ids`: the account has an id and a people directory (D167);
  * `keptPeople`: and that directory is kept across starts, in `dir`.
  */
 export async function bootState(
@@ -69,6 +73,8 @@ export async function bootState(
     group?: boolean;
     photos?: boolean;
     given?: { chat: string; message: string; photo: Media | string }[];
+    files?: FakeFile[];
+    fileLimits?: { file?: number; total?: number };
     ids?: boolean;
     keptPeople?: boolean;
   } = {}
@@ -110,6 +116,7 @@ export async function bootState(
   const options: FakeConnectorOptions = {
     account: `telegram:${OWNER}`,
     ...(o.photos === true ? { photos: o.given ?? [] } : {}),
+    ...(o.files === undefined ? {} : { files: o.files }),
     // `ids`: the account has an id and a people directory (D167), as a Telegram one does.
     ...(o.ids === true ? { people: true, selfId: OWNER_ID } : {}),
   };
@@ -127,6 +134,7 @@ export async function bootState(
     ...(graphed ? { graphFile: new GraphFile(path.join(dir, 'graph')) } : {}),
     events: log,
     print: (line) => printed.push(line),
+    ...(o.fileLimits === undefined ? {} : { fileLimits: o.fileLimits }),
     // Every line as it comes, none counted.
     collapseMs: 0,
     record: (r) => {
@@ -185,7 +193,8 @@ export async function bootState(
    * A message in the group: from `sender` (a bot account's with `senderBot`), replying to
    * `replyTo`; the bot's, if `sender` is its;
    * with `photo`, a photo (its text the caption), the one the account fetches for it (a why:
-   * refused); `media`, what it carries besides its text otherwise.
+   * refused); `file`, the file the account fetches for it (a why: to ask again; a `FileRefusal`);
+   * `media` and `document`, what it carries besides its text otherwise.
    */
   const group = async (
     senderUsername: string,
@@ -195,13 +204,16 @@ export async function bootState(
       own?: boolean;
       buttons?: string[][];
       photo?: Media | string;
+      file?: FakeFile['file'];
+      document?: InboundDocument;
       senderId?: string;
       senderBot?: boolean;
       media?: InboundMedia;
     } = {}
   ): Promise<string> => {
     const id = String(n++);
-    const { photo, ...heard } = m;
+    const { photo, file, ...heard } = m;
+    if (file !== undefined) account.giveFile(GROUP, id, file);
     if (photo !== undefined) account.givePhoto(GROUP, id, photo);
     const media = heard.media ?? (photo === undefined ? undefined : { kind: 'photo' as const });
     account.hear({

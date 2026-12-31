@@ -6,12 +6,14 @@
  *
  * - **A recipe:** its level, its ingredients and what it gives, as its creation told them.
  * - **Equipment** a generator assembled or copied: its level range, for its player.
+ * - **An item made usable:** the message that held its content.
  * - **A guardian:** the place it was made at, where its player stood, told only when the sightings of
  *   them next before and next after it, each within `SIGHTING_MS`, are of the same place: the log
  *   holds no move made where the account does not read.
  */
 import { type BusEvent } from '@megabottron1999/core';
 import { z } from 'zod';
+import { contentSchema } from '#src/generators.ts';
 import { playerRefSchema } from '#src/player-ref.ts';
 import { GENERATED_EVENT } from '#src/plugins/loregame.ts';
 
@@ -42,10 +44,11 @@ export const createdFactsSchema = z.looseObject({
     })
   ),
   guardians: z.array(z.object({ creation: z.string(), place: z.string() })),
+  contents: z.array(z.object({ creation: z.string(), content: contentSchema })),
 });
 export type CreatedFacts = Pick<
   z.infer<typeof createdFactsSchema>,
-  'recipes' | 'equipment' | 'guardians'
+  'recipes' | 'equipment' | 'guardians' | 'contents'
 >;
 
 /** A generator's event, as far as the facts go. */
@@ -58,6 +61,7 @@ const generated = z.looseObject({
   code: z.string().nullable(),
   gained: item.extend({ level: level.nullable() }).nullable(),
   used: z.array(item).optional(),
+  content: contentSchema.nullable().optional(),
   answer: z.string().nullable(),
 });
 
@@ -73,7 +77,7 @@ export function createdFactsIn(
   entries: readonly BusEvent[],
   placeOf: (e: BusEvent) => string | undefined
 ): CreatedFacts {
-  const facts: CreatedFacts = { recipes: [], equipment: [], guardians: [] };
+  const facts: CreatedFacts = { recipes: [], equipment: [], guardians: [], contents: [] };
   const inOrder = [...entries].sort((a, b) => a.t - b.t);
   const seen = new Map<string, { t: number; place: string }[]>();
   for (const e of inOrder) {
@@ -107,6 +111,8 @@ export function createdFactsIn(
         rarity: gained.rarity,
         level: gained.level,
       });
+    if (g.data.content != null && creation !== null)
+      facts.contents.push({ creation, content: g.data.content });
     if (kind !== 'guardian' || creation === null) continue;
     const near = (seen.get(whoOf(e)) ?? []).filter((x) => Math.abs(x.t - e.t) <= SIGHTING_MS);
     const before = near.findLast((x) => x.t <= e.t);

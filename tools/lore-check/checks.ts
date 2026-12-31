@@ -595,7 +595,11 @@ export const generators: Check = {
     const said = r.inbounds.filter(isBot);
     const asked = said.map((m) => parseGenerationAsked(m.text)).filter((a) => a !== undefined);
     const outcomes = said.map((m) => parseGenerated(m.text)).filter((g) => g !== undefined);
-    const paired = r.steps.filter((s) => s.event.type === GENERATED_EVENT);
+    const paired = r.steps.filter(
+      (s) =>
+        s.event.type === GENERATED_EVENT &&
+        (s.event['player'] !== null || s.event['owner'] === true)
+    );
     const boxes = said.filter((m) => m.text.includes('apri lo scatolone 📦'));
     const used = r.steps.filter((s) => s.event.type === USED_EVENT);
     return {

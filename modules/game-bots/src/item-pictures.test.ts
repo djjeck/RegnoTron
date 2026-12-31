@@ -181,10 +181,10 @@ describe('what an event asks for an item’s picture', () => {
         by: { player: { username: 'bob' }, owner: false },
       },
     });
-    expect(itemAskOf(made({ chat: 'g', message: '5', media: 'animation' }), never)).toMatchObject({
-      sight: { key: 'una pigna', via: 'utility' },
-      notice: unfetchableText('una pigna', 'utility', 'animation'),
-    });
+    // A GIF: no photo, and nothing to tell, since what the item holds is kept.
+    const gif = itemAskOf(made({ chat: 'g', message: '5', media: 'animation' }), never);
+    expect(gif).toMatchObject({ sight: { key: 'una pigna', via: 'utility' }, other: true });
+    expect(gif).not.toHaveProperty('notice');
     for (const nothing of [
       made({ chat: 'g', message: '5', media: null }),
       made(null),

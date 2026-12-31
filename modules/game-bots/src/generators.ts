@@ -92,6 +92,8 @@ export interface Generated {
   name: string | null;
   /** Its code: an item's rarity, a guardian's level (`L3`), a season's or a story's place. */
   code: string | null;
+  /** What an item made's outcome says after its rarity, and its level range; none for another kind. */
+  extra?: { tags: string[]; level: Listed['level'] };
   /** The item it gave its player (equipment assembled, a blueprint's copy). */
   gained: Omit<Listed, 'qty'> | null;
   /** Coins it gave ("Hai ottenuto <n>₭!"). */
@@ -228,7 +230,8 @@ export function parseGenerated(raw: string): Generated | undefined {
       return { kind: 'story', name: null, code: m[1] as string, ...base };
     if ((m = new RegExp(String.raw`^${ITEM}!$`, 'su').exec(what))) {
       const made = itemOf(m, 1);
-      return { kind: 'item', name: made.item, code: made.rarity, ...base };
+      const extra = { tags: made.tags, level: made.level };
+      return { kind: 'item', name: made.item, code: made.rarity, ...base, extra };
     }
     return undefined;
   }
@@ -288,21 +291,25 @@ export function previewPictureOf(m: {
 }
 
 /**
- * What the content of an item made usable is: a `text`, a picture (`PICTURE_KINDS`), an `audio` (a
- * voice note too), a `script` (a `.ts` file), or anything else (`other`).
+ * What the content of an item made usable is: a `text`, a picture (`PICTURE_KINDS`), an `audio`, a
+ * `voice` note, a `video` (a round one too), a `sticker`, a `script` (a `.ts` file), or anything
+ * else (`other`).
  */
-export const CONTENT_KINDS = ['text', ...PICTURE_KINDS, 'audio', 'script', 'other'] as const;
+export const CONTENT_KINDS = [
+  'text',
+  ...PICTURE_KINDS,
+  'audio',
+  'voice',
+  'video',
+  'sticker',
+  'script',
+  'other',
+] as const;
 export type ContentKind = (typeof CONTENT_KINDS)[number];
-
-/** The longest text kept of a content: Telegram's own limit of a message. */
-export const CONTENT_TEXT_MAX = 4096;
-/** What a confirmation calls a content that is a text (`utilityWhat`). */
-const TEXT_WHAT = 'il messaggio';
 
 /**
  * What an item made usable holds (#33): its player's message the bot took as its content, the
- * latest they sent while its flow waited for input (src/flows.ts), and what it carries: a text's
- * words, when the bot says it took a text; a file's name, media type and size, its bytes not kept.
+ * latest they sent while its flow waited for input (src/flows.ts), and what it carries.
  */
 export interface UtilityContent {
   chat: string;
@@ -310,16 +317,45 @@ export interface UtilityContent {
   /** The picture it carries; none for anything else (a text, an audio, a script). */
   media: PictureKind | null;
   /** What it is. */
-  kind?: ContentKind;
-  /** A text's words; none for another kind, or a text longer than `CONTENT_TEXT_MAX`. */
-  text?: string | null;
-  /** A file's name, media type and size in bytes; none without one. */
-  file?: { name: string; mime: string; size: number } | null;
+  kind?: ContentKind | undefined;
+  /** Its words, whole: a text's, or a file's or a picture's caption; none without. */
+  text?: string | null | undefined;
+  /** Its file's name, media type and size in bytes; none without one. */
+  file?: { name: string; mime: string; size: number } | null | undefined;
+  /** The page a link's preview under it is of; none without one. */
+  url?: string | null | undefined;
+  /** A script: what the bot said of its trial run, whole; none if not heard. */
+  output?: string | null | undefined;
+  /** The confirmation names another kind than this message: the one it took was likely not heard. */
+  unsure?: true | undefined;
 }
 
+/** What a content carries, beside its kind. */
+const carriedFields = {
+  text: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Its words, whole: a text's, or a file's or a picture's caption; none without"),
+  file: z
+    .object({
+      name: z.string(),
+      mime: z.string(),
+      size: z.number().describe('In bytes'),
+    })
+    .nullable()
+    .optional()
+    .describe('The file it carries: its name, media type and size; none without one'),
+  url: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("The page a link's preview under it is of; none without one"),
+};
+
 /**
- * What an item made usable holds, its player's message (`UtilityContent`), as
- * the parser publishes it; what one published without a `kind` is, its `media` alone tells.
+ * What an item made usable holds, its player's message (`UtilityContent`), as the parser publishes
+ * it; what one published without a `kind` is, its `media` alone tells.
  */
 export const contentSchema = z.object({
   chat: z.string(),
@@ -331,52 +367,68 @@ export const contentSchema = z.object({
   kind: z
     .enum(CONTENT_KINDS)
     .optional()
-    .describe('What it is: a text, a picture, an audio, a script, or anything else'),
-  text: z
+    .describe('What it is: a text, a picture, an audio, a voice note, a video, a script, or else'),
+  ...carriedFields,
+  output: z
     .string()
     .nullable()
     .optional()
-    .describe("A text's words, where the bot says it took a message; none for another kind"),
-  file: z
-    .object({
-      name: z.string(),
-      mime: z.string(),
-      size: z.number().describe('In bytes'),
-    })
-    .nullable()
+    .describe("A script: the bot's message of its trial run, whole; none if not heard"),
+  unsure: z
+    .literal(true)
     .optional()
     .describe(
-      'The file it carries: its name, media type and size, its bytes not kept; none without one'
+      'The confirmation names another kind than this message, the latest heard of its player: the one the bot took was likely not heard. Absent when they agree'
     ),
 });
 
-/** A player's message as the content of an item made usable, `id` its message's. */
-export function contentOf(m: {
-  chat: string;
-  id: string;
+/** What a message is made of, as `contentOf` reads it. */
+export interface Carrying {
   text: string;
-  media?: { kind: string } | undefined;
+  media?: { kind: string; url?: string } | undefined;
   document?: { name: string; mime: string; size: number } | undefined;
-}): UtilityContent {
-  const media = pictureKindOf(m);
-  const d = m.document;
-  const carries = m.media?.kind;
-  let kind: ContentKind = 'other';
-  if (media !== null) kind = media;
-  else if (carries === 'audio' || carries === 'voice' || d?.mime.startsWith('audio/') === true)
-    kind = 'audio';
-  else if (d !== undefined) kind = /\.ts$/iu.test(d.name) ? 'script' : 'other';
-  // A link's preview is its text's.
-  else if (carries === undefined || carries === 'preview') kind = 'text';
-  return {
-    chat: m.chat,
-    message: m.id,
-    media,
-    kind,
-    text: kind === 'text' && m.text.length <= CONTENT_TEXT_MAX ? m.text : null,
-    file: d === undefined ? null : { name: d.name, mime: d.mime, size: d.size },
-  };
 }
+
+/** What `m` is: the kind of what it carries. */
+export function contentKindOf(m: Carrying): ContentKind {
+  const picture = pictureKindOf(m);
+  if (picture !== null) return picture;
+  const carries = m.media?.kind;
+  const mime = m.document?.mime ?? '';
+  // By its name first: Telegram gives a `.ts` file a video's media type.
+  if (m.document !== undefined && /\.ts$/iu.test(m.document.name)) return 'script';
+  if (carries === 'voice' || carries === 'sticker') return carries;
+  if (carries === 'video' || carries === 'round' || mime.startsWith('video/')) return 'video';
+  if (carries === 'audio' || mime.startsWith('audio/')) return 'audio';
+  // A link's preview is its text's.
+  const alone = m.document === undefined && (carries === undefined || carries === 'preview');
+  return alone ? 'text' : 'other';
+}
+
+/** What `m` carries beside its kind: its words, its file, its link preview's page. */
+const carriedOf = (
+  m: Carrying
+): {
+  text: string | null;
+  file: { name: string; mime: string; size: number } | null;
+  url: string | null;
+} => ({
+  text: m.text === '' ? null : m.text,
+  file:
+    m.document === undefined
+      ? null
+      : { name: m.document.name, mime: m.document.mime, size: m.document.size },
+  url: m.media?.kind === 'preview' ? (m.media.url ?? null) : null,
+});
+
+/** A player's message as the content of an item made usable, `id` its message's. */
+export const contentOf = (m: Carrying & { chat: string; id: string }): UtilityContent => ({
+  chat: m.chat,
+  message: m.id,
+  media: pictureKindOf(m),
+  kind: contentKindOf(m),
+  ...carriedOf(m),
+});
 
 /** A confirmation waiting for its outcome: whose, where, when, and its message. */
 export interface Waiting extends GenerationAsked {
@@ -390,9 +442,21 @@ export interface Waiting extends GenerationAsked {
   content: UtilityContent | null;
 }
 
-/** A content as its confirmation calls it: its text dropped when the bot took no text. */
+/** The kinds each content a confirmation names may be (`utilityWhat`), in the bot's words. */
+const KINDS_OF: Readonly<Record<string, readonly ContentKind[]>> = {
+  'il messaggio': ['text'],
+  "l'audio": ['audio', 'voice'],
+  'lo script': ['script'],
+  'la GIF': ['animation', 'video'],
+  "l'immagine": ['photo', 'file'],
+};
+
+/** `c` as the content of an item whose confirmation names it `what`: unsure if they disagree. */
 function contentAs(c: UtilityContent | null, what: string | null): UtilityContent | null {
-  return c === null || c.text == null || what === TEXT_WHAT ? c : { ...c, text: null };
+  const kinds = what !== null && Object.hasOwn(KINDS_OF, what) ? KINDS_OF[what] : undefined;
+  // An export tells of a file only that there is one (`other`): nothing disagrees.
+  if (c?.kind === undefined || c.kind === 'other' || kinds?.includes(c.kind) !== false) return c;
+  return { ...c, unsure: true };
 }
 
 /** How long a confirmation waits for its button: the player may think it over. */
@@ -421,8 +485,8 @@ export interface PlayerGenerated extends Generated {
  * The generators' outcomes, each paired with the confirmation it answers (§5.13): one naming what
  * was made, by that name (a confirmation's item, its full text for a blueprint); a story, or an
  * item made usable, which name nothing, the oldest of its kind waiting in that chat, a story's of
- * its place (the code both name, when its confirmation names one). One no confirmation waits for
- * is no one's.
+ * its place (the code both name, when its confirmation names one). One no confirmation waits for,
+ * or whose confirmation is of a player not known, is told of no one.
  *
  * A player asked again for a story, or an item made usable, in the same chat is waited for once,
  * by their latest confirmation: the earlier was left, or cancelled (`Operazione annullata.`, which
@@ -444,8 +508,9 @@ export class GenerationWatch {
   }
 
   /**
-   * A confirmation of `player`'s (the one whose command it replies to), at `t`; `content`, an item
-   * made usable's, its player's message the flow took (#33).
+   * A confirmation of `who`'s (the one whose command it replies to; a `player` of `''`, not the
+   * owner's, is one not known), at `t`; `content`, an item made usable's, its player's message the
+   * flow took (#33).
    */
   asked(
     m: { chat: string; text: string; id?: string | undefined },
@@ -457,7 +522,8 @@ export class GenerationWatch {
     if (asked === undefined) return false;
     this.waiting = this.waiting.filter((w) => t - w.t <= GENERATION_WAIT_MS);
     const unnamed = asked.kind === 'story' || asked.kind === 'utility';
-    if (unnamed)
+    // Two of players not known may be of two players: neither replaces the other.
+    if (unnamed && (who.owner || who.player !== ''))
       this.waiting = this.waiting.filter(
         (w) =>
           w.chat !== m.chat ||
@@ -476,7 +542,10 @@ export class GenerationWatch {
     return true;
   }
 
-  /** A message of the bot's at `t`: the outcome it is, with its player, if one waits for it. */
+  /**
+   * A message of the bot's at `t`: the outcome it is, with the player whose confirmation waits for
+   * it; no one's (a `player` of `''`, not the owner's), told whole all the same, if none does.
+   */
   answer(m: { chat: string; text: string }, t: number): PlayerGenerated | undefined {
     this.waiting = this.waiting.filter((w) => t - w.t <= GENERATION_WAIT_MS);
     const made = parseGenerated(m.text);
@@ -493,7 +562,17 @@ export class GenerationWatch {
       (w) => fits(w) && (made.kind !== 'story' || w.code === null || w.code === made.code)
     );
     const i = placed < 0 ? this.waiting.findIndex(fits) : placed;
-    if (i < 0) return undefined;
+    if (i < 0)
+      return {
+        ...made,
+        player: '',
+        owner: false,
+        cost: 0,
+        text: null,
+        confirmation: null,
+        what: null,
+        content: null,
+      };
     const [w] = this.waiting.splice(i, 1) as [Waiting];
     // An item made usable is named by its confirmation alone (#20).
     return {

@@ -173,12 +173,40 @@ describe('a player’s generator flow (#27)', () => {
       step: expect.objectContaining({ step: 'refusal' }),
       toCommand: 'item',
       of: { player: 'alice', owner: true, flow: 'item', how: 'reply' },
-      refused: { reason: 'flood', step: 'refusal', command: true, cost: null },
+      refused: {
+        reason: 'flood',
+        step: 'refusal',
+        text: 'Stai calmo maschio...',
+        command: true,
+        cost: null,
+      },
     });
     expect(c.bot('Stai calmo maschio...', DM, c.owner('/lore'))).toEqual({
       step: expect.objectContaining({ step: 'refusal' }),
     });
     expect(c.watch.flowOf()).toMatchObject({ open: true });
+  });
+
+  it('tells a refusal several could be of, each named; a script’s run with its content', () => {
+    const c = chat();
+    for (const p of ['bob', 'carol']) {
+      const cmd = c.player(p, '/generaoggetto');
+      c.bot("Stai per generare l'oggetto una pigna. Sei sicuro?", GROUP, cmd);
+    }
+    expect(c.bot("L'oggetto esiste già!", GROUP)).toMatchObject({
+      ambiguous: 2,
+      among: [
+        { player: 'bob', owner: false },
+        { player: 'carol', owner: false },
+      ],
+      refused: { reason: 'exists', text: "L'oggetto esiste già!" },
+    });
+    const usable = c.player('dave', '/generautilizzo');
+    c.bot("Inserisci il nome dell'oggetto che vuoi rendere usabile.", GROUP, usable);
+    c.player('dave', 'eccolo');
+    const run = 'Script compilato con successo! Di seguito il risultato di esecuzione: ok';
+    c.bot(run, GROUP);
+    expect(c.watch.flowOf('dave')?.input).toMatchObject({ text: 'eccolo', output: run });
   });
 
   it('gives a message replying to nothing in the group to the flow it can continue, or counts it ambiguous', () => {
@@ -265,9 +293,14 @@ describe('a player’s generator flow (#27)', () => {
     ).toMatchObject({
       of: { player: 'bob', how: 'order' },
     });
-    // A reply no step to their text: unread input, the flow kept.
+    expect(c.watch.flowOf('bob')?.input).toBeUndefined();
+    // A reply no step to their text: unread input, told whole, the flow kept.
     const text = c.player('bob', 'eccolo');
-    expect(c.bot('Un messaggio qualunque', GROUP, text)).toEqual({ inFlow: true });
+    expect(c.bot('Un messaggio qualunque', GROUP, text)).toMatchObject({
+      inFlow: true,
+      of: { player: 'bob', flow: 'utility' },
+      refused: { step: 'unread', reason: 'other', text: 'Un messaggio qualunque' },
+    });
     // A command of theirs answered unread: none of a step, but they are free.
     expect(c.bot('Un messaggio qualunque', GROUP, c.player('bob', '/generaoggetto'))).toMatchObject(
       {
@@ -443,7 +476,7 @@ describe('an item made usable’s content (#33)', () => {
       w.hear({ chat: GROUP, senderUsername: 'carol', id: '6', time: at(), text: 'ciao' }, 'alice')
     ).toEqual({});
     const photo = { chat: GROUP, message: '5', media: 'photo', kind: 'photo', text: null };
-    expect(w.flowOf('bob')?.input).toEqual({ ...photo, file: null });
+    expect(w.flowOf('bob')?.input).toEqual({ ...photo, file: null, url: null });
     expect(
       w.hear({ ...bot, id: '7', time: at(), text: CONFIRMED, replyTo: '1' }, 'alice')
     ).toMatchObject({
@@ -496,6 +529,7 @@ describe('an item made usable’s content (#33)', () => {
       kind: 'file',
       text: null,
       file: { name: 'pigna.png', mime: 'image/png', size: 12 },
+      url: null,
     });
     w.hear(
       { chat: DM, ...owner, id: '4', time: at(), text: '', media: { kind: 'audio' } },

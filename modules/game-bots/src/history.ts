@@ -16,12 +16,14 @@
  * - **Kept across a rebuild** (`keptAcross`): what no message tells, from the state before it: each
  *   amended author, every amendment again in order (a creation an amendment added, added again by
  *   its first author; by the creation's kind and name, or story text,
- *   so that it finds the same creation under the id the rebuild gives it), and the places', the
- *   guardians', the profile pictures', the stories' and the items' (#33) pictures' entries (the files stay in the
- *   store).
+ *   so that it finds the same creation under the id the rebuild gives it), the places', the
+ *   guardians', the profile pictures', the stories' and the items' (#33) pictures' entries, and what
+ *   the items made usable hold, with its files' (the files stay in the store).
  */
 import { type BusEvent } from '@megabottron1999/core';
 import { z } from 'zod';
+import { savedSchema } from '#src/contents.ts';
+import { contentSchema } from '#src/generators.ts';
 import { mediaEntrySchema } from '#src/media.ts';
 import { playerRefSchema } from '#src/player-ref.ts';
 import { INGREDIENTS_EVENT } from '#src/plugins/loregame.ts';
@@ -200,6 +202,8 @@ const before = z.looseObject({
         source: z.string().optional(),
         author: author.loose(),
         media: z.array(z.unknown()).optional(),
+        content: z.unknown().optional(),
+        saved: z.unknown().optional(),
         history: z.array(
           z.looseObject({ before: author.loose(), at: z.string(), reason: z.string() })
         ),
@@ -210,12 +214,13 @@ const before = z.looseObject({
 
 /**
  * The events that give a rebuilt state what the state `was` held that no message tells: its
- * places', its guardians', its players' profile pictures and its items' (#33) (`media`, `type`), and each amendment of a creation's author, in order
- * (`amend`, `type`), each at its own time. None of a state it cannot read.
+ * places', its guardians', its players' profile pictures and its items' (#33) (`types.media`), what
+ * its items made usable hold (`types.saved`), and each amendment of a creation's author, in order
+ * (`types.amend`), each at its own time. None of a state it cannot read.
  */
 export function keptAcross(
   was: unknown,
-  types: { media: string; amend: string }
+  types: { media: string; amend: string; saved: string }
 ): { events: BusEvent[]; pictures: number; amended: number } {
   const r = before.safeParse(was);
   if (!r.success) return { events: [], pictures: 0, amended: 0 };
@@ -273,6 +278,19 @@ export function keptAcross(
         ...(url === null || typeof url === 'string' ? { url } : {}),
       });
     }
+  // What the items made usable hold, and its files (src/contents.ts), by their creation's id.
+  for (const [creation, c] of Object.entries(r.data.creations ?? {})) {
+    const content = contentSchema.safeParse(c.content);
+    const saved = savedSchema.safeParse(c.saved);
+    if (!content.success) continue;
+    events.push({
+      type: types.saved,
+      t: 0,
+      creation,
+      content: content.data,
+      ...(saved.success ? { saved: saved.data } : {}),
+    });
+  }
   let amended = 0;
   for (const [id, c] of Object.entries(r.data.creations ?? {})) {
     // Added by an amendment (never seen): added again, by its first author.

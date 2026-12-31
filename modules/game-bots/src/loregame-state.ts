@@ -90,6 +90,7 @@ import {
   withSighting,
 } from '#src/bestiary.ts';
 import { type Companies, type Company, companyOf, idOf, paged, quoted } from '#src/companies.ts';
+import { savedAtFirst, savedSchema } from '#src/contents.ts';
 import {
   amended,
   type Creation,
@@ -100,8 +101,10 @@ import {
   madeSince,
   ordered,
   withAuthors,
+  withContent,
   withCreation,
   withCreationMedia,
+  withSaved,
 } from '#src/creations.ts';
 import {
   type Discoveries,
@@ -303,6 +306,11 @@ const TURN_EVENT = `${LOREGAME_PARSER}.turn`;
  * published, handed to the reducer by the node at its start, once. It fills what is missing alone.
  */
 export const CREATED_FACTS_EVENT = `${LOREGAME_PARSER}.createdFacts`;
+/**
+ * What became of the bytes of a creation's content (src/contents.ts): never published, handed to
+ * the reducer by the node that fetches them, or by a rebuild that keeps them.
+ */
+export const SAVED_EVENT = `${LOREGAME_PARSER}.saved`;
 export const CONSUMES: readonly string[] = [
   TURN_EVENT,
   BAN_EVENT,
@@ -353,6 +361,7 @@ export const CONSUMES: readonly string[] = [
   FLOW_EVENT,
   FLOW_REFUSED_EVENT,
   CREATED_FACTS_EVENT,
+  SAVED_EVENT,
 ];
 
 /**
@@ -2053,7 +2062,7 @@ function namedIn(e: BusEvent): Named[] {
     if (g.data.kind === 'recipe') return of(g.data.used ?? [], 'recipe');
     const made =
       g.data.kind === 'item' && g.data.name !== null && g.data.code !== null
-        ? [{ item: g.data.name, rarity: g.data.code, tags: [] }]
+        ? [{ item: g.data.name, rarity: g.data.code, tags: g.data.tags ?? [] }]
         : [];
     return of([...made, ...(g.data.gained === null ? [] : [g.data.gained])], 'generated');
   }
@@ -2220,6 +2229,8 @@ function withUsable(state: LoreState, item: unknown): LoreState {
   };
 }
 
+const levelSchema = z.object({ low: z.number(), high: z.number() }).nullable();
+
 /** What a generator's event says of what it created: the creation kept of it. */
 export const creationEventSchema = z.looseObject({
   kind: z.enum(CREATION_KINDS),
@@ -2231,6 +2242,8 @@ export const creationEventSchema = z.looseObject({
   gained: z.object({ item: z.string() }).nullable().optional(),
   what: z.string().nullable().optional(),
   content: contentSchema.nullable().optional(),
+  tags: z.array(z.string()).optional(),
+  level: levelSchema.optional(),
   media: z.string().nullable().optional(),
 });
 const seededSchema = creationSchema.pick({
@@ -2240,6 +2253,7 @@ const seededSchema = creationSchema.pick({
   text: true,
   gives: true,
   what: true,
+  content: true,
   at: true,
   chat: true,
   message: true,
@@ -2293,7 +2307,13 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
     if (!r.success) return state;
     let all = state.creations;
     for (const c of r.data.creations)
-      if (inSeason(state, c.at)) all = withCreation(all, { ...c, source: 'export', history: [] });
+      if (inSeason(state, c.at))
+        all = withCreation(all, {
+          ...c,
+          source: 'export',
+          history: [],
+          ...savedAtFirst(c.content),
+        });
     return keep(all);
   }
   if (e.type === AMEND_EVENT) {
@@ -2311,8 +2331,8 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
   const g = creationEventSchema.safeParse(e);
   const at = asIso(e.t);
   if (!g.success || !inSeason(state, at)) return state;
+  // None if not known: the creation is kept all the same.
   const author = authorOfEvent(state, e);
-  if (author === null) return state;
   const { answer, chat } = g.data;
   // A story's outcome is a photo of it, if its player gave one: its picture, not fetched yet.
   const source: MediaEntry['source'] | undefined =
@@ -2333,8 +2353,15 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
     ...(g.data.kind === 'recipe' ? { gives: g.data.gained?.item ?? null } : {}),
     // An item made usable: what it holds (#33).
     ...(g.data.kind === 'utility'
-      ? { what: g.data.what ?? null, content: g.data.content ?? null }
+      ? {
+          what: g.data.what ?? null,
+          content: g.data.content ?? null,
+          ...savedAtFirst(g.data.content),
+        }
       : {}),
+    // An item's outcome may say more after its rarity.
+    ...(g.data.kind === 'item' && g.data.tags !== undefined ? { tags: g.data.tags } : {}),
+    ...(g.data.kind === 'item' && g.data.level !== undefined ? { level: g.data.level } : {}),
     // A guardian is made where its player stands (§5.9).
     ...(g.data.kind === 'guardian' ? { place: standingAt(state, e) } : {}),
     ...(source === undefined ? {} : { media: [{ id: null, kind: 'unknown' as const, source }] }),
@@ -2581,6 +2608,7 @@ const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
   reduceFlow,
   reduceFlowRefused,
   reduceCreatedFacts,
+  reduceSaved,
 ];
 
 const flowRefusedSchema = z.looseObject({
@@ -2626,8 +2654,9 @@ function reduceFlowRefused(state: LoreState, e: BusEvent): LoreState {
 /**
  * What the event log told of the creations, where the state lacks it (src/backfill.ts): a recipe's
  * level and ingredients, and what its creation gives; the level of equipment a generator gave, on
- * its holder's copy; the place a guardian was made at. Nothing known is changed, and nothing the
- * creation cost, consumed or gave is counted again. The same twice changes nothing.
+ * its holder's copy; the place a guardian was made at; the message that held an item made usable's
+ * content. Nothing known is changed, and nothing the creation cost, consumed or gave is counted
+ * again. The same twice changes nothing.
  */
 function reduceCreatedFacts(state: LoreState, e: BusEvent): LoreState {
   if (e.type !== CREATED_FACTS_EVENT) return state;
@@ -2647,6 +2676,8 @@ function reduceCreatedFacts(state: LoreState, e: BusEvent): LoreState {
     if (c?.kind === 'guardian' && c.place == null)
       creations = withKey(creations, g.creation, { ...c, place: g.place });
   }
+  for (const { creation, content } of f.data.contents)
+    creations = withContent(creations, creation, content);
   let s: LoreState =
     recipes === state.recipes && creations === state.creations
       ? state
@@ -2671,6 +2702,27 @@ function reduceCreatedFacts(state: LoreState, e: BusEvent): LoreState {
       s = { ...s, players: withKey(s.players, key, { ...p, inventory }) };
   }
   return s;
+}
+
+const savedEventSchema = z.looseObject({
+  creation: z.string(),
+  content: contentSchema.optional(),
+  saved: savedSchema.optional(),
+});
+
+/**
+ * What became of the bytes of a creation's content (`SAVED_EVENT`), and the content itself where the
+ * state lacks it.
+ */
+function reduceSaved(state: LoreState, e: BusEvent): LoreState {
+  if (e.type !== SAVED_EVENT) return state;
+  const s = savedEventSchema.safeParse(e);
+  if (!s.success) return state;
+  const { creation, content, saved } = s.data;
+  const known =
+    content === undefined ? state.creations : withContent(state.creations, creation, content);
+  const creations = saved === undefined ? known : withSaved(known, creation, saved);
+  return creations === state.creations ? state : { ...state, creations };
 }
 
 const flowEventSchema = z.looseObject({
@@ -4266,6 +4318,7 @@ export const generatedSchema = z.looseObject({
   code: z.string().nullable(),
   gained: listedSchema.nullable(),
   used: z.array(listedSchema).optional(),
+  tags: z.array(z.string()).optional(),
   reward: z.number(),
   cost: z.number(),
   removed: z.enum(['Bene', 'Male', 'Neutrale']).nullable(),
@@ -4308,7 +4361,13 @@ function used(s: LoreState, whose: Whose, item: string, at: string, qty = 1): Lo
 function reduceGenerators(state: LoreState, e: BusEvent): LoreState {
   if (e.type !== GENERATED_EVENT && e.type !== USED_EVENT) return state;
   const whose = whoseOf(e);
-  if (whose === undefined) return state;
+  // One of a player not known: it is no one's inventory, but what it changes for all holds.
+  if (whose === undefined)
+    return withoutSeasonGenerators(
+      state,
+      generatedSchema.safeParse(e).data?.removed ?? null,
+      asIso(e.t)
+    );
   const at = asIso(e.t);
   const name = whose.owner ? ownerKey(state) : whose.player;
   let s = state;
@@ -4334,19 +4393,24 @@ function reduceGenerators(state: LoreState, e: BusEvent): LoreState {
     if (g.data.kind === 'guardian' && typeof here?.code === 'string')
       s = { ...s, guardians: withKey(s.guardians, here.code, true) };
   }
-  const removed = g.data.removed;
-  if (removed !== null)
-    for (const [player, q] of Object.entries(s.players)) {
-      const faction = Object.hasOwn(q.stats, 'alignment') ? q.stats['alignment']?.value : undefined;
-      if (faction !== removed) continue;
-      const w: Whose = player === ownerKey(s) ? { owner: true } : { owner: false, player };
-      const inv = inventoryOf(s, w);
-      const h = inv === undefined ? undefined : own(inv.items, GENERATORS.season);
-      if (inv === undefined || h === undefined || h.qty === 0) continue;
-      const items = withItem(inv.items, GENERATORS.season, { ...h, qty: 0, date: at });
-      s = withInventory(s, w, { ...inv, items, held: heldOf(items) }, at);
-    }
-  return s;
+  return withoutSeasonGenerators(s, g.data.removed, at);
+}
+
+/** `s` with no season generator held by any player of `faction`'s, once a season was made of it. */
+function withoutSeasonGenerators(s: LoreState, faction: string | null, at: string): LoreState {
+  if (faction === null) return s;
+  let next = s;
+  for (const [player, q] of Object.entries(s.players)) {
+    const theirs = Object.hasOwn(q.stats, 'alignment') ? q.stats['alignment']?.value : undefined;
+    if (theirs !== faction) continue;
+    const w: Whose = player === ownerKey(next) ? { owner: true } : { owner: false, player };
+    const inv = inventoryOf(next, w);
+    const h = inv === undefined ? undefined : own(inv.items, GENERATORS.season);
+    if (inv === undefined || h === undefined || h.qty === 0) continue;
+    const items = withItem(inv.items, GENERATORS.season, { ...h, qty: 0, date: at });
+    next = withInventory(next, w, { ...inv, items, held: heldOf(items) }, at);
+  }
+  return next;
 }
 
 const countedSchema = listedSchema.extend({ qty: z.number() });

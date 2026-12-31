@@ -15,8 +15,9 @@
  * - **What is kept,** as the places' pictures are (src/media.ts, docs/game-bots.md §6.2): a photo,
  *   fetched through the account's `photo` and kept by its hash (`image`); a fetch that failed,
  *   `unknown`, tried again with the bounded retries; a GIF, or a picture sent as a file, which
- *   `photo` does not fetch, or a message it finds no photo in, `other`, and told the owner. Anything
- *   else (an audio, a text, a script) is no picture.
+ *   `photo` does not fetch, or a message it finds no photo in, `other`, a use's told the owner.
+ *   Anything else (an audio, a text, a script) is no picture. What an item made usable holds is
+ *   kept whole beside its creation, whatever it is (src/contents.ts).
  * - **A use is kept as soon as it is read** (`withUse`, the reducer's, game-bots 0.71.0): its entry
  *   `unknown` until fetched, live or replayed from a rebuild's history alike; each start asks for
  *   every use not fetched (`usesWanted`), the backfill of the past ones.
@@ -245,12 +246,14 @@ const utilitySchema = z.looseObject({
 
 /**
  * What a parser event asks of the state for an item's picture: a photo to fetch (`sight` alone);
- * a picture `photo` cannot fetch, kept as `other` and told (`sight` and `notice`); a use naming
- * no one usable item, told (`notice` alone).
+ * a GIF or a picture sent as a file, which `photo` does not fetch (`other`), a use's told too
+ * (`notice`); a use naming no one usable item, told (`notice` alone).
  */
 export interface ItemAsk {
   sight?: Sight;
   notice?: string;
+  /** No photo: kept as `other`. */
+  other?: true;
   /** A link preview Telegram had not built yet (#36): its picture asked for later, not now. */
   later?: true;
 }
@@ -258,8 +261,9 @@ export interface ItemAsk {
 /**
  * What the parser event `e` asks for an item's picture (#33), `catalogue` giving the catalogue as
  * the state holds it then (asked for a use alone): a use's answer, or a creation's content, that is
- * a photo, to fetch; one that is a GIF or a picture sent as a file, kept as such and told; a use
- * naming no one usable item, told; none else.
+ * a photo, to fetch; one that is a GIF or a picture sent as a file, kept as such, a use's told (a
+ * creation's is kept whole with what the item holds, src/contents.ts); a use naming no one usable
+ * item, told; none else.
  */
 export function itemAskOf(
   e: BusEvent,
@@ -300,7 +304,12 @@ export function itemAskOf(
     by = { player: g.data.player, owner: g.data.owner };
   } else return undefined;
   const sight: Sight = { entity: 'item', key: item, name: item, chat, message, via, at, by };
-  return media === 'photo' ? { sight } : { sight, notice: unfetchableText(item, via, media) };
+  if (media === 'photo') return { sight };
+  return {
+    sight,
+    other: true,
+    ...(via === 'use' ? { notice: unfetchableText(item, via, media) } : {}),
+  };
 }
 
 /** A picture of an item, as its read gives it: who, when, and the picture. */

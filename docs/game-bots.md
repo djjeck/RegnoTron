@@ -1,6 +1,6 @@
 # The game bots RegnoTron reads
 
-Documented as of 30 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
+Documented as of 31 Dec 2026. Besides NorelecBot ([game-rules.md](game-rules.md)), the game's group
 has other game bots, each with its own game played one turn at a time. RegnoTron reads the turns of
 two of them, @LoreGameBot and @EpicLorelecBot, in `modules/game-bots/`: their reply grammars
 (`src/replies.ts`) and their parser plugins in `src/plugins/`. @InventoryBot's parser, the plugin
@@ -791,11 +791,16 @@ use in the same chat replaces their earlier one: the earlier was left or cancell
 (`Operazione annullata.`, replying to nothing, names no one), and its text is not the one made [M:
 of the season's 60 stories, the oldest alone credited 2 to another player than the one whose
 confirmation came seconds before (one of another place, one behind a player's earlier confirmation
-they had asked again), and gave 6 a text their player had left]. An outcome nothing waits for is no
-one's. Each generator used is one of its kind consumed (`un generatore di oggetti`, `… di storie`,
-`… di guardiani`, `… di stagioni`, `… di utilizzi`, `… di equipaggiabili`, `… di blueprint`,
-`… di ricette`). **A restart** between a confirmation, or a recipe's preview, and its outcome loses
-nothing: the parser keeps those waiting in its store (`waiting`), each with its own 15 minutes.
+they had asked again), and gave 6 a text their player had left]. An outcome nothing waits for, or
+whose confirmation replies to a message never heard, is published all the same, of no player
+(`player` none), with whatever its confirmation said. Each generator used is one of its kind
+consumed (`un generatore di oggetti`, `… di storie`, `… di guardiani`, `… di stagioni`,
+`… di utilizzi`, `… di equipaggiabili`, `… di blueprint`, `… di ricette`). **A restart** loses
+nothing: the parser keeps in its store the confirmations and the previews waiting for their outcome
+(`waiting`), each with its own 15 minutes; and the messages an answer of the bot's may still be to
+(`flow-said`: each `/genera…` of the last 30 minutes, and every message of a player whose flow is
+open or confirmed), so that a prompt, a picker or a confirmation heard after the restart is still
+its player's.
 
 **`/usa <item>`** uses an item. Of the game's own, only two are consumed [M]: the neutrality ticket
 (§5.9) and the moving box, `uno scatolone da trasloco 📦`, whose answer names its player and what it
@@ -811,29 +816,34 @@ guardians, 9 blueprints, 8 seasons) and 375 outcomes (164 items, 90 equipment, 6
 usable, 21 guardians, 8 seasons, 7 blueprints), every one paired with its player, and 6 recipes
 created of 6 (§5.14); each confirmation no outcome answered was cancelled, refused (a name taken,
 coins lacking) or left. A creation made in another player's private chat with the bot is never seen:
-its author is the amendment's (§6.4). **`loregame.generated`** carries each outcome paired:
-`player`, `owner`, `kind` (`item`, `story`, `guardian`, `season`, `utility`, `equipment`,
+its author is the amendment's (§6.4). **`loregame.generated`** carries each outcome: `player` (none
+if not known), `owner`, `kind` (`item`, `story`, `guardian`, `season`, `utility`, `equipment`,
 `blueprint`), `name`, `code` (an item's rarity, a guardian's level, a season's or a story's code),
 `gained` (the item it gave: equipment assembled, a blueprint's copy; `item`, `rarity`, `tags`,
 `level`), `reward` and `cost` in coins, and `removed` (the faction whose season generators went),
-and `answer`, the outcome's message id (its photo, §6.2), with `media`, what that message carries
-(`photo` for a season's or a story's picture; none for nothing); `confirmation`, the message id of
-the confirmation it answers (a guardian's is a photo of it, the picture its player gave, §6.7); and
-`text`, a story's, as its confirmation recites it: in quotes and a full stop before its question [M:
-every one since the reset, 60 stories], `… che recita: "<text>". Sei sicuro?`, for a new story
-(`Stai per generare una nuova storia …`) and one added to a place's
+`tags` and `level` (an item made: what its outcome says after its rarity, its level range none if it
+gives none), and `answer`, the outcome's message id (its photo, §6.2), with `media`, what that
+message carries (`photo` for a season's or a story's picture; none for nothing); `confirmation`, the
+message id of the confirmation it answers (a guardian's is a photo of it, the picture its player
+gave, §6.7); and `text`, a story's, as its confirmation recites it: in quotes and a full stop before
+its question [M: every one since the reset, 60 stories], `… che recita: "<text>". Sei sicuro?`, for
+a new story (`Stai per generare una nuova storia …`) and one added to a place's
 (`Stai per aggiungere una storia per <place> …`); the text as its player wrote it, lines and inner
 quotes kept. An item made usable is named by its confirmation (`name`), its outcome naming none. An
 item made usable's carries `what`, what it holds as its confirmation names it, in the bot's words
 (`il messaggio`, `l'audio`, `lo script`, `la GIF`, `l'immagine`; none if it names none), and
 `content`, its player's message the bot took as its content: the latest they sent while their flow
-waited for input (`src/flows.ts`), from any chat, `{ chat, message, media, kind, text, file }`:
-`media` the picture it carries (`photo`, `animation` a GIF, `file` a picture sent as a file; none
-for anything else); `kind` what it is (`text`, one of the pictures', `audio` for a voice note too,
-`script` for a `.ts` file, `other`); `text` a text's words, only where the confirmation says the bot
-took a message (`il messaggio`), up to 4,096 characters, Telegram's own limit; `file` its file's
-name, media type and size, its bytes not kept. None if not heard. **`loregame.used`** carries each
-box opened: `player`, `owner`, `item` and `found` (each `item`, `rarity`, `tags`, `level`).
+waited for input (`src/flows.ts`), from any chat,
+`{ chat, message, media, kind, text, file, url, output?, unsure? }`: `media` the picture it carries
+(`photo`, `animation` a GIF, `file` a picture sent as a file; none for anything else); `kind` what
+it is (`text`, one of the pictures', `audio`, `voice`, `video`, `sticker`, `script` for a `.ts`
+file, whatever media type Telegram gives it, or `other`); `text` its words, whole: a text's, or a
+file's or a picture's caption; `file` its file's name, media type and size (its bytes are the
+state's to fetch, §6.9); `url` the page its link's preview is of; `output`, a script's, the bot's
+message of its trial run (`Script compilato con successo! …`), whole; and `unsure` where the
+confirmation names another kind than this message (`l'audio`, the latest heard being a text): the
+one the bot took was likely not heard. None if none was heard. **`loregame.used`** carries each box
+opened: `player`, `owner`, `item` and `found` (each `item`, `rarity`, `tags`, `level`).
 
 **A `/usa` answered with a picture**: an item made usable that holds a picture answers the player's
 `/usa[@LoreGameBot] <text>` with a photo and no caption, in reply to the command, in the group as in
@@ -994,12 +1004,18 @@ account reads, by time:
   an answer to a command that is no step), `message` (the bot's message's id) and `playback`.
   **`loregame.flowRefused`** is published at each refusal of a player's flow, one that ends it
   (`refusal`) or keeps it open (`retry`), after its confirmation too, where no flow opens or closes:
-  `chat`, `player`, `owner`, `flow`, `step`, `message`, `playback`, `reason` (`src/refusals.ts`:
-  `item`, `coins`, `level`, `length`, `several`, …), the amounts it names (`coins`, `level`, a
-  text's `min` and `max`, a file's `mb`, a season's `place`, the `query` many items match and those
-  listed, `items`, each `item` and `rarity`), `command`, whether it answers the `/genera…` itself,
-  and `cost`, the coins their confirmation said it costs. One several flows could be refused by is
-  not published. The parser keeps the flows across a restart (its store's `flows`), as it keeps the
+  `chat`, `player`, `owner`, `flow`, `step`, `text` (the bot's message, whole), `message`,
+  `playback`, `reason` (`src/refusals.ts`: `item`, `coins`, `level`, `length`, `several`, …), the
+  amounts it names (`coins`, `level`, a text's `min` and `max`, a file's `mb`, a season's `place`,
+  the `query` many items match and those listed, `items`, each `item` and `rarity`), `command`,
+  whether it answers the `/genera…` itself, and `cost`, the coins their confirmation said it costs.
+  One several flows could be refused by names no `player`, and each it could be of in `among`. **An
+  answer in a flow in no format known** is published too, its `step` `unread`: one replying to a
+  player's `/genera…`, or to their input while their flow is open, theirs; one replying to nothing,
+  of a format the parser reads nowhere (`isKnownFormat`, `src/formats.ts`), while a flow confirmed
+  in that chat may be refused or the player of an open one has just written there (in private, the
+  owner's), of no `player`, each it could be of in `among`: nothing says that it is a refusal, only
+  that it may be. The parser keeps the flows across a restart (its store's `flows`), as it keeps the
   bans; `loregame-state` keeps them and holds the owner's commands while theirs is open (§6).
 
 Over the exports (`npm run lore-check`, every season, measured on 4 Dec 2026), the **Flows** check
@@ -1655,15 +1671,17 @@ wanting one asks the state, not Telegram:
   downloaded, refused) is retried after 1 minute, 10 minutes, 1 hour, 6 hours, then 24 hours
   (`PICTURE_RETRIES`), five retries, then waits for its next sight, a warning logged at each failure
   and one at the last (`given up until its next sight`). A message without a photo is final, never
-  retried. Each wait is a timer outside the queue, which queues the fetch like any other when due,
-  so a retry never holds the others up; a retry no longer wanted is dropped: the place or guardian
-  pictured since, or the player's newer profile seen. A new sight fetches at once, the retry due of
-  an earlier one dropped and the count started anew. The retries due are in memory alone, so **each
-  start asks once** for the picture of every guardian with none whose message is known (its
-  confirmation, else its latest fight, as the state holds them; no read of the log), and logs how
-  many (`the guardians' pictures still wanted: <n> asked for at the start`): a start is the backfill
-  after an outage. A start also asks for each item's use whose picture is not fetched (§6.8). A
-  player's is not asked for at a start (§6.1), nor is a place's.
+  retried. What an item made usable holds is retried on, every 24 hours (§6.9). Each wait is a timer
+  outside the queue, which queues the fetch like any other when due, so a retry never holds the
+  others up; a retry no longer wanted is dropped: the place or guardian pictured since, or the
+  player's newer profile seen. A new sight fetches at once, the retry due of an earlier one dropped
+  and the count started anew. The retries due are in memory alone, so **each start asks once** for
+  the picture of every guardian with none whose message is known (its confirmation, else its latest
+  fight, as the state holds them; no read of the log), and logs how many
+  (`the guardians' pictures still wanted: <n> asked for at the start`): a start is the backfill
+  after an outage. A start also asks for each story's picture and each item's use not fetched
+  (§6.8), and for what each item made usable holds (§6.9). A player's is not asked for at a start
+  (§6.1), nor is a place's.
 - **An entry** is `{ id, kind, mime?, width?, height?, source: { chat, message, via, at } }`: `id`
   `sha256:<hex>` of the bytes; `kind` `image` (kept), `other` (the message holds no photo: another
   kind of media, its source alone), or `unknown` (not fetched: no `photo` edge, or the fetch failed;
@@ -1679,9 +1697,9 @@ wanting one asks the state, not Telegram:
   places showing it; never in `state.json`. `state.media({ id })` answers them as the core's
   `MediaResult` (D153), `{ ok: true, media: { data, mime, width?, height? } | null }` or
   `{ ok: false, error }`, as `photo` does; `state.places()` carries the entries.
-- **The stories are not kept**, so their pictures are not. None was ever kept from a turn, so no
-  guardian's picture was taken for a story's [M: the live state on 7 Dec 2026 kept 19 entries, all
-  of places: 16 seeded from the exports, 2 arrivals, 1 `/v`, none of a turn]: nothing to move.
+- **A story's picture is its creation's alone,** none is kept from a turn: no guardian's picture was
+  taken for a story's [M: the live state on 7 Dec 2026 kept 19 entries, all of places: 16 seeded
+  from the exports, 2 arrivals, 1 `/v`, none of a turn]: nothing to move.
 - **Seeded from the exports** (tools/media-seed): an export made with its photos holds them, by
   message. Over the owner's exports (one holds photos, 22–26 Oct 2026: 881), `npm run lore-check`
   counts, since the reset, 8 creation cards of seasons read (1 with its photo), 60 of stories (1),
@@ -1783,9 +1801,10 @@ who made it.
   game's at any time, so the season's earliest by a name is the one it means; a copy of the same
   name (a blueprint duplicated, equipment assembled again) is a creation of its own.
 - **Each entry:** `kind`, `name`, `code` (as §5.13), `text` (a story's), `at`, `chat` and `message`
-  (its outcome's, the way to its picture; none if not seen), `source` (`live`, `export` or
-  `amended`: how it was first known), `author` (`player`, a reference, §6.3, and `via`: `seen` or
-  `amended`) and `history` (each amendment: the author before, when, why).
+  (its outcome's, the way to its picture; none if not seen), an item's `tags` and `level` as its
+  outcome told them, `source` (`live`, `export` or `amended`: how it was first known), `author`
+  (`player`, a reference, §6.3, none if not known, and `via`: `seen` or `amended`) and `history`
+  (each amendment: the author before, when, why).
 - **The season** bounds it (`season.since`, §6.1): a creation before it is not kept; a name made
   again after a reset is a new creation, possibly another author's. A new start drops those before
   it at the next start.
@@ -1793,6 +1812,10 @@ who made it.
   amendment's entry whenever it was made, and within two minutes one told otherwise (a seed of an
   HTML export, which names a chat by its title; an outcome without its message id). Merged, it keeps
   the message, the earliest time, and its author: an amended one always, else one with an id.
+- **A creation of a player not known** (its outcome heard, whose it is not told, §5.13) is kept as
+  any other, its author's `player` none, until a seed, a replay or an amendment tells them; it takes
+  no one's generator nor coins. A consumer that offers works without an author to be claimed tells
+  it by that from one the game never saw created.
 - **An author known by username alone** (their id not seen yet) is known by their id instead once
   the state links the two (§6.3); a reader is given the reference, and looks the username up.
 - **Amendable after creation:** a creation in a private chat with the bot is never seen, so its
@@ -1807,8 +1830,9 @@ who made it.
   and `gives`, the item it makes, which a consumer credits to the recipe's author when no creation
   of that item accounts for it; the game's secret until the recipe is made (§6).
 - **A guardian's** `place` is the code of the place it was made at, where its player surely stood;
-  none if not known. **An item made usable's** `what` and `content` are what it holds (§5.13). **A
-  story's** `media` is its picture (§6.2), `unknown` until fetched; absent without one.
+  none if not known. **An item made usable's** `what` and `content` are what it holds (§5.13), and
+  `saved` what became of its bytes (§6.9). **A story's** `media` is its picture (§6.2), `unknown`
+  until fetched; absent without one.
 - **The migration to 0.85.0** leaves a mark in the node's store (`creations-backfill`): the next
   start reads the event log once and fills in what the state lacks of the creations in it
   (`src/backfill.ts`): a recipe's level, ingredients and `gives`; the level range of equipment a
@@ -1816,11 +1840,17 @@ who made it.
   only where its player's sightings next before and next after it, each within a day, are of one
   place. Nothing known is changed, and no coin, generator or item is counted again; without the log,
   nothing is filled. A migration, not a rebuild, for the reason of 0.68.0's (§6.7).
+- **The migration to 0.86.0** marks the picture of every story kept without one as not fetched
+  (`unknown`), so that the start asks for it, and leaves the same mark: the next start fills in,
+  from the log, the message that held what each item made usable holds, where not known, and asks
+  for its bytes (§6.9).
 - **Reads:** `state.creations({ player?, kind?, name?, text?, since? })`, the earliest first, by a
   player (a username in any case, or an id); `state.creation({ id? | kind + name | kind + text })`,
   one. **`loregame-state.created`** announces each new one, from live news alone.
 - **Seeded from the exports** (tools/creations-seed): each creation in them, its author by the id of
-  the command its confirmation replies to. The node merges it at its next start, by the rules above.
+  the command its confirmation replies to, none where no message ties it to one. The node merges it
+  at its next start, by the rules above: one kept already takes what it lacks (what an item made
+  usable holds, with the words an export adds to it).
 - The migration to 0.59.0 starts it empty.
 - **Rebuilt from the exports** (§6.5): a history replays every creation the exports hold, so no seed
   is needed; the amended authors are kept across it.
@@ -1882,8 +1912,9 @@ reaches the past too.
   author, in order, each at its own time (a creation an amendment added, added again by its first
   author; each found by its kind and name or story text, the id the rebuild gives it being the
   export's); and the pictures' entries, the places', the guardians', the stories' and the players'
-  profile pictures' (the files stay in the store). Handed to the reducer as history: nothing is
-  announced, and no picture is fetched.
+  profile pictures'; and what the items made usable hold, with what became of its bytes (§6.9; the
+  files stay in the store). Handed to the reducer as history: nothing is announced, and no picture
+  is fetched.
 - **A profile's media** (§5.5) is never an export's: an exported message tells no media, so
   tools/lore-history leaves a profile's `media` out (not told, rather than none), and a profile both
   read is given the log's.
@@ -2083,10 +2114,10 @@ picture rather than one drawn for it.
   a picture is kept as `other`, **told no one**: a preview without a picture is no picture, as a
   text is (one heard without a picture is not kept at all). **Live only:** the exports keep no link
   preview (§6.5), so the backfill of the past uses does not find these. A GIF or a picture sent as a
-  file, which `photo` does not fetch, is kept as `other` and **the owner told**
-  (`The picture of <item> shown by a /usa | given at its creation is a GIF | a picture sent as a file …, which cannot be fetched: not kept.`).
-  An audio, a text, a script's output is no picture. A notice is never raised for an event played
-  back.
+  file, which `photo` does not fetch, is kept as `other`, and a use's is **told the owner**
+  (`The picture of <item> shown by a /usa is a GIF | a picture sent as a file, which cannot be fetched: not kept.`);
+  a creation's is kept whole with what the item holds (§6.9), and told no one. An audio, a text, a
+  script's output is no picture. A notice is never raised for an event played back.
 - **Each entry:** `{ player, media, url? }`, `player` who used it or made it usable (a reference,
   §6.3; none if not known), `media` the picture's entry (§6.2, `via` `use` or `utility`), and, a use
   shown through a link preview's, `url`, the page's URL as Telegram resolved it (none if not told;
@@ -2107,8 +2138,7 @@ picture rather than one drawn for it.
   bounded retries (§6.2), and logs
   `the items' uses' pictures still wanted: <n> asked for at the start`. A start so makes one fetch
   per such use, of every item (several uses of an item are each fetched), besides the guardians'.
-  The creations' pictures are not asked for again: their content message is the live parser's flows'
-  alone (a rebuild's creation carries its `what`, not a picture).
+  The creations' pictures are not asked for again here: what each item holds is, a photo too (§6.9).
 - **The backfill of the past uses**, through the usual rebuild (§6.5): a replay of the exports
   (MegaBotTron1999's D246 and D247: a message without a caption kept, its media told) hears each
   `/usa` answered with a photo, which has no caption, and the history carries it. The usual Telegram
@@ -2128,3 +2158,32 @@ picture rather than one drawn for it.
   (`the past uses told the owner: <n>`).
 - **Kept across a rebuild** (§6.5), as the other pictures. The migration to 0.70.0 adds the section
   empty.
+
+### 6.9 What the items made usable hold
+
+The state keeps **the bytes of what each item made usable holds**, whatever it is: a script, an
+audio, a voice note, a video, a GIF, a picture or any other file (`src/contents.ts`). Its creation
+(§6.4) has the message that held it (`content`, §5.13), whose words are the content of a text, and,
+for any other kind, `saved`: `{ state, id, mime?, size?, name?, why? }`.
+
+- **Fetched through the account**, by its message, at its creation heard live and at each start
+  while still wanted, on the input `photo` of the pictures (§6.2), after them and one at a time: a
+  photo by the account's `photo`, anything else by its `file` (MegaBotTron1999's D255), each asked
+  where the other finds nothing, since each answers none for what is the other's. A photo kept as
+  its item's picture already (§6.8) is not fetched again.
+- **`state`:** `kept`, its bytes in the node's files, `sha256-<hex>`, `id` for
+  `state.media({ id })`; `wanted`, still to fetch, `why` not yet; `none`, its message found to hold
+  no file and no photo; `gone`, its message no longer in the chat. Once kept, a content whose
+  message told no file (one of an export, or heard before its kind was told) takes its file's name,
+  type and size, and its kind.
+- **Never dropped without a word.** A failed fetch is tried again as a picture's is (§6.2), its last
+  delay, 24 hours, again and again, since a content has no next sight; the network's own wait is
+  kept if longer. A file over what the node's files may take, one or all together, is not kept and
+  stays `wanted`, asked for at each start: the state sets no limit of its own. The owner is told
+  (`Not kept yet: what <item> holds (message <id>): <why>`, `Not kept: …` when for good) of one over
+  the space, gone, or refused, once for each reason, and of one still failing after the last retry;
+  every failure is in the log. The space is the owner's to give (the node's `filesMaxMb`).
+- **The past ones** are asked for too: the migration to 0.86.0 fills the messages in from the event
+  log (§6.4), and a seed of the exports (tools/creations-seed) those from before it. An export tells
+  the words of a text, which the account's actions do not: a text whose words neither the log nor an
+  export tells is `none`, its words not known.

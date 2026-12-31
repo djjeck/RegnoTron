@@ -11,8 +11,10 @@ import {
   ordered,
   SAME_WITHIN_MS,
   sameAs,
+  withContent,
   withCreation,
   withCreationMedia,
+  withSaved,
 } from './creations.ts';
 
 // Invented players, chats and creations; the bot's own words are the game's.
@@ -32,6 +34,48 @@ const made = (o: Partial<Creation> = {}): Creation => ({
   ...o,
 });
 const one = (c: Creation): Creations => withCreation({}, c);
+
+describe('what an item made usable holds', () => {
+  const content = (message: string, o: object = {}) => ({ chat: 'g', message, media: null, ...o });
+  const kept = { state: 'kept', id: 'sha256:00', mime: 'audio/mpeg', size: 3 } as const;
+  const usable = (o: Partial<Creation> = {}) => made({ kind: 'utility', code: null, ...o });
+  const [ID] = Object.keys(one(usable())) as [string];
+
+  it('takes what another telling of the same message adds, its bytes kept', () => {
+    const all = withSaved(one(usable({ content: content('5') })), ID, kept);
+    const told = content('5', { kind: 'voice', text: 'Eccola' });
+    expect(withCreation(all, usable({ content: told }))[ID]).toMatchObject({
+      content: { message: '5', kind: 'audio', text: 'Eccola' },
+      saved: kept,
+    });
+    // Another message's changes nothing: the first told is as sure.
+    expect(withCreation(all, usable({ content: content('6') }))).toBe(all);
+  });
+
+  it('is one told surely over one that is not, wanted anew', () => {
+    const unsure = one(usable({ content: content('5', { kind: 'text', unsure: true }) }));
+    const sure = content('6', { kind: 'audio' });
+    const now = { content: sure, saved: { state: 'wanted', id: null } };
+    expect(withCreation(unsure, usable({ content: sure }))[ID]).toMatchObject(now);
+    expect(withContent(unsure, ID, sure)[ID]).toMatchObject(now);
+    expect(withContent(unsure, ID, content('7', { unsure: true }))).toBe(unsure);
+    const words = content('8', { kind: 'text', text: 'Ciao.' });
+    const wrong = one(usable({ content: content('5', { kind: 'audio', unsure: true }) }));
+    const both = withCreation(withSaved(wrong, ID, kept), usable({ content: words }));
+    expect(both[ID]).toMatchObject({ content: words });
+    expect(both[ID]).not.toHaveProperty('saved');
+  });
+
+  it('is told of an item made usable alone, once', () => {
+    expect(withContent(one(made()), ID, content('5'))[ID]).not.toHaveProperty('content');
+    expect(withContent({}, ID, content('5'))).toEqual({});
+    const all = withContent(one(usable()), ID, content('5'));
+    expect(withContent(all, ID, content('6'))).toBe(all);
+    expect(withSaved(one(usable()), ID, kept)[ID]).not.toHaveProperty('saved');
+    const done = withSaved(all, ID, kept);
+    expect(withSaved(done, ID, kept)).toBe(done);
+  });
+});
 
 describe('a creation’s id', () => {
   it('is its outcome’s message, else its kind and what it is called, else when made', () => {

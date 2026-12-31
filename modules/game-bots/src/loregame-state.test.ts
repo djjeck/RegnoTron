@@ -116,6 +116,7 @@ describe('the loregame state', () => {
       'loregame.flow',
       'loregame.flowRefused',
       'loregame.createdFacts',
+      'loregame.saved',
     ]);
   });
 
@@ -1882,7 +1883,7 @@ describe('who created what (#20)', () => {
     ]);
     // Heard again (a replay): one, nothing announced.
     expect(reduce(s, generated()).creations).toBe(s.creations);
-    // A story by its text; a creation of no one's, or not one, none.
+    // A story by its text; one of a player not known, kept of no one; not one, none.
     const story = reduce(
       s,
       generated({ kind: 'story', name: null, code: 'B1', text: 'Un drago dorme.', answer: '51' })
@@ -1890,9 +1891,17 @@ describe('who created what (#20)', () => {
     expect(creationOf(story, { kind: 'story', text: 'Un drago dorme.' })).toMatchObject({
       id: '-1001/51',
     });
-    expect(reduce(s, generated({ playerName: '', playerId: null, answer: '52' })).creations).toBe(
-      s.creations
-    );
+    const noOne = reduce(s, generated({ playerName: '', playerId: null, answer: '52' }));
+    expect(noOne.creations['-1001/52']).toMatchObject({
+      name: 'La lampada blu 💡',
+      author: { player: null, via: 'seen' },
+    });
+    expect({ ...noOne, creations: null }).toEqual({ ...s, creations: null });
+    // Its player told since: theirs.
+    expect(reduce(noOne, generated({ answer: '52' })).creations['-1001/52']?.author).toEqual({
+      player: { id: '1001' },
+      via: 'seen',
+    });
     expect(reduce(s, generated({ kind: 'nope', answer: '53' })).creations).toBe(s.creations);
   });
 

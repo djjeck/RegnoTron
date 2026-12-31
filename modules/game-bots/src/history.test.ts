@@ -179,8 +179,37 @@ describe('a history merged with the log', () => {
 
 describe('what a rebuild keeps of the state before it', () => {
   const VIA = 'creation';
-  const TYPES = { media: 'loregame.media', amend: 'loregame.amendCreation' };
+  const TYPES = {
+    media: 'loregame.media',
+    amend: 'loregame.amendCreation',
+    saved: 'loregame.saved',
+  };
   const source = { chat: GROUP, message: '5', via: VIA, at: '2026-10-01T10:00:00.000Z' };
+
+  it('gives what the items made usable hold, and what became of its bytes', () => {
+    const saved = { state: 'kept', id: 'sha256:00', mime: 'audio/mpeg', size: 9 };
+    const usable = {
+      kind: 'utility',
+      name: 'una pigna',
+      text: null,
+      at: source.at,
+      author: { player: { id: '1' }, via: 'seen' },
+      history: [],
+    };
+    const audio = { chat: GROUP, message: '4', media: null, kind: 'audio' };
+    const words = { chat: GROUP, message: '5', media: null, kind: 'text', text: 'Ciao.' };
+    const was = {
+      creations: {
+        [`${GROUP}/5`]: { ...usable, content: audio, saved },
+        [`${GROUP}/6`]: { ...usable, content: words },
+        [`${GROUP}/7`]: { ...usable, content: null },
+      },
+    };
+    expect(keptAcross(was, TYPES).events).toEqual([
+      { type: 'loregame.saved', t: 0, creation: `${GROUP}/5`, content: audio, saved },
+      { type: 'loregame.saved', t: 0, creation: `${GROUP}/6`, content: words },
+    ]);
+  });
 
   it('gives the stories’ pictures, by their creation’s id', () => {
     const media = [{ id: null, kind: 'unknown', source }];

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  type ContentKind,
   FLOOD_GUARD,
   FLOW_COMMANDS,
   flowCommandOf,
@@ -140,8 +141,15 @@ describe('a generator’s outcome', () => {
         gained: null,
         reward: 1000,
         removed: null,
+        extra: { tags: ['cibo'], level: { low: 3, high: 5 } },
       }
     );
+    // Brackets before the rarity are the name's.
+    expect(parseGenerated(`${MADE}una pigna [Y] [secca] [B2]!`)).toMatchObject({
+      name: 'una pigna [Y] [secca]',
+      code: 'B2',
+      extra: { tags: [], level: null },
+    });
     expect(parseGenerated(`${MADE}il guardiano Gino [L3]!`)).toMatchObject({
       kind: 'guardian',
       name: 'Gino',
@@ -203,13 +211,52 @@ describe('pairing an outcome with its confirmation', () => {
       player: 'bob',
       text: 'Due.',
     });
-    // Another chat's, or none waiting: no one's.
-    expect(w.answer({ chat: 'h', text: `${MADE}una pigna [B1]!` }, T + 5)).toBeUndefined();
+    // Another chat's, or none waiting: told all the same, of no one.
+    const noOne = { player: '', owner: false, confirmation: null, text: null };
+    expect(w.answer({ chat: 'h', text: `${MADE}una pigna [B1]!` }, T + 5)).toMatchObject({
+      ...noOne,
+      name: 'una pigna',
+      code: 'B1',
+    });
     expect(w.answer({ chat: 'g', text: 'Ciao' }, T + 5)).toBeUndefined();
     // A confirmation left too long is forgotten.
     expect(
       w.answer({ chat: 'g', text: `${MADE}una pigna [B1]!` }, T + GENERATION_WAIT_MS + 1)
-    ).toBeUndefined();
+    ).toMatchObject(noOne);
+  });
+
+  it('keeps what a confirmation of a player not known says, never another’s', () => {
+    const w = new GenerationWatch();
+    const unknown = { player: '', owner: false };
+    const story = (text: string) =>
+      `Stai per generare una nuova storia che recita: "${text}". Sei sicuro?`;
+    w.asked({ chat: 'g', text: story('Uno.') }, unknown, T);
+    w.asked({ chat: 'g', text: story('Due.') }, unknown, T + 1);
+    w.asked({ chat: 'g', text: story('Tre.') }, bob, T + 2);
+    const made = () => w.answer({ chat: 'g', text: `${MADE}una nuova storia [B1]!` }, T + 3);
+    expect(made()).toMatchObject({ ...unknown, text: 'Uno.' });
+    expect(made()).toMatchObject({ ...unknown, text: 'Due.' });
+    expect(made()).toMatchObject({ ...bob, text: 'Tre.' });
+  });
+
+  it('marks a content its confirmation calls by another kind: the one taken was not heard', () => {
+    const w = new GenerationWatch();
+    const asked = (what: string) =>
+      `Stai per rendere usabile l'oggetto una pigna. Questa operazione non può essere annullata e ${what} non potrà più essere modificato. Sei sicuro?`;
+    const held = (what: string, kind: ContentKind) => {
+      const content = { chat: 'g', message: '4', media: null, kind };
+      w.asked({ chat: 'g', text: asked(what) }, bob, T, content);
+      return w.answer({ chat: 'g', text: 'Oggetto reso usabile con successo!' }, T + 1)?.content;
+    };
+    expect(held("l'audio", 'text')).toMatchObject({ message: '4', unsure: true });
+    for (const [what, kind] of [
+      ["l'audio", 'voice'],
+      ['lo script', 'script'],
+      // An export tells of a file nothing more; a word not known says nothing.
+      ['lo script', 'other'],
+      ['il pacco', 'text'],
+    ] as const)
+      expect(held(what, kind)).not.toHaveProperty('unsure');
   });
 
   it('an item made usable by the name its confirmation gave', () => {
@@ -344,7 +391,10 @@ describe('pairing an outcome with its confirmation', () => {
       player: 'bob',
       text: 'Seconda.',
     });
-    expect(w.answer({ chat: 'g', text: `${MADE}una nuova storia [B1]!` }, T + 5)).toBeUndefined();
+    expect(w.answer({ chat: 'g', text: `${MADE}una nuova storia [B1]!` }, T + 5)).toMatchObject({
+      player: '',
+      text: null,
+    });
     expect(w.answer({ chat: 'h', text: `${MADE}una nuova storia [B1]!` }, T + 5)).toMatchObject({
       text: 'Altrove.',
     });
@@ -354,9 +404,9 @@ describe('pairing an outcome with its confirmation', () => {
     expect(
       w.answer({ chat: 'g', text: 'Oggetto reso usabile con successo!' }, T + 2)
     ).toMatchObject({ name: 'un sasso' });
-    expect(w.answer({ chat: 'g', text: 'Oggetto reso usabile con successo!' }, T + 3)).toBe(
-      undefined
-    );
+    expect(
+      w.answer({ chat: 'g', text: 'Oggetto reso usabile con successo!' }, T + 3)
+    ).toMatchObject({ name: null, player: '' });
     // Items, named, keep each confirmation: the outcome says which.
     w.asked({ chat: 'g', text: "Stai per generare l'oggetto una pigna. Sei sicuro?" }, bob, T);
     w.asked({ chat: 'g', text: "Stai per generare l'oggetto un sasso. Sei sicuro?" }, bob, T + 1);

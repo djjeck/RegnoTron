@@ -8,7 +8,8 @@
  * player by their display name (tools/lore-check/README.md). So a creation is the author's whose
  * command its confirmation replies to: of the bot's confirmations of its kind in its chat, in the
  * 15 minutes before it, the latest replying to a command of a sender of that display name (the
- * owner's own, for the owner's). A creation no message ties to an id is left out.
+ * owner's own, for the owner's). A creation no message ties to an id has no author: merged into
+ * the one the state keeps, it changes none.
  *
  * An HTML export names a chat by its title, not its id: `chats` gives the id of each title, so that a
  * creation seeded has the id the state keeps the same one by live (`<chat>/<message>`: an HTML
@@ -16,15 +17,28 @@
  */
 import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { type Creation } from '@regnotron/game-bots/creations.ts';
-import { GENERATION_WAIT_MS, parseGenerationAsked } from '@regnotron/game-bots/generators.ts';
+import {
+  contentSchema,
+  GENERATION_WAIT_MS,
+  parseGenerationAsked,
+  type UtilityContent,
+} from '@regnotron/game-bots/generators.ts';
 import { GENERATED_EVENT } from '@regnotron/game-bots/plugins/loregame.ts';
 
 /** A seed, as `loregame-state` takes it (`creations-seed.json`, its `creationsSeedSchema`). */
 export interface CreationsSeed {
   creations: Pick<
     Creation,
-    'kind' | 'name' | 'code' | 'text' | 'what' | 'at' | 'chat' | 'message' | 'author'
+    'kind' | 'name' | 'code' | 'text' | 'what' | 'content' | 'at' | 'chat' | 'message' | 'author'
   >[];
+}
+
+/** What an item made usable holds, as its event tells it, its chat by its id; none if not told. */
+function contentIn(e: BusEvent, chats: Record<string, string>): UtilityContent | null {
+  const c = contentSchema.safeParse(e['content']);
+  if (!c.success) return null;
+  const { chat } = c.data;
+  return { ...c.data, chat: Object.hasOwn(chats, chat) ? (chats[chat] as string) : chat };
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -73,20 +87,17 @@ export function creationsSeedOf(
       )
       .at(-1);
     const id = mine ? owner : (confirmation?.to.senderId ?? null);
-    if (id === null || (!mine && confirmation === undefined)) {
-      unmatched += 1;
-      continue;
-    }
+    if (id === null) unmatched += 1;
     creations.push({
       kind: e['kind'] as Creation['kind'],
       name: str(e['name']),
       code: str(e['code']),
       text: str(e['text']),
-      ...(e['kind'] === 'utility' ? { what: str(e['what']) } : {}),
+      ...(e['kind'] === 'utility' ? { what: str(e['what']), content: contentIn(e, chats) } : {}),
       at: new Date(e.t).toISOString(),
       chat: Object.hasOwn(chats, chat) ? (chats[chat] as string) : chat,
       message: str(e['answer']),
-      author: { player: { id }, via: 'seen' },
+      author: { player: id === null ? null : { id }, via: 'seen' },
     });
   }
   return { seed: { creations }, read, unmatched };

@@ -103,13 +103,15 @@
  * owner sends while theirs waits for input (open at a prompt, a picker or a retry) is its input, not
  * a turn (since 0.66.1): the shell's parser never hears it, so no `loregame.sent` is published, and
  * no watch waits for its answer; one a player sends then is treated so too, with a warning. **A
- * refusal** in a player's flow, one that ends it or keeps it open, is published as
+ * refusal** in a player's flow, one that ends it or keeps it open, is published whole as
  * `loregame.flowRefused` with why and its amounts (`src/refusals.ts`), after its confirmation too,
- * where no flow opens or closes.
+ * where no flow opens or closes; one several players' could be of names each of them, and an answer
+ * in a flow in no format known (`src/formats.ts`) is told as `unread`.
  *
  * **What waits for its outcome** (a generator's confirmation, a recipe's preview) is kept in the
- * parser's store, each with its own 15 minutes, so that a creation a restart falls into is published
- * all the same.
+ * parser's store, each with its own 15 minutes, and so are the messages an answer in a flow may
+ * still be to (`flow-said`), so that a creation a restart falls into is published all the same. An
+ * outcome whose player is not known is published of none, never dropped.
  */
 import { type Inbound, ME, type Plugin } from '@megabottron1999/core';
 import {
@@ -135,10 +137,12 @@ import {
 import { type LateAnswer, type PlayerAnswer } from '#src/answer-watch.ts';
 import { BanWatch, type Heard } from '#src/bans.ts';
 import { parseEquip } from '#src/equipment.ts';
-import { type Flow, FlowWatch } from '#src/flows.ts';
+import { type Flow, FlowWatch, type KeptSaid } from '#src/flows.ts';
+import { isKnownFormat } from '#src/formats.ts';
 import {
   BOX,
   contentSchema,
+  FLOW_COMMANDS,
   FLOW_KINDS,
   GenerationWatch,
   parseBox,
@@ -172,13 +176,14 @@ import { isId, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 import { PlayerWatch } from '#src/players.ts';
 import { parseProfile } from '#src/profile.ts';
 import {
+  parseRecipeCreated,
   parseRecipeMade,
   parseRecipeNeeds,
   parseRecipes,
   RecipeWatch,
   type WaitingPreview,
 } from '#src/recipes.ts';
-import { REFUSAL_REASONS } from '#src/refusals.ts';
+import { REFUSAL_REASONS, refusalOf } from '#src/refusals.ts';
 import {
   type LoreAccumulo,
   LOREGAMEBOT,
@@ -303,6 +308,8 @@ export const FLOW_EVENT = `${LOREGAME_PARSER}.flow`;
 export const FLOW_REFUSED_EVENT = `${LOREGAME_PARSER}.flowRefused`;
 /** The store's document of what waits for its outcome, kept across a restart. */
 const WAITING_DOC = 'waiting';
+/** The store's document of the messages the bot may still answer in a flow, kept across a restart. */
+const SAID_DOC = 'flow-said';
 /** The store's document of the players' flows it follows, kept across a restart. */
 const FLOWS_DOC = 'flows';
 
@@ -876,7 +883,11 @@ const listedItem = z.object({
 const generatedEvent = z
   .object({
     chat: z.string(),
-    ...named,
+    player: playerRefSchema
+      .nullable()
+      .describe(
+        'Whose it is, as every player here; none if not known: no confirmation (or preview) of it was heard, or whose it was could not be told'
+      ),
     owner: z.boolean().describe('The player is the owner of the account'),
     kind: z
       .enum(FLOW_KINDS)
@@ -941,6 +952,17 @@ const generatedEvent = z
       .optional()
       .describe(
         "An item made usable: what it holds, as its confirmation names it, in the bot's words (il messaggio, l'audio, lo script, la GIF, l'immagine); none if not named, or another kind (game-bots 0.70.0, #33)"
+      ),
+    tags: z
+      .array(z.string())
+      .optional()
+      .describe("An item made: the tags its outcome gives after its rarity; another kind's: none"),
+    level: z
+      .object({ low: z.number(), high: z.number() })
+      .nullable()
+      .optional()
+      .describe(
+        'An item made: the level range its outcome gives, none without; absent for another kind'
       ),
     content: contentSchema
       .nullable()
@@ -1128,7 +1150,18 @@ const flowRefusedEvent = z
       .enum(FLOW_KINDS)
       .nullable()
       .describe('Its command: /generaoggetto … /generaricetta; none if not known'),
-    step: z.enum(['refusal', 'retry']).describe('It ends the flow, or keeps it open'),
+    step: z
+      .enum(['refusal', 'retry', 'unread'])
+      .describe(
+        'It ends the flow (refusal), keeps it open (retry), or is an answer in the flow in no format known (unread)'
+      ),
+    text: z.string().describe("The bot's message, whole"),
+    among: z
+      .array(z.object({ player: playerRefSchema.nullable(), owner: z.boolean() }))
+      .optional()
+      .describe(
+        'Whose it could be, not sure, for one replying to nothing that several flows could be refused by, or in no format known: each player, `player` then none, and `owner` false; absent where whose it is is known'
+      ),
     reason: z.enum(REFUSAL_REASONS).describe('Why (src/refusals.ts)'),
     command: z.boolean().describe("It answers the player's /genera… itself"),
     cost: z
@@ -1386,6 +1419,14 @@ export const loregamePlugin: Plugin = {
               })),
             }
           : {}),
+        ...(Array.isArray(p['among'])
+          ? {
+              among: (p['among'] as { player: string; owner: boolean }[]).map((x) => ({
+                ...x,
+                player: refOf(x.player, x.owner),
+              })),
+            }
+          : {}),
       };
     };
     /** Publishes an event, each person it names by reference (`withRefs`). */
@@ -1587,6 +1628,21 @@ export const loregamePlugin: Plugin = {
       );
     };
     const purchases = new PurchaseWatch();
+    // The messages an answer of the bot's may still be to, heard before a restart.
+    const recalled = ctx.store.read<{ said?: unknown }>(SAID_DOC)?.said;
+    let saidKept = Array.isArray(recalled) ? (recalled as KeptSaid[]) : [];
+    flows.recall(saidKept);
+    for (const s of saidKept)
+      players.recall(s, s.kind === undefined ? undefined : FLOW_COMMANDS[s.kind]);
+    /** Those messages now, kept once they changed. */
+    const keepSaid = (t: number): void => {
+      const now = flows.keptSaid(t);
+      const key = (all: KeptSaid[]) =>
+        all.map((s) => `${s.key} ${s.chat}/${s.id} ${String(s.waits)}`).join();
+      if (key(now) === key(saidKept)) return;
+      saidKept = now;
+      ctx.store.write(SAID_DOC, { said: now });
+    };
     const waited = ctx.store.read<{ generations?: unknown; recipes?: unknown }>(WAITING_DOC);
     const listOf = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
     const generations = new GenerationWatch(listOf<Waiting>(waited?.generations));
@@ -1607,7 +1663,33 @@ export const loregamePlugin: Plugin = {
     /** A recipe created (#24): its preview's author, by the name it gives them. */
     const recipeCreated = (m: Inbound): void => {
       const r = recipesMade.created(m, m.time);
-      if (r === undefined) return;
+      if (r === undefined) {
+        // No preview heard: whose it is, and what it takes, are not known.
+        const c = parseRecipeCreated(m.text);
+        if (c === undefined) return;
+        publish(
+          GENERATED_EVENT,
+          {
+            chat: m.chat,
+            player: '',
+            owner: false,
+            kind: 'recipe',
+            name: c.name,
+            code: null,
+            gained: null,
+            reward: 0,
+            cost: c.cost,
+            removed: null,
+            text: null,
+            answer: m.id ?? null,
+            confirmation: null,
+            media: m.media?.kind ?? null,
+            ...(m.playback ? { playback: true } : {}),
+          },
+          m.time
+        );
+        return;
+      }
       keepWaiting();
       const self = chat.self();
       const owner = self !== undefined && r.player.toLowerCase() === self.toLowerCase();
@@ -1856,8 +1938,31 @@ export const loregamePlugin: Plugin = {
       // Every player's generator flow (§5.13, #27): published when it opens or closes.
       const flow = flows.hear(m, ownerKey());
       if (flow.changed === true) ctx.store.write(FLOWS_DOC, { flows: flows.kept() });
+      keepSaid(m.time);
       if (flow.news !== undefined)
         publish(FLOW_EVENT, { chat: m.chat, ...flow.news, message: m.id ?? null, ...old }, m.time);
+      // One several players' flows could be of; or in no format known, replying to nothing: whose
+      // it is, and that it is a refusal at all, are not sure.
+      const unread =
+        flow.mayBe !== undefined && m.text.trim() !== '' && !isKnownFormat(m)
+          ? { ...refusalOf(m.text), step: 'unread', text: m.text, command: false, cost: null }
+          : undefined;
+      const refused = flow.among === undefined ? unread : flow.refused;
+      if (refused !== undefined && (flow.among ?? flow.mayBe) !== undefined)
+        publish(
+          FLOW_REFUSED_EVENT,
+          {
+            chat: m.chat,
+            player: null,
+            owner: false,
+            flow: flow.step?.flow ?? null,
+            ...refused,
+            among: flow.among ?? flow.mayBe,
+            message: m.id ?? null,
+            ...old,
+          },
+          m.time
+        );
       if (flow.refused !== undefined && flow.of !== undefined) {
         const { how: _, ...of } = flow.of;
         if (of.owner || of.player !== '')
@@ -1951,23 +2056,22 @@ export const loregamePlugin: Plugin = {
         shop(m, self, m.time);
         picker(m);
         // A generator's confirmation, the player's whose command it replies to (in private, the
-        // owner's); its outcome, paired with it (§5.13).
-        const asker =
+        // owner's; else no one's known); its outcome, paired with it (§5.13).
+        const asker: { player: string; owner: boolean } =
           m.replyTo === undefined
             ? isPrivate(m)
               ? { player: self ?? '', owner: true }
-              : undefined
+              : { player: '', owner: false }
             : (players.whose(m.chat, m.replyTo, self) ??
-              (isPrivate(m) ? { player: self ?? '', owner: true } : undefined));
+              (isPrivate(m) ? { player: self ?? '', owner: true } : { player: '', owner: false }));
         // A recipe being created: its preview kept (an edit replaces it), created at its outcome.
         if (!previewed(m)) recipeCreated(m);
         // An item made usable's confirmation: its content, the flow's latest input (#33).
-        if (asker !== undefined && generations.asked(m, asker, m.time, flow.input ?? null))
-          keepWaiting();
+        if (generations.asked(m, asker, m.time, flow.input ?? null)) keepWaiting();
         else {
           const made = generations.answer(m, m.time);
           if (made !== undefined) keepWaiting();
-          if (made !== undefined && (made.owner || made.player !== ''))
+          if (made !== undefined)
             publish(
               GENERATED_EVENT,
               {
@@ -1986,6 +2090,7 @@ export const loregamePlugin: Plugin = {
                 confirmation: made.confirmation,
                 media: m.media?.kind ?? null,
                 ...(made.kind === 'utility' ? { what: made.what, content: made.content } : {}),
+                ...made.extra,
                 ...old,
               },
               m.time
@@ -2145,6 +2250,7 @@ export const loregamePlugin: Plugin = {
             else turns.actions.sent(sent);
             changed(health.sent(sent));
             flows.sent(sent, ownerKey());
+            keepSaid(sent.t);
             gifts.sent(sent, input);
             for (const w of [marketAsked, invests, cashouts]) w.sent(sent, input);
             // An answer heard before its send was told (#16): paired now.

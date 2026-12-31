@@ -114,13 +114,17 @@
  * - **The items made usable's pictures** (#33, docs/game-bots.md §6.8, src/item-pictures.ts): a
  *   `/usa`'s photo answer (its latest version) of the one usable item its typed text names, and
  *   the image given at its creation, each fetched through `photo` as a place's is, with who used it
- *   or made it usable; a use naming several items or none, and a GIF or a picture sent as a file,
- *   told the owner. `state.itemPictures({ item? })` reads them. Added, empty, by the migration to
+ *   or made it usable; a use naming several items or none, and one of a GIF or a picture sent as a
+ *   file, told the owner. `state.itemPictures({ item? })` reads them. Added, empty, by the migration to
  *   0.70.0. A use is kept as soon as the reducer reads it (`unknown` until fetched), so a rebuild
  *   from the exports gives the past ones; each start asks for every use not fetched (0.71.0), and
  *   each past use not kept, or kept as `other`, is told the owner once (0.71.1). A use shown
  *   through a link preview (#36, 0.72.0) is fetched as a photo's, live only, its URL kept with it;
  *   one not built yet asked for at the first retry, one found without a picture `other`, untold.
+ * - **What the items made usable hold** (docs/game-bots.md §6.9, src/contents.ts): any file of it,
+ *   fetched through the account's `file` (a photo through `photo`) over the same input, live and at
+ *   each start while wanted, and kept in the node's files; what is not kept says why in its
+ *   creation's `saved`, and the owner is told. No limit but the node's file space.
  * - **A failed fetch** (#32), of any picture, is tried again after 1 min, 10 min, 1 h, 6 h and
  *   24 h (`PICTURE_RETRIES`), each a timer outside the queue, dropped once the picture is wanted no
  *   more; after the fifth it waits for its next sight.
@@ -175,10 +179,13 @@
 import {
   type BusEvent,
   type EventHandler,
+  type FetchFile,
   type FetchPhoto,
+  fileResultSchema,
   type Instance,
   type LogCursor,
   type LogTail,
+  type Media,
   mediaField,
   type MediaResult,
   mediaResultSchema,
@@ -207,12 +214,14 @@ import {
   sightingsInLog,
 } from '#src/bestiary.ts';
 import { companiesFromNames, type CompanyPage, type Gone, idOf, purged } from '#src/companies.ts';
-import { CREATION_KINDS, creationSchema } from '#src/creations.ts';
+import { type Saved, savedAtFirst } from '#src/contents.ts';
+import { type Creation, CREATION_KINDS, creationSchema } from '#src/creations.ts';
 import {
   itemDiscoverySchema,
   itemOwnershipSchema,
   recipeDiscoverySchema,
 } from '#src/discoveries.ts';
+import { type UtilityContent } from '#src/generators.ts';
 import {
   BEFORE_HISTORY,
   HISTORY,
@@ -223,6 +232,7 @@ import {
 } from '#src/history.ts';
 import {
   itemAskOf,
+  itemMediaOf,
   unfetchableText,
   unmatchedText,
   usableMatches,
@@ -293,6 +303,7 @@ import {
   recipeOf,
   recipesOf,
   reduce,
+  SAVED_EVENT,
   SEASON_EVENT,
   seenThisSeason,
   shopOf,
@@ -1816,6 +1827,26 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
         if (store.read<{ state?: unknown }>(STATE_DOC)?.state === undefined) return;
         store.write(CREATIONS_BACKFILL, { from: 'the migration to game-bots 0.85.0' });
       },
+      // 0.86.0 keeps every story's picture and what every item made usable holds: a story kept
+      // without a picture has its outcome's asked for (`unknown`, src/media.ts), a content known has
+      // its file wanted (src/contents.ts), and the messages that held the others are filled from the
+      // event log at the next start, as 0.85.0's facts are (`CREATIONS_BACKFILL`).
+      (store: Store) => {
+        const kept = store.read<{ state?: Partial<LoreState> }>(STATE_DOC);
+        if (kept?.state === undefined) return;
+        const creations = Object.fromEntries(
+          Object.entries(kept.state.creations ?? {}).map(([id, c]) => {
+            const { chat, message, at } = c;
+            if (c.kind === 'utility') return [id, { ...savedAtFirst(c.content), ...c }];
+            if (c.kind !== 'story' || c.media !== undefined || chat === null || message === null)
+              return [id, c];
+            const source = { chat, message, via: 'creation' as const, at };
+            return [id, { ...c, media: [{ id: null, kind: 'unknown' as const, source }] }];
+          })
+        );
+        store.write(STATE_DOC, { ...kept, state: { ...kept.state, creations } });
+        store.write(CREATIONS_BACKFILL, { from: 'the migration to game-bots 0.86.0' });
+      },
     ],
     queries: resolving(QUERIES, people),
   };
@@ -1870,8 +1901,8 @@ export const PHOTO_INPUT = 'photo';
  */
 export const BESTIARY_BACKFILL = 'bestiary-backfill';
 /**
- * The document the migration to 0.85.0 leaves: the next start reads the event log once for what the
- * creations in it tell that the state lacks (src/backfill.ts), then removes it.
+ * The document the migrations to 0.85.0 and 0.86.0 leave: the next start reads the event log once
+ * for what the creations in it tell that the state lacks (src/backfill.ts), then removes it.
  */
 export const CREATIONS_BACKFILL = 'creations-backfill';
 /**
@@ -1900,6 +1931,7 @@ export const creationsSeedSchema = z.object({
       text: true,
       gives: true,
       what: true,
+      content: true,
       at: true,
       chat: true,
       message: true,
@@ -2039,9 +2071,16 @@ export const PICTURE_RETRIES: readonly number[] = [
   24 * 60 * 60_000,
 ];
 
-/** The account's `photo`, as its input gives it. */
+/** The account's `photo` and `file`, as its input gives them; `file` none of one that offers none. */
 interface Photos {
-  actions: { photo: FetchPhoto };
+  actions: { photo: FetchPhoto; file?: FetchFile };
+}
+
+/** What a content asked for came to: what to keep of it, and whether to ask again, and when. */
+interface Asked {
+  saved: Saved;
+  /** Asked again after its retry's delay, or this long (ms) if longer. */
+  again?: number;
 }
 
 /** The season's start a kept state document holds (ISO), none if none. */
@@ -2374,7 +2413,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
     fetching.add(tag);
     queue = queue
       .then(async () => {
-        if (await fetch(s, photo, none)) again(tag, s, attempt);
+        if (live && (await fetch(s, photo, none))) again(tag, s, attempt);
       })
       .finally(() => fetching.delete(tag));
   };
@@ -2408,12 +2447,139 @@ async function create(ctx: PluginContext): Promise<Instance> {
     const s = sightOf(e);
     if (s !== undefined) want(s);
     item(e);
+    // An item made usable: what it holds, after its picture (`item`), whose bytes it may share.
+    if (e.type === GENERATED_EVENT && e['kind'] === 'utility')
+      wantContent(`${String(e['chat'])}/${String(e['answer'])}`);
+  };
+
+  /** The bytes kept of the message `c` was in, as a picture of its item (src/item-pictures.ts). */
+  const pictureHeld = (c: UtilityContent): MediaEntry | undefined =>
+    itemMediaOf(
+      (reads['get']?.({ path: 'item_pictures' }) ?? {}) as LoreState['item_pictures']
+    ).find((m) => m.id !== null && m.source.chat === c.chat && m.source.message === c.message);
+
+  /**
+   * Fetches what `c` holds and keeps its bytes, whatever they are: a photo through `photo`, anything
+   * else through `file`, each asked where the other found nothing, since each answers none for what
+   * is the other's. A message that neither finds anything in holds nothing to keep.
+   */
+  const fetchContent = async (c: UtilityContent, account: Photos): Promise<Asked> => {
+    const { photo, file } = account.actions;
+    const request = { chat: c.chat, message: c.message };
+    const wanted = (why: string): Saved => ({ state: 'wanted', id: null, why });
+    const keep = (m: Media & { name?: string }): Asked => {
+      const id = mediaIdOf(m.data);
+      const name = mediaFileOf(id) as string;
+      try {
+        if (ctx.store.files.info(name) === undefined)
+          ctx.store.files.write(name, m.data, { type: m.mime });
+      } catch (e) {
+        return { saved: wanted(`not kept: ${message(e)}`) };
+      }
+      const named = m.name === undefined ? {} : { name: m.name };
+      return { saved: { state: 'kept', id, mime: m.mime, size: m.data.length, ...named } };
+    };
+    const picture = pictureHeld(c);
+    const kept =
+      picture?.id == null ? undefined : ctx.store.files.info(mediaFileOf(picture.id) ?? '');
+    if (picture !== undefined && kept !== undefined)
+      return {
+        saved: { state: 'kept', id: picture.id, mime: picture.mime ?? kept.type, size: kept.size },
+      };
+    const size = c.file?.size ?? 0;
+    const { file: most, free } = ctx.store.files.limit();
+    if (size > most || size > free)
+      return {
+        saved: wanted(
+          size > most
+            ? `its ${size} bytes are over the ${most} a file may be`
+            : `its ${size} bytes are over the space left for this node's files`
+        ),
+      };
+    const asPhoto = async (): Promise<Asked | undefined> => {
+      const r = await photo(request);
+      if (!r.ok) return { saved: wanted(r.error), again: 0 };
+      return r.media === null ? undefined : keep(r.media);
+    };
+    const asFile = async (): Promise<Asked | undefined> => {
+      if (file === undefined) return { saved: wanted('the account offers no `file`') };
+      const r = await file(request);
+      if (r.ok) return r.media === null ? undefined : keep(r.media);
+      if (r.reason === 'gone') return { saved: { state: 'gone', id: null, why: r.error } };
+      if (r.reason === 'retry') return { saved: wanted(r.error), again: r.retryAfterMs ?? 0 };
+      return { saved: wanted(r.error) };
+    };
+    try {
+      if (c.kind !== 'photo')
+        return (await asFile()) ?? (await asPhoto()) ?? { saved: { state: 'none', id: null } };
+      const got = await asPhoto();
+      if (got?.saved.state === 'kept') return got;
+      // Why a photo did not come, `file` tells: its message gone, or worth asking again.
+      const why = await asFile();
+      if (why?.saved.state === 'kept' || why?.saved.state === 'gone') return why;
+      return got ?? why ?? { saved: { state: 'none', id: null } };
+    } catch (e) {
+      return { saved: wanted(message(e)), again: 0 };
+    }
+  };
+
+  /**
+   * What the item made usable of creation `id` holds, fetched if still wanted, queued after the
+   * pictures: its `attempt`th, 0 the first. A fetch that failed is tried again as a picture's is
+   * (`PICTURE_RETRIES`), its last delay again and again, since it has no next sight; what cannot be
+   * kept now (over the node's file space, or refused by the network) waits for the next start. The
+   * owner is told once of each content not kept, and why: never dropped without a word.
+   */
+  const wantContent = (id: string, attempt = 0): void => {
+    const tag = `content:${id}`;
+    const account = ctx.useOptional<Photos>(PHOTO_INPUT);
+    const held = (): Creation | undefined => {
+      const all = creationsKept();
+      return Object.hasOwn(all, id) ? all[id] : undefined;
+    };
+    if (account === undefined || fetching.has(tag) || held()?.saved?.state !== 'wanted') return;
+    ctx.clock.clearTimeout(retries.get(tag));
+    retries.delete(tag);
+    fetching.add(tag);
+    queue = queue
+      .then(async () => {
+        const c = held();
+        if (!live || c?.content == null) return;
+        const { saved, again: wait } = await fetchContent(c.content, account);
+        if (!live) return;
+        deliver?.({ type: SAVED_EVENT, t: ctx.clock.now(), creation: id, saved }, undefined);
+        if (saved.state === 'kept') return;
+        const what = `what ${c.name ?? id} holds (message ${c.content.message})`;
+        const why = saved.why ?? 'its message holds no file and no photo';
+        const later = wait !== undefined;
+        // A fetch that failed, or a message that never told of a file: in the log alone, unless the
+        // fetch goes on failing.
+        const tell = later
+          ? attempt === PICTURE_RETRIES.length
+          : saved.state !== 'none' || c.content.file != null;
+        const yet = saved.state === 'wanted' ? ' yet' : '';
+        if (tell && (later || why !== c.saved?.why)) told(`Not kept${yet}: ${what}: ${why}`);
+        else ctx.log.warn(`${what}: ${why}`);
+        if (!later) return;
+        const delay = Math.max(
+          wait,
+          PICTURE_RETRIES[Math.min(attempt, PICTURE_RETRIES.length - 1)] as number
+        );
+        retries.set(
+          tag,
+          ctx.clock.setTimeout(() => {
+            retries.delete(tag);
+            if (live) wantContent(id, attempt + 1);
+          }, delay)
+        );
+      })
+      .finally(() => fetching.delete(tag));
   };
   /**
    * An item made usable's picture an event shows (#33, src/item-pictures.ts): a use's answer, or
    * its creation's content, fetched at each, a photo (a failure kept as `unknown`, tried again as
-   * any other); a GIF or a picture sent as a file kept as `other` and told the owner (unless played
-   * back), and so a use naming no one usable item, told. A use's answer edited is fetched again,
+   * any other); a GIF or a picture sent as a file kept as `other`, a use's told the owner (unless
+   * played back), and so a use naming no one usable item. A use's answer edited is fetched again,
    * its latest version replacing the one before.
    */
   const item = (e: BusEvent): void => {
@@ -2429,7 +2595,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
     // creation's is given here.
     const recorded = s.via === 'use';
     // A GIF or a picture sent as a file: kept as such, not fetched.
-    if (asked.notice !== undefined) {
+    if (asked.other === true) {
       if (!recorded) give(s, { id: null, kind: 'other', source: sourceOf(s) });
       return;
     }
@@ -2518,7 +2684,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
     );
     queueMicrotask(() => ctx.store.remove(CREATIONS_BACKFILL));
     ctx.log.info(
-      `${CREATIONS_BACKFILL} taken: ${entries.length} event(s) read, telling of ${facts.recipes.length} recipe(s), ${facts.equipment.length} piece(s) of equipment and ${facts.guardians.length} guardian(s)' places`
+      `${CREATIONS_BACKFILL} taken: ${entries.length} event(s) read, telling of ${facts.recipes.length} recipe(s), ${facts.equipment.length} piece(s) of equipment, ${facts.guardians.length} guardian(s)' places and ${facts.contents.length} content(s)`
     );
   };
 
@@ -2558,6 +2724,11 @@ async function create(ctx: PluginContext): Promise<Instance> {
       ask(`item:${key}:${chat}/${message}`, { ...s, by, ...url }, photo, false, 0);
     }
     ctx.log.info(`the items' uses' pictures still wanted: ${uses.length} asked for at the start`);
+    // What each item made usable holds, not fetched yet: a live one whose fetch failed, one the
+    // node's file space had no room for, or a past one the log or a seed told.
+    const contents = Object.entries(creationsKept()).filter(([, c]) => c.saved?.state === 'wanted');
+    for (const [id] of contents) wantContent(id);
+    ctx.log.info(`the contents still wanted: ${contents.length} asked for at the start`);
   };
 
   /**
@@ -2608,7 +2779,11 @@ async function create(ctx: PluginContext): Promise<Instance> {
     ctx.log.info(`the past uses told the owner: ${n}`);
   };
   const rebuilt = (h: History, before: unknown): void => {
-    const kept = keptAcross(before, { media: MEDIA_EVENT, amend: AMEND_EVENT });
+    const kept = keptAcross(before, {
+      media: MEDIA_EVENT,
+      amend: AMEND_EVENT,
+      saved: SAVED_EVENT,
+    });
     for (const e of kept.events) deliver?.({ ...e, playback: true }, undefined);
     pastUses(h);
     queueMicrotask(() => ctx.store.remove(HISTORY));
@@ -2823,7 +2998,10 @@ async function create(ctx: PluginContext): Promise<Instance> {
     );
   };
 
-  /** A picture's bytes, by its id (the core's `Media`, D153): none if not kept; why not, never thrown. */
+  /**
+   * A picture's or a content's bytes, by its id (the core's `Media`, D153): none if not kept; why
+   * not, never thrown.
+   */
   const media = (input: { id: string }): MediaResult => {
     const file = mediaFileOf(input.id);
     if (file === undefined) return { ok: false, error: `not a picture's id: ${input.id}` };
@@ -2841,6 +3019,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
         } as LoreState,
         input.id
       );
+      const content = Object.values(creationsKept()).find((c) => c.saved?.id === input.id)?.saved;
       const size = imageSize(data);
       const width = entry?.width ?? size?.width;
       const height = entry?.height ?? size?.height;
@@ -2848,7 +3027,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
         ok: true,
         media: {
           data,
-          mime: entry?.mime ?? sniffMime(data) ?? 'application/octet-stream',
+          mime: entry?.mime ?? content?.mime ?? sniffMime(data) ?? 'application/octet-stream',
           ...(width === undefined ? {} : { width }),
           ...(height === undefined ? {} : { height }),
         },
@@ -2903,8 +3082,9 @@ export const loregameStatePlugin: Plugin = {
       [PHOTO_INPUT]: {
         type: 'interface',
         members: ['actions.photo'],
+        contract: { 'actions.file': { output: fileResultSchema, optional: true } },
         optional: true,
-        help: "The account's photos (telegram-user, D151): each picture of a place or a guardian fetched once, at its first sight, a story's at its creation, a player's profile picture at each profile of theirs heard, and an item's at each use and its creation (#33); a failed fetch tried again after 1 min, 10 min, 1 h, 6 h and 24 h, then at its next sight; each guardian without a picture asked for again at a start; without it, where a place or guardian was seen, no bytes",
+        help: "The account's photos (telegram-user, D151): each picture of a place or a guardian fetched once, at its first sight, a story's at its creation, a player's profile picture at each profile of theirs heard, and an item's at each use and its creation (#33); a failed fetch tried again after 1 min, 10 min, 1 h, 6 h and 24 h, then at its next sight; each guardian without a picture asked for again at a start; and what each item made usable holds, any file of it through `file` (D255), its retries going on every 24 h; without it, where a place or guardian was seen, no bytes",
       },
     },
     interface: {
@@ -2912,7 +3092,7 @@ export const loregameStatePlugin: Plugin = {
       state: {
         ...base.manifest.interface?.state,
         media: {
-          help: "A picture's bytes, by its id (sha256:<hex>, as the places', the guardians', the profile pictures', the stories' and the items' `media` give it): its data, type and size; none if not kept",
+          help: "A picture's bytes, by its id (sha256:<hex>, as the places', the guardians', the profile pictures', the stories' and the items' `media` give it), or those of what an item made usable holds (its creation's `saved`): its data, type and size; none if not kept",
           input: z.object({ id: z.string() }),
           output: mediaResultSchema,
         },
