@@ -126,15 +126,15 @@ function withKey<V>(record: Record<string, V>, key: string, value: V): Record<st
 
 /**
  * A name as `withRaised` compares it: NFC, an `@` before a word's character dropped, in lower case,
- * its spaces one. For nothing else.
+ * all its white space left out (a rename may take out a line break, or make it a space). For nothing
+ * else.
  */
 export const looseName = (name: string): string =>
   name
     .normalize('NFC')
     .replace(/@(?=[\p{L}\p{N}_])/gu, '')
     .toLowerCase()
-    .replace(/\s+/gu, ' ')
-    .trim();
+    .replace(/\s+/gu, '');
 
 type Catalogue = Readonly<Record<string, { rarity: string; first: string }>>;
 
@@ -177,7 +177,7 @@ export function isPaired(names: ItemNames, item: string): boolean {
 /**
  * `names` with a pair raised, open, at `at`, for each of `which` and each other name of the
  * catalogue that looks alike, of the same rarity, known: the one first seen earlier is the older (at
- * the same time, the one catalogued before).
+ * the same time, the one catalogued before). A name of nothing the comparison keeps looks like none.
  */
 export function withRaised(
   names: ItemNames,
@@ -189,8 +189,9 @@ export function withRaised(
   const found: ItemPair[] = [];
   for (const name of which) {
     const entry = own(catalogue, name);
-    if (entry === undefined || entry.rarity === '') continue;
-    const all = alikeIn(catalogue).get(looseName(name)) ?? [];
+    const loose = looseName(name);
+    if (entry === undefined || entry.rarity === '' || loose === '') continue;
+    const all = alikeIn(catalogue).get(loose) ?? [];
     for (const other of all) {
       const its = own(catalogue, other);
       if (other === name || its?.rarity !== entry.rarity) continue;

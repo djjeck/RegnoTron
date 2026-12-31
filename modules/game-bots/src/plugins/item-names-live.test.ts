@@ -264,6 +264,45 @@ describe('two item names that look alike, on the running node', () => {
     await third.core.stop();
   });
 
+  it('are raised at a start that finds more, the store at the same version, those kept unchanged', async () => {
+    const run = await bootState(dir, { group: true });
+    const broken = ['una torta\ndi mele', 'una tortadi mele'];
+    for (const item of [OLD, broken[0] as string]) await drops(run, 'bob', item);
+    run.clock.advance(DAY);
+    for (const item of [NEW, broken[1] as string]) await drops(run, 'carol', item);
+    run.act('answerItemNames', { old: OLD, new: NEW, answer: 'same' });
+    await run.settle();
+    await run.core.stop();
+    // As a comparison that did not find the second pair kept it.
+    const state = json(dir, 'state.json') as { state: { names: { pairs: ItemPairView[] } } };
+    const { pairs: all } = state.state.names;
+    expect(all).toHaveLength(2);
+    state.state.names.pairs = all.slice(0, 1);
+    write(dir, 'state.json', state);
+    write(dir, 'names-told.json', [JSON.stringify([OLD, NEW])]);
+    const { version } = json(dir, '_meta.json');
+
+    const again = await bootState(dir, { group: true, at: T0 + 2 * DAY });
+    await again.settle();
+    expect(pairs(again)).toMatchObject([
+      { old: OLD, new: NEW, status: 'same', by: 'owner' },
+      { old: broken[0], new: broken[1], status: 'open', evidence: null },
+    ]);
+    expect((again.read('get', { path: 'names' }) as { pairs: unknown[] }).pairs[0]).toEqual(all[0]);
+    expect(told(again)).toHaveLength(1);
+    expect(told(again)[0]).not.toContain(NEW);
+    expect(again.of('loregame-state.itemNamesRaised')).toEqual([]);
+    await again.core.stop();
+    // No migration: the version before may be put back.
+    expect(json(dir, '_meta.json')['version']).toBe(version);
+    const third = await bootState(dir, { group: true, at: T0 + 3 * DAY });
+    await third.settle();
+    expect(told(third)).toEqual([]);
+    expect(pairs(third)).toHaveLength(2);
+    expect(third.printed.filter((l) => l.includes('never asked about'))).toEqual([]);
+    await third.core.stop();
+  });
+
   it('are told at the start after the migration, the log telling nothing of them', async () => {
     const run = await bootState(dir, { group: true });
     await drops(run, 'bob', OLD);

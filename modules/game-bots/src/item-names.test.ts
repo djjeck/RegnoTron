@@ -19,6 +19,7 @@ import {
   forwardedTells,
   held,
   holdersOf,
+  holdsUnraised,
   initialState,
   inventoryOfPlayer,
   itemNamesOf,
@@ -132,16 +133,19 @@ const types = (before: LoreState, e: BusEvent) => told(before, e).map((a) => a.t
 
 describe('two item names that look alike', () => {
   it('are compared loosely, for the question alone', () => {
-    expect(looseName('  La  Torta di\n@Alice ')).toBe('la torta di alice');
+    expect(looseName('  La  Torta di\n@Alice ')).toBe('latortadialice');
     // An @ before no word stays; so does anything else.
-    expect(looseName('un caffè @ casa!')).toBe('un caffè @ casa!');
-    expect(looseName('un caffe\u0300')).toBe('un caffè');
+    expect(looseName('un caffè @ casa!')).toBe('uncaffè@casa!');
+    expect(looseName('un caffe\u0300')).toBe('uncaffè');
   });
 
   it.each([
     ['an @', 'la torta di @alice', 'la torta di alice'],
     ['a capital', 'la torta di alice', 'La torta di alice'],
     ['the spacing', 'la torta  di alice', 'la torta di alice'],
+    ['a line break made a space', 'una torta\ndi mele', 'una torta di mele'],
+    ['a line break removed', '🍎🍐\n🍋🍇', '🍎🍐🍋🍇'],
+    ['a space removed', 'una torta di mele', 'una tortadi mele'],
   ])('differing by %s alone, are asked about, and stay two items', (_, a, b) => {
     const s = run(drop(0, 'bob', a), drop(24, 'carol', b));
     expect(s.names.pairs).toEqual([
@@ -177,6 +181,16 @@ describe('two item names that look alike', () => {
     expect(later.names.pairs).toMatchObject([
       { old: OLD, new: NEW, since: { new: iso(1) }, raised: iso(2), status: 'open' },
     ]);
+  });
+
+  it('are none of nothing but white space, nor told alike again once the owner said they are two', () => {
+    expect(run(drop(0, 'bob', ' '), drop(1, 'bob', '\n')).names.pairs).toEqual([]);
+    const [a, b] = ['una torta\ndi mele', 'una tortadi mele'];
+    expect(run(drop(0, 'bob', a), drop(1, 'bob', b, { rarity: 'M1' })).names.pairs).toEqual([]);
+    const s = run(drop(0, 'bob', a), drop(24, 'bob', b), answers(25, 'different', a, b));
+    const later = from(s, drop(26, 'carol', b), event('namesSeen', 27, { last: {}, pairs: [] }));
+    expect(later.names).toEqual(s.names);
+    expect(Object.keys(linked(later).catalogue)).toEqual([a, b]);
   });
 
   it('have as the older the one first seen, or made, earlier', () => {
@@ -1110,7 +1124,7 @@ describe('the names a state kept before it asked about them', () => {
       drop(5, 'carol', 'un orso'),
       event('ban', 5, { player: 'bob' }),
     ];
-    const found = namesInLog(s, log);
+    const found = namesInLog(s, log, iso(201), true);
     expect(found.last).toEqual({ 'una lampada': iso(30), [OLD]: iso(25), [NEW]: iso(26) });
     const e = event('namesSeen', 201, { ...found, playback: true });
     expect(e.type).toBe(NAMES_LOG_EVENT);
@@ -1131,6 +1145,35 @@ describe('the names a state kept before it asked about them', () => {
     expect(itemNamesOf(after, { name: 'un vaso' })).toMatchObject([
       { seen: { old: { last: iso(0) } } },
     ]);
+  });
+});
+
+describe('the pairs a catalogue holds that were never raised', () => {
+  it('are, with what the log tells of them alone; those kept stay as they are', () => {
+    const [a, b] = ['una torta\ndi mele', 'una tortadi mele'];
+    const full = run(
+      drop(0, 'bob', OLD),
+      drop(24, 'carol', NEW),
+      drop(0, 'bob', a),
+      drop(24, 'carol', b),
+      drop(0, 'bob', 'due\nnoci'),
+      drop(24, 'carol', 'duenoci'),
+      answers(25, 'same')
+    );
+    // Kept by a comparison that found the first pair alone.
+    const kept = full.names.pairs.slice(0, 1);
+    const s: LoreState = { ...full, names: { ...full.names, pairs: kept } };
+    expect([holdsUnraised(full), holdsUnraised(s)]).toEqual([false, true]);
+    const log = [drop(30, 'bob', 'due\nnoci'), drop(31, 'bob', OLD), drop(32, 'bob', b)];
+    const found = namesInLog(s, log, iso(40));
+    expect(found.last).toEqual({ 'due\nnoci': iso(30), [b]: iso(32) });
+    const after = from(s, event('namesSeen', 40, { ...found, playback: true }));
+    expect(after.names.pairs[0]).toEqual(kept[0]);
+    expect(after.names.pairs.slice(1)).toMatchObject([
+      { old: a, new: b, status: 'open', raised: iso(40) },
+      { old: 'due\nnoci', status: 'different', evidence: { rule: 'after', at: iso(30) } },
+    ]);
+    expect(holdsUnraised(after)).toBe(false);
   });
 });
 

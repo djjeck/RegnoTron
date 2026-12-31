@@ -169,7 +169,9 @@
  *   query is answered with the links applied (src/linked.ts), a name given to it included;
  *   `state.get` alone gives the records as kept, each under the name it was seen with. Added by the
  *   migration to 0.87.0, which raises the pairs of the catalogue and leaves `names-backfill`: the
- *   next start reads the log once for what it tells of them.
+ *   next start reads the log once for what it tells of them. Each start raises any the catalogue
+ *   holds and never asked about (a module whose comparison finds more), and only then reads the log
+ *   for those.
  * - **Its events:** `loregame-state.banned` (a player's ban set or changed, with its end and
  *   whether they are the owner) and `loregame-state.unbanned` (ended: `lifted`, as the bot served
  *   them again, or `expired`), each for any player, from live news alone (not history).
@@ -303,6 +305,7 @@ import {
   held,
   highWaterOf,
   holdersOf,
+  holdsUnraised,
   IDENTIFIED_EVENT,
   initialAccumulo,
   initialHealth,
@@ -808,6 +811,7 @@ const OWN_QUERIES = {
     output: z.string().nullable(),
     run: (s: Kept, input: NamesAnswered) => namesRefused(s, input) ?? null,
   },
+  holdsUnraised: { help: '', output: z.boolean(), run: (s: Kept) => holdsUnraised(s) },
 } satisfies Record<string, StateQuery<Kept>>;
 
 /** The state, as `statePlugin` keeps it: an object of sections. */
@@ -3108,17 +3112,21 @@ async function create(ctx: PluginContext): Promise<Instance> {
   };
 
   /**
-   * What the log tells of the item names kept before the state asked about them (docs/game-bots.md
-   * §6.10), once, after the migration to 0.87.0: handed to the reducer as history.
+   * What the log tells of the item names never asked about (docs/game-bots.md §6.10), handed to the
+   * reducer as history, which raises them: of every name, once, after the migration to 0.87.0; else
+   * of the pairs the catalogue holds that were never raised. A start that finds none reads no log.
    */
   const backfillNames = (): void => {
-    if (ctx.store.read(NAMES_BACKFILL) === undefined) return;
+    const every = ctx.store.read(NAMES_BACKFILL) !== undefined;
+    if (!every && reads['holdsUnraised']?.() !== true) return;
     const entries = STATING_TYPES.flatMap((type) => ctx.events.read({ type })) as BusEvent[];
-    const told = namesInLog(reads['get']?.() as LoreState, entries);
-    deliver?.({ type: NAMES_LOG_EVENT, t: ctx.clock.now(), ...told, playback: true }, undefined);
-    queueMicrotask(() => ctx.store.remove(NAMES_BACKFILL));
+    const t = ctx.clock.now();
+    const at = new Date(t).toISOString();
+    const told = namesInLog(reads['get']?.() as LoreState, entries, at, every);
+    deliver?.({ type: NAMES_LOG_EVENT, t, ...told, playback: true }, undefined);
+    if (every) queueMicrotask(() => ctx.store.remove(NAMES_BACKFILL));
     ctx.log.info(
-      `${NAMES_BACKFILL} taken: ${entries.length} event(s) read, telling when ${Object.keys(told.last).length} item(s) were last named, and ${told.pairs.length} pair(s) of names apart`
+      `the item names never asked about: ${entries.length} event(s) read, telling when ${Object.keys(told.last).length} item(s) were last named, and ${told.pairs.length} pair(s) of names apart`
     );
   };
 

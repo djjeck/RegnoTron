@@ -2271,11 +2271,12 @@ normalised, and **no two names are made one but by the owner's answer for that v
 (`src/item-names.ts`): joining two items is far worse than leaving one split.
 
 - **A pair** (`names.pairs`) is two catalogued names that look alike, of the same rarity, known:
-  equal in NFC, an `@` before a word's character dropped, in lower case, their spaces one. That
-  comparison raises the question, and is used for nothing else. The `old` name is the one first seen
-  earlier (a forwarded creation: made earlier, so that one forwarded later may be the older), the
-  `new` the other. It is `open` until told, and the two are two items meanwhile; `different`, by the
-  owner or by the game's own words; `same`, by the owner alone.
+  equal in NFC, an `@` before a word's character dropped, in lower case, all their white space left
+  out (a rename may take out a name's line breaks, or make them spaces). That comparison raises the
+  question, and is used for nothing else. The `old` name is the one first seen earlier (a forwarded
+  creation: made earlier, so that one forwarded later may be the older), the `new` the other. It is
+  `open` until told, and the two are two items meanwhile; `different`, by the owner or by the game's
+  own words; `same`, by the owner alone.
 - **The game's words only ever tell two names apart** (`evidence`: its `rule`, and the message, chat
   and time), and settle a pair that is open. That nothing tells them apart proves nothing.
   - `created`: the new name has a creation of its own, which a rename has not: an item or equipment
@@ -2335,6 +2336,9 @@ normalised, and **no two names are made one but by the owner's answer for that v
   or not the state has heard of it; and `state.itemLinks()`, every link, which
   `currentItemName(links, name, at?)` (`@regnotron/game-bots/item-names.ts`, pure) resolves many
   names with.
+- **Each start raises the pairs the catalogue holds that were never raised** (a module whose
+  comparison finds more), told the owner in one notice, and only then reads the event log, for what
+  it tells of those: their evidence, and when their names were last seen. No pair kept changes.
 - **The migration to 0.87.0** raises the pairs of the catalogue kept, told apart by the creations it
   knows, none linked, and leaves a mark (`names-backfill`): the next start reads the event log once
   for what tells the others apart, and when each name was last seen. What was lost under a new name

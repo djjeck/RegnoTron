@@ -369,7 +369,8 @@ export const NAMES_RECORD = `${LOREGAME_STATE}.names`;
 
 /**
  * What the event log tells of the item names (`namesInLog`): when each was last named, and what tells
- * those of a pair apart; never published, handed to the reducer by the node at its start, once.
+ * those of a pair apart; it raises the pairs the catalogue holds that were not. Never published,
+ * handed to the reducer by the node at a start.
  */
 export const NAMES_LOG_EVENT = `${LOREGAME_PARSER}.namesSeen`;
 
@@ -2515,23 +2516,39 @@ const namesLogSchema = z.looseObject({
   pairs: z.array(itemNamesSchema.shape.pairs.element),
 });
 
+/** The names of `s` with every pair its catalogue holds raised, at `at`; its own if all are. */
+const allRaised = (s: LoreState, at: string): ItemNames =>
+  withRaised(s.names, s.catalogue, Object.keys(s.catalogue), at);
+
+/** Whether the catalogue holds a pair of names that look alike never raised (§6.10). */
+export const holdsUnraised = (s: LoreState): boolean => allRaised(s, '') !== s.names;
+
 /**
- * What the log's `entries` tell of the item names of `s`, in any order (once, for the names kept
- * before the state asked about them): when each was last named, and the pairs told apart.
+ * What the log's `entries` tell, in any order, of the item names of `s` raised at `at`, those its
+ * catalogue holds and never raised (the event that hands it to the reducer raises them, at its
+ * time); of `every` name, with it, for a state that never asked about any: when each was last named,
+ * and the pairs told apart.
  */
 export function namesInLog(
   s: LoreState,
-  entries: readonly BusEvent[]
+  entries: readonly BusEvent[],
+  at: string,
+  every = false
 ): { last: LoreState['last_seen']; pairs: ItemPair[] } {
+  const raised = withMade(allRaised(s, at), (item) => madeOf(s, item), at);
+  const asked = every ? raised.pairs : raised.pairs.slice(s.names.pairs.length);
   let last: LoreState['last_seen'] = {};
-  let { names } = s;
+  let names: ItemNames = { ...raised, pairs: asked };
+  const of = names;
   for (const e of [...entries].sort((a, b) => a.t - b.t)) {
     const stated = statedIn(e);
     if (stated === undefined) continue;
     last = withLast(last, stated, s.catalogue);
     names = withStated(names, stated, asIso(e.t));
   }
-  return { last, pairs: names.pairs.filter((p, i) => p !== s.names.pairs[i]) };
+  if (!every)
+    last = Object.fromEntries(Object.entries(last).filter(([item]) => isPaired(of, item)));
+  return { last, pairs: names.pairs.filter((p, i) => p !== asked[i]) };
 }
 
 /**
@@ -2551,6 +2568,7 @@ function reduceNames(state: LoreState, e: BusEvent): LoreState {
   }
   if (e.type === NAMES_LOG_EVENT) {
     const told = namesLogSchema.safeParse(e).data;
+    names = allRaised(state, at);
     for (const [item, t] of Object.entries(told?.last ?? {})) {
       const was = ownOf(last_seen, item);
       if (was === undefined || was < t) last_seen = withKey(last_seen, item, t);
