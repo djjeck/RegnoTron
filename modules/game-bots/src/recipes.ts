@@ -182,27 +182,48 @@ export function parseRecipeCreated(raw: string): { name: string; cost: number } 
 /** How long after its preview a recipe's outcome may come (its buttons pressed). */
 export const RECIPE_WAIT_MS = 15 * 60_000;
 
+/** A preview waiting for its outcome: where, when its latest version came, and its message's id. */
+export interface WaitingPreview extends RecipePreview {
+  chat: string;
+  t: number;
+  message: string | null;
+}
+
 /**
  * The recipes being created (#24): each chat's previews, the latest version of each (an edit
  * replaces it), until its outcome names it (same name, same cost) within `RECIPE_WAIT_MS`, when the
- * recipe is created; a preview with no outcome (refused, cancelled, expired) is forgotten.
+ * recipe is created; a preview with no outcome (refused, cancelled, expired) is forgotten. The
+ * previews waiting are the parser's to keep across a restart (`kept`).
  */
 export class RecipeWatch {
-  private previews: (RecipePreview & { chat: string; t: number })[] = [];
+  private previews: WaitingPreview[];
+
+  /** `kept`: the previews waiting at its last stop (`kept()`). */
+  constructor(kept: readonly WaitingPreview[] = []) {
+    this.previews = [...kept];
+  }
+
+  /** The previews waiting, to keep across a restart. */
+  kept(): WaitingPreview[] {
+    return [...this.previews];
+  }
 
   /** A message of the bot's at `t`: kept if it is a preview; true if so. */
-  preview(m: { chat: string; text: string }, t: number): boolean {
+  preview(m: { chat: string; text: string; id?: string | undefined }, t: number): boolean {
     const p = parseRecipePreview(m.text);
     if (p === undefined) return false;
     this.previews = this.previews.filter(
       (x) => t - x.t <= RECIPE_WAIT_MS && !(x.chat === m.chat && x.name === p.name)
     );
-    this.previews.push({ ...p, chat: m.chat, t });
+    this.previews.push({ ...p, chat: m.chat, t, message: m.id ?? null });
     return true;
   }
 
   /** A message of the bot's at `t`: the recipe it creates, with its preview, if it is its outcome. */
-  created(m: { chat: string; text: string }, t: number): RecipePreview | undefined {
+  created(
+    m: { chat: string; text: string },
+    t: number
+  ): (RecipePreview & { message: string | null }) | undefined {
     const c = parseRecipeCreated(m.text);
     if (c === undefined) return undefined;
     this.previews = this.previews.filter((x) => t - x.t <= RECIPE_WAIT_MS);
@@ -210,9 +231,7 @@ export class RecipeWatch {
       (x) => x.chat === m.chat && x.name === c.name && x.cost === c.cost && x.t <= t
     );
     if (i < 0) return undefined;
-    const [{ chat: _, t: __, ...p }] = this.previews.splice(i, 1) as [
-      RecipePreview & { chat: string; t: number },
-    ];
+    const [{ chat: _, t: __, ...p }] = this.previews.splice(i, 1) as [WaitingPreview];
     return p;
   }
 }

@@ -29,6 +29,10 @@
  * their confirmation gave. Each within `FLOW_ACTIVE_MS` of the flow's last step. One that several
  * flows could continue is **ambiguous**: counted (`FlowHeard.ambiguous`), never guessed.
  *
+ * **A refusal** (`FlowHeard.refused`, src/refusals.ts), one that ends a flow or keeps it open, is
+ * told with why and its amounts for the player it is of; with the coins their confirmation said the
+ * creation costs, when it comes after it.
+ *
  * A `/generautilizzo` flow keeps its input (#33): its player's latest message while it waits for
  * input, which the bot takes as the item's content; its confirmation gives it (`FlowHeard.input`).
  *
@@ -42,6 +46,7 @@
 import { isPrivate } from '@megabottron1999/turns/turn-parser.ts';
 import { type Heard } from '#src/bans.ts';
 import {
+  contentOf,
   FLOOD_GUARD,
   flowCommandOf,
   type FlowKind,
@@ -50,10 +55,11 @@ import {
   generatorStepOf,
   parseGenerated,
   parseGenerationAsked,
-  pictureKindOf,
   type UtilityContent,
 } from '#src/generators.ts';
 import { isId } from '#src/player-ref.ts';
+import { parseRecipePreview } from '#src/recipes.ts';
+import { type Refusal, refusalOf } from '#src/refusals.ts';
 
 /** How long before a retry replying to nothing its player wrote in its chat: "just wrote" [M]. */
 export const JUST_WROTE_MS = 10_000;
@@ -86,6 +92,8 @@ export interface Flow {
   where: string;
   /** What its confirmation named, to tell two outcomes apart. */
   name: string | null;
+  /** The coins its confirmation said it costs, beside its generator. */
+  cost?: number;
   /**
    * A `/generautilizzo` flow's input (#33): its player's latest message while it waited for input,
    * the one the bot takes as the item's content at its last prompt; none before one.
@@ -101,6 +109,15 @@ export interface FlowNews {
   step: FlowStep | null;
   player: string;
   owner: boolean;
+}
+
+/** A refusal of a player's flow, as the parser publishes it (`loregame.flowRefused`). */
+export interface FlowRefused extends Refusal {
+  step: 'refusal' | 'retry';
+  /** It answers their `/genera…` itself. */
+  command: boolean;
+  /** The coins their confirmation said it costs; none if it comes after no confirmation. */
+  cost: number | null;
 }
 
 /** How a message of the bot's was given to its player. */
@@ -124,6 +141,8 @@ export interface FlowHeard {
   news?: FlowNews;
   /** The flows kept changed: the parser keeps them. */
   changed?: true;
+  /** A refusal of a player's flow (`of`): why, and its amounts. */
+  refused?: FlowRefused;
   /** A `/generautilizzo` confirmation: its flow's input, the item's content (#33), if heard. */
   input?: UtilityContent;
 }
@@ -164,6 +183,18 @@ const OPENING: ReadonlySet<FlowStep> = new Set(['prompt', 'picker', 'retry', 'pr
 /** Whether `s` can be a step of `f`'s flow. */
 const fits = (s: GeneratorStep, f: Flow): boolean =>
   s.flows.length === 0 || f.flow === null || s.flows.includes(f.flow);
+
+/** The refusal `step` is, if one, in the words of `text`, of the flow that was `was` before it. */
+function refused(
+  text: string,
+  step: GeneratorStep,
+  command: boolean,
+  was: Flow | undefined
+): Pick<FlowHeard, 'refused'> {
+  if (step.step !== 'refusal' && step.step !== 'retry') return {};
+  const cost = was?.step === 'confirmation' ? (was.cost ?? null) : null;
+  return { refused: { ...refusalOf(text), step: step.step, command, cost } };
+}
 
 export class FlowWatch {
   private readonly bot: string;
@@ -262,7 +293,10 @@ export class FlowWatch {
   }
 
   /** Every message the parser reads: a player's remembered; the bot's read for the flows. */
-  hear(m: Heard & Parameters<typeof pictureKindOf>[0], self: string | undefined): FlowHeard {
+  hear(
+    m: Heard & Pick<Parameters<typeof contentOf>[0], 'media' | 'document'>,
+    self: string | undefined
+  ): FlowHeard {
     if (m.own === true || m.senderUsername?.toLowerCase() !== this.bot) {
       const owner = m.own === true || isPrivate(m);
       const player = owner ? (self ?? '') : this.keyOf(m.senderUsername ?? '', m.senderId);
@@ -282,7 +316,7 @@ export class FlowWatch {
       // item's content at its confirmation (#33).
       const f = this.flows.get(key);
       if (f?.flow !== 'utility' || !f.open || !WAITING.has(f.step)) return {};
-      this.keep(key, { ...f, input: { chat: m.chat, message: m.id, media: pictureKindOf(m) } });
+      this.keep(key, { ...f, input: contentOf({ ...m, id: m.id }) });
       return { changed: true };
     }
     const target = m.replyTo === undefined ? undefined : this.said.get(`${m.chat}\n${m.replyTo}`);
@@ -305,14 +339,10 @@ export class FlowWatch {
     }
     if (m.text.normalize('NFC').trim() === FLOOD_GUARD) {
       // It never read the command: no flow starts, none ends.
-      if (target?.kind !== undefined)
-        heard.of = {
-          player: name(target.key, target.player),
-          owner: target.owner,
-          flow: target.kind,
-          how: 'reply',
-        };
-      return heard;
+      if (target?.kind === undefined) return heard;
+      const player = name(target.key, target.player);
+      heard.of = { player, owner: target.owner, flow: target.kind, how: 'reply' };
+      return { ...heard, ...refused(m.text, step, true, undefined) };
     }
     if (
       target?.command === true &&
@@ -329,7 +359,10 @@ export class FlowWatch {
     const whose = this.whose(m, step, target, self);
     if (whose === undefined) return heard;
     if (typeof whose === 'number') return { ...heard, ambiguous: whose };
-    return { ...heard, ...this.apply(whose, step, m) };
+    const was = this.flows.get(whose.key);
+    const told = this.apply(whose, step, m);
+    if (told.of === undefined) return { ...heard, ...told };
+    return { ...heard, ...told, ...refused(m.text, step, target?.kind !== undefined, was) };
   }
 
   /** Whose `m` is, a step of a flow: one player, how many could be (ambiguous), or none. */
@@ -489,7 +522,9 @@ export class FlowWatch {
         if (was !== undefined && was.open) return moved(was);
         return who.command === undefined ? {} : { of };
       case 'confirmation': {
-        const name = parseGenerationAsked(m.text)?.name ?? null;
+        const asked = parseGenerationAsked(m.text);
+        const name = asked?.name ?? null;
+        const cost = asked?.cost ?? parseRecipePreview(m.text)?.cost ?? 0;
         const base: Flow = was ?? {
           player: who.player,
           owner: who.owner,
@@ -512,6 +547,7 @@ export class FlowWatch {
           at: m.time,
           where: m.chat,
           name,
+          cost,
         });
         // An item made usable: its content, the flow's latest input (#33).
         const input =

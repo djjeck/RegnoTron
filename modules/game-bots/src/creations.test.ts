@@ -12,6 +12,7 @@ import {
   SAME_WITHIN_MS,
   sameAs,
   withCreation,
+  withCreationMedia,
 } from './creations.ts';
 
 // Invented players, chats and creations; the bot's own words are the game's.
@@ -67,6 +68,17 @@ describe('the same creation told twice', () => {
     expect(Object.keys(withCreation(all, far))).toHaveLength(2);
   });
 
+  it('takes from each telling what the other lacks', () => {
+    const recipe = made({ kind: 'recipe', name: 'La zuppa' });
+    const told = { ...recipe, gives: 'il brodo', what: null, place: 'B1', content: null };
+    const id = '-1001000000001/50';
+    expect(withCreation(one({ ...recipe, gives: null }), told)[id]).toMatchObject({
+      gives: 'il brodo',
+      place: 'B1',
+    });
+    expect(withCreation(one(told), { ...recipe, gives: 'altro' })[id]?.gives).toBe('il brodo');
+  });
+
   it('never by a name a letter apart: names are matched exactly', () => {
     let all = one(made());
     all = withCreation(all, made({ name: 'La lampada blu', message: '51' }));
@@ -95,6 +107,23 @@ describe('the same creation told twice', () => {
     const told = withCreation(all, made({ at: later(10_000) }));
     expect(Object.keys(told)).toEqual(['-1001000000001/50']);
     expect(told['-1001000000001/50']?.author.player).toEqual({ id: '1001' });
+  });
+});
+
+describe('a story’s picture', () => {
+  it('replaces the entry of its message, but one not fetched, or the same', () => {
+    const source = { chat: '-1001000000001', message: '50', via: 'creation' as const, at: AT };
+    const unknown = { id: null, kind: 'unknown' as const, source };
+    const image = { id: 'sha256:00', kind: 'image' as const, source };
+    const id = '-1001000000001/50';
+    const all = one(made({ kind: 'story', name: null, text: 'Un drago dorme.' }));
+    const wanted = withCreationMedia(all, id, unknown);
+    expect(wanted[id]?.media).toEqual([unknown]);
+    const kept = withCreationMedia(wanted, id, image);
+    expect(kept[id]?.media).toEqual([image]);
+    expect(withCreationMedia(kept, id, image)).toBe(kept);
+    expect(withCreationMedia(kept, id, unknown)).toBe(kept);
+    expect(withCreationMedia(kept, 'altro', image)).toBe(kept);
   });
 });
 

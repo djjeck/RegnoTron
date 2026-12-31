@@ -17,7 +17,7 @@
  *   amended author, every amendment again in order (a creation an amendment added, added again by
  *   its first author; by the creation's kind and name, or story text,
  *   so that it finds the same creation under the id the rebuild gives it), and the places', the
- *   guardians', the profile pictures' and the items' (#33) pictures' entries (the files stay in the
+ *   guardians', the profile pictures', the stories' and the items' (#33) pictures' entries (the files stay in the
  *   store).
  */
 import { type BusEvent } from '@megabottron1999/core';
@@ -199,6 +199,7 @@ const before = z.looseObject({
         at: z.string(),
         source: z.string().optional(),
         author: author.loose(),
+        media: z.array(z.unknown()).optional(),
         history: z.array(
           z.looseObject({ before: author.loose(), at: z.string(), reason: z.string() })
         ),
@@ -229,6 +230,10 @@ export function keptAcross(
       p.picture === null || p.picture === undefined
         ? []
         : [['player', key, { name: key, media: p.picture.media }] as const]
+    ),
+    // The stories', by their creation's id, the same in a rebuild (its outcome's message).
+    ...Object.entries(r.data.creations ?? {}).flatMap(([key, c]) =>
+      c.media === undefined ? [] : [['story', key, { name: key, media: c.media }] as const]
     ),
   ];
   for (const [entity, key, of] of kept)

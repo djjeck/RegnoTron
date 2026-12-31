@@ -102,7 +102,14 @@
  * every command of the owner's readiness while the owner's is open, as during a ban. A command the
  * owner sends while theirs waits for input (open at a prompt, a picker or a retry) is its input, not
  * a turn (since 0.66.1): the shell's parser never hears it, so no `loregame.sent` is published, and
- * no watch waits for its answer; one a player sends then is treated so too, with a warning.
+ * no watch waits for its answer; one a player sends then is treated so too, with a warning. **A
+ * refusal** in a player's flow, one that ends it or keeps it open, is published as
+ * `loregame.flowRefused` with why and its amounts (`src/refusals.ts`), after its confirmation too,
+ * where no flow opens or closes.
+ *
+ * **What waits for its outcome** (a generator's confirmation, a recipe's preview) is kept in the
+ * parser's store, each with its own 15 minutes, so that a creation a restart falls into is published
+ * all the same.
  */
 import { type Inbound, ME, type Plugin } from '@megabottron1999/core';
 import {
@@ -131,13 +138,15 @@ import { parseEquip } from '#src/equipment.ts';
 import { type Flow, FlowWatch } from '#src/flows.ts';
 import {
   BOX,
+  contentSchema,
+  FLOW_KINDS,
   GenerationWatch,
   parseBox,
-  PICTURE_KINDS,
   pictureKindOf,
   previewPictureOf,
   USE_COMMAND,
   USE_MEDIA,
+  type Waiting,
 } from '#src/generators.ts';
 import { GiftWatch, type PlayerGift } from '#src/gifts.ts';
 import { type Health, HEALTH_STATES, type HealthKept, HealthWatch } from '#src/health.ts';
@@ -162,7 +171,14 @@ import {
 import { isId, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 import { PlayerWatch } from '#src/players.ts';
 import { parseProfile } from '#src/profile.ts';
-import { parseRecipeMade, parseRecipeNeeds, parseRecipes, RecipeWatch } from '#src/recipes.ts';
+import {
+  parseRecipeMade,
+  parseRecipeNeeds,
+  parseRecipes,
+  RecipeWatch,
+  type WaitingPreview,
+} from '#src/recipes.ts';
+import { REFUSAL_REASONS } from '#src/refusals.ts';
 import {
   type LoreAccumulo,
   LOREGAMEBOT,
@@ -283,6 +299,10 @@ const KEPT_PAIRED = 200;
  * `loregame-state` holds every command.
  */
 export const FLOW_EVENT = `${LOREGAME_PARSER}.flow`;
+/** The event of a refusal in a player's generator flow: why, and its amounts. */
+export const FLOW_REFUSED_EVENT = `${LOREGAME_PARSER}.flowRefused`;
+/** The store's document of what waits for its outcome, kept across a restart. */
+const WAITING_DOC = 'waiting';
 /** The store's document of the players' flows it follows, kept across a restart. */
 const FLOWS_DOC = 'flows';
 
@@ -859,7 +879,7 @@ const generatedEvent = z
     ...named,
     owner: z.boolean().describe('The player is the owner of the account'),
     kind: z
-      .enum(['item', 'story', 'guardian', 'season', 'utility', 'equipment', 'blueprint', 'recipe'])
+      .enum(FLOW_KINDS)
       .describe(
         'What its generator made: one of its kind consumed; a recipe (`/generaricetta`, game-bots 0.62.0)'
       ),
@@ -906,7 +926,14 @@ const generatedEvent = z
       .nullable()
       .optional()
       .describe(
-        "Its confirmation's message id, if known: a guardian's is a photo of it, the picture its player gave (game-bots 0.68.0, #31)"
+        "Its confirmation's message id, if known: a guardian's is a photo of it, the picture its player gave (game-bots 0.68.0, #31); a recipe's, its preview"
+      ),
+    media: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "What its outcome's message carries (`photo`: a season's or a story's picture), as the network says; none for nothing"
       ),
     what: z
       .string()
@@ -915,15 +942,7 @@ const generatedEvent = z
       .describe(
         "An item made usable: what it holds, as its confirmation names it, in the bot's words (il messaggio, l'audio, lo script, la GIF, l'immagine); none if not named, or another kind (game-bots 0.70.0, #33)"
       ),
-    content: z
-      .object({
-        chat: z.string(),
-        message: z.string(),
-        media: z
-          .enum(PICTURE_KINDS)
-          .nullable()
-          .describe('The picture it carries (a photo, a GIF, a picture sent as a file); none else'),
-      })
+    content: contentSchema
       .nullable()
       .optional()
       .describe(
@@ -1076,7 +1095,7 @@ const flowEvent = z
     owner: z.boolean().describe('The player is the owner of the account'),
     open: z.boolean().describe('Opened (or reopened), or closed'),
     flow: z
-      .enum(['item', 'story', 'guardian', 'season', 'utility', 'equipment', 'blueprint', 'recipe'])
+      .enum(FLOW_KINDS)
       .nullable()
       .describe('Its command: /generaoggetto … /generaricetta; none if not known'),
     step: z
@@ -1100,6 +1119,37 @@ const flowEvent = z
   .describe(
     "A player's /genera… flow opened or closed (#27): while open, the bot takes their messages as its input"
   );
+const flowRefusedEvent = z
+  .object({
+    chat: z.string(),
+    ...named,
+    owner: z.boolean().describe('The player is the owner of the account'),
+    flow: z
+      .enum(FLOW_KINDS)
+      .nullable()
+      .describe('Its command: /generaoggetto … /generaricetta; none if not known'),
+    step: z.enum(['refusal', 'retry']).describe('It ends the flow, or keeps it open'),
+    reason: z.enum(REFUSAL_REASONS).describe('Why (src/refusals.ts)'),
+    command: z.boolean().describe("It answers the player's /genera… itself"),
+    cost: z
+      .number()
+      .nullable()
+      .describe('The coins their confirmation said it costs; none if it comes after none'),
+    coins: z.number().optional().describe('The coins it asks for, at least'),
+    level: z.number().optional().describe('The level it asks for, at least'),
+    min: z.number().optional().describe("A text's length: more characters than this"),
+    max: z.number().optional().describe("A text's length: fewer characters than this"),
+    mb: z.number().optional().describe('The largest file it takes, in MB'),
+    place: z.string().optional().describe('The only place a season is made from, by its code'),
+    query: z.string().optional().describe('The name typed that many items match'),
+    items: z
+      .array(z.object({ item: z.string(), rarity: z.string() }))
+      .optional()
+      .describe('The items that match it, as listed'),
+    message: z.string().nullable().describe("The bot's message's id in its chat, if known"),
+    playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
+  })
+  .describe("A step of a player's /genera… flow refused: why, and the amounts it names");
 const resetEvent = z
   .object({
     chat: z.string(),
@@ -1188,6 +1238,7 @@ export const loregamePlugin: Plugin = {
       [INGREDIENTS_EVENT]: ingredientsEvent,
       [RESET_EVENT]: resetEvent,
       [FLOW_EVENT]: flowEvent,
+      [FLOW_REFUSED_EVENT]: flowRefusedEvent,
     },
     // The ban comes first: any other outcome of a turn is an `ok`.
     answers: [
@@ -1536,13 +1587,28 @@ export const loregamePlugin: Plugin = {
       );
     };
     const purchases = new PurchaseWatch();
-    const generations = new GenerationWatch();
+    const waited = ctx.store.read<{ generations?: unknown; recipes?: unknown }>(WAITING_DOC);
+    const listOf = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+    const generations = new GenerationWatch(listOf<Waiting>(waited?.generations));
     /** The recipes being created (#24): each preview, its edits, until its outcome. */
-    const recipesMade = new RecipeWatch();
+    const recipesMade = new RecipeWatch(listOf<WaitingPreview>(waited?.recipes));
+    /** What waits for its outcome, kept once it changed. */
+    const keepWaiting = (): void =>
+      ctx.store.write(WAITING_DOC, {
+        generations: generations.kept(),
+        recipes: recipesMade.kept(),
+      });
+    /** A recipe's preview, its latest version kept: whether `m` is one. */
+    const previewed = (m: Inbound): boolean => {
+      const is = recipesMade.preview(m, m.edited ?? m.time);
+      if (is) keepWaiting();
+      return is;
+    };
     /** A recipe created (#24): its preview's author, by the name it gives them. */
     const recipeCreated = (m: Inbound): void => {
       const r = recipesMade.created(m, m.time);
       if (r === undefined) return;
+      keepWaiting();
       const self = chat.self();
       const owner = self !== undefined && r.player.toLowerCase() === self.toLowerCase();
       const { qty: _, ...gained } = r.made;
@@ -1562,6 +1628,8 @@ export const loregamePlugin: Plugin = {
           removed: null,
           text: r.story,
           answer: m.id ?? null,
+          confirmation: r.message,
+          media: m.media?.kind ?? null,
           ...(m.playback ? { playback: true } : {}),
         },
         m.time
@@ -1790,6 +1858,15 @@ export const loregamePlugin: Plugin = {
       if (flow.changed === true) ctx.store.write(FLOWS_DOC, { flows: flows.kept() });
       if (flow.news !== undefined)
         publish(FLOW_EVENT, { chat: m.chat, ...flow.news, message: m.id ?? null, ...old }, m.time);
+      if (flow.refused !== undefined && flow.of !== undefined) {
+        const { how: _, ...of } = flow.of;
+        if (of.owner || of.player !== '')
+          publish(
+            FLOW_REFUSED_EVENT,
+            { chat: m.chat, ...of, ...flow.refused, message: m.id ?? null, ...old },
+            m.time
+          );
+      }
       const self = chat.self();
       const turn = players.hear(m, self);
       if (turn !== undefined) publish(PLAYER_TURN_EVENT, { chat: m.chat, ...turn, ...old }, m.time);
@@ -1883,10 +1960,13 @@ export const loregamePlugin: Plugin = {
             : (players.whose(m.chat, m.replyTo, self) ??
               (isPrivate(m) ? { player: self ?? '', owner: true } : undefined));
         // A recipe being created: its preview kept (an edit replaces it), created at its outcome.
-        if (!recipesMade.preview(m, m.time)) recipeCreated(m);
+        if (!previewed(m)) recipeCreated(m);
         // An item made usable's confirmation: its content, the flow's latest input (#33).
-        if (asker === undefined || !generations.asked(m, asker, m.time, flow.input ?? null)) {
+        if (asker !== undefined && generations.asked(m, asker, m.time, flow.input ?? null))
+          keepWaiting();
+        else {
           const made = generations.answer(m, m.time);
+          if (made !== undefined) keepWaiting();
           if (made !== undefined && (made.owner || made.player !== ''))
             publish(
               GENERATED_EVENT,
@@ -1904,6 +1984,7 @@ export const loregamePlugin: Plugin = {
                 text: made.text,
                 answer: m.id ?? null,
                 confirmation: made.confirmation,
+                media: m.media?.kind ?? null,
                 ...(made.kind === 'utility' ? { what: made.what, content: made.content } : {}),
                 ...old,
               },
@@ -2023,7 +2104,7 @@ export const loregamePlugin: Plugin = {
       // A /usa's picture, edited: its latest version (#33).
       usePicture(m, chat.self());
       // A recipe's preview, edited while its buttons are pressed (#24): the last version counts.
-      recipesMade.preview(m, m.edited ?? m.time);
+      previewed(m);
       const menu = parseSkillMenu(m.text);
       const of = menu === undefined ? undefined : answerTo(m, SKILLS_COMMAND, chat.self());
       if (menu === undefined || of === undefined) return;

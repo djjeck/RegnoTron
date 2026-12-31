@@ -173,6 +173,7 @@ describe('a player’s generator flow (#27)', () => {
       step: expect.objectContaining({ step: 'refusal' }),
       toCommand: 'item',
       of: { player: 'alice', owner: true, flow: 'item', how: 'reply' },
+      refused: { reason: 'flood', step: 'refusal', command: true, cost: null },
     });
     expect(c.bot('Stai calmo maschio...', DM, c.owner('/lore'))).toEqual({
       step: expect.objectContaining({ step: 'refusal' }),
@@ -393,6 +394,30 @@ describe('the flows, each by their key (game-bots 0.67.1)', () => {
   });
 });
 
+describe('a refusal in a flow', () => {
+  const recipe = (name: string) =>
+    `/ricetta ${name}\n\n@alice, prendi in mano:\n- una rapa [B1] x1\n\ne mescoli.\n\nOttieni: 1x il brodo [L1]!\n\nCosto: 60₭`;
+
+  it('is told with why, its amounts, and the cost its confirmation said', () => {
+    const c = chat();
+    const cmd = c.owner('/generaricetta');
+    c.bot(recipe('La zuppa'), DM, cmd);
+    expect(c.bot('Devi avere almeno 60 ₭!')).toMatchObject({
+      of: { player: 'alice', flow: 'recipe' },
+      refused: { reason: 'coins', coins: 60, cost: 60, step: 'refusal', command: false },
+    });
+    // The flow over, the same words are of no flow.
+    expect(c.bot('Devi avere almeno 60 ₭!')).not.toHaveProperty('refused');
+    // No generator held, to the command itself; the same to a command of another kind is none's.
+    expect(c.bot("Non possiedi l'oggetto!", DM, c.owner('/generaoggetto'))).toMatchObject({
+      refused: { reason: 'item', command: true, cost: null },
+    });
+    expect(c.bot("Non possiedi l'oggetto!", DM, c.owner('/usa pigna'))).not.toHaveProperty(
+      'refused'
+    );
+  });
+});
+
 describe('an item made usable’s content (#33)', () => {
   const ASK_NAME = "Inserisci il nome dell'oggetto che vuoi rendere usabile.";
   const ASK_CONTENT =
@@ -417,7 +442,8 @@ describe('an item made usable’s content (#33)', () => {
     expect(
       w.hear({ chat: GROUP, senderUsername: 'carol', id: '6', time: at(), text: 'ciao' }, 'alice')
     ).toEqual({});
-    expect(w.flowOf('bob')?.input).toEqual({ chat: GROUP, message: '5', media: 'photo' });
+    const photo = { chat: GROUP, message: '5', media: 'photo', kind: 'photo', text: null };
+    expect(w.flowOf('bob')?.input).toEqual({ ...photo, file: null });
     expect(
       w.hear({ ...bot, id: '7', time: at(), text: CONFIRMED, replyTo: '1' }, 'alice')
     ).toMatchObject({
@@ -459,16 +485,23 @@ describe('an item made usable’s content (#33)', () => {
         time: at(),
         text: '',
         media: { kind: 'file' },
-        document: { mime: 'image/png' },
+        document: { name: 'pigna.png', mime: 'image/png', size: 12 },
       },
       'alice'
     );
-    expect(w.flowOf()?.input).toEqual({ chat: GROUP, message: '3', media: 'file' });
+    expect(w.flowOf()?.input).toEqual({
+      chat: GROUP,
+      message: '3',
+      media: 'file',
+      kind: 'file',
+      text: null,
+      file: { name: 'pigna.png', mime: 'image/png', size: 12 },
+    });
     w.hear(
       { chat: DM, ...owner, id: '4', time: at(), text: '', media: { kind: 'audio' } },
       'alice'
     );
-    expect(w.flowOf()?.input).toEqual({ chat: DM, message: '4', media: null });
+    expect(w.flowOf()?.input).toMatchObject({ chat: DM, message: '4', media: null, kind: 'audio' });
     // An item's flow keeps no input.
     w.hear({ chat: DM, ...owner, id: '5', time: at(), text: '/generaoggetto' }, 'alice');
     w.hear(

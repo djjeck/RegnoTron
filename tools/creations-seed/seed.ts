@@ -23,7 +23,7 @@ import { GENERATED_EVENT } from '@regnotron/game-bots/plugins/loregame.ts';
 export interface CreationsSeed {
   creations: Pick<
     Creation,
-    'kind' | 'name' | 'code' | 'text' | 'at' | 'chat' | 'message' | 'author'
+    'kind' | 'name' | 'code' | 'text' | 'what' | 'at' | 'chat' | 'message' | 'author'
   >[];
 }
 
@@ -82,6 +82,7 @@ export function creationsSeedOf(
       name: str(e['name']),
       code: str(e['code']),
       text: str(e['text']),
+      ...(e['kind'] === 'utility' ? { what: str(e['what']) } : {}),
       at: new Date(e.t).toISOString(),
       chat: Object.hasOwn(chats, chat) ? (chats[chat] as string) : chat,
       message: str(e['answer']),

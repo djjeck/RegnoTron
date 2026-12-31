@@ -15,7 +15,12 @@
 import { type BusEvent, type Inbound } from '@megabottron1999/core';
 import { type History, HISTORY_FORMAT } from '@regnotron/game-bots/history.ts';
 import { type PlayerRef } from '@regnotron/game-bots/player-ref.ts';
-import { FLOW_EVENT, PROFILE_EVENT, RESET_EVENT } from '@regnotron/game-bots/plugins/loregame.ts';
+import {
+  FLOW_EVENT,
+  GENERATED_EVENT,
+  PROFILE_EVENT,
+  RESET_EVENT,
+} from '@regnotron/game-bots/plugins/loregame.ts';
 
 /** The parser's events, as the replay recorded them. */
 const PARSER = /^loregame\./u;
@@ -33,10 +38,12 @@ const historical = (e: BusEvent): boolean => PARSER.test(e.type) && e.type !== F
  * profile's `media` (its player's picture, #31), which an HTML export's message never says, so that
  * the state reads it as not told rather than as none (the log's, where it read the same message). An
  * export tells it since MegaBotTron1999 0.1.124, but the profiles' pictures are not backfilled:
- * left out still, whatever the export.
+ * left out still, whatever the export. A creation's `media` (a story's picture) is left out where
+ * the export tells none.
  */
 function untold(e: BusEvent): BusEvent {
-  if (e.type !== PROFILE_EVENT || !Object.hasOwn(e, 'media')) return e;
+  const silent = e.type === PROFILE_EVENT || (e.type === GENERATED_EVENT && e['media'] === null);
+  if (!silent || !Object.hasOwn(e, 'media')) return e;
   const { media: _, ...rest } = e;
   return rest as BusEvent;
 }

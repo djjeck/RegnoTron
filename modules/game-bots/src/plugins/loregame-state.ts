@@ -67,7 +67,12 @@
  *   what it takes and gives, then those known by their creation alone; each with its one
  *   `description`, and `described`, where it is recorded and whether the copies agree) and
  *   `state.recipe({ name, player? })` (one, by a part of its name, with a player's own: how many
- *   items they lack, and which). Added, none known, by the migration to 0.44.0.
+ *   items they lack, and which). A creation tells its recipe's level and ingredients until an
+ *   answer or a craft does, and what it said it gives is `gives`, apart from `made`, both the
+ *   game's secret. Added, none known, by the migration to 0.44.0.
+ * - **What the log tells of the creations** (src/backfill.ts): the migration to 0.85.0 leaves
+ *   `creations-backfill`, and the next start reads the log once for the recipes' ingredients, the
+ *   equipment's levels and the guardians' places the state lacks.
  * - **The pictures** (docs/game-bots.md §6.2, src/media.ts): each place's `media`, newest last,
  *   fetched once, at its first sight heard live (its creation card, else an arrival or a `/v`),
  *   through `photo`, an optional input bound to the account's `telegram-user` node (members
@@ -80,7 +85,9 @@
  *   and author. `state.creations({ player?, kind?, name?, text?, since? })` and `state.creation({
  *   id?, kind?, name?, text? })` read them; `actions.amendCreation` amends an author (each change
  *   kept, never overridden by a seed or a replay); `loregame-state.created` and `creationAmended`
- *   announce them. A seed of the exports' (tools/creations-seed, `creations-seed` in its store) is
+ *   announce them. A story's picture, its outcome's photo, is fetched as a place's is and kept in
+ *   its creation (`media`), a guardian's place (`place`) and what an item made usable holds
+ *   (`content`) beside. A seed of the exports' (tools/creations-seed, `creations-seed` in its store) is
  *   taken at the next start. Added, empty, by the migration to 0.59.0.
  * - **Who discovered what** (docs/game-bots.md §6.6, src/discoveries.ts): `discoveries`, the
  *   season's: each item's first owner (its first drop for anyone, sighting in an inventory, craft,
@@ -190,6 +197,7 @@ import {
 } from '@megabottron1999/turns/state-plugin.ts';
 import { z } from 'zod';
 import { ACCUMULO } from '#src/accumulo.ts';
+import { createdFactsIn } from '#src/backfill.ts';
 import {
   type Bestiary,
   BESTIARY_EVENT,
@@ -233,6 +241,7 @@ import {
   catalogueOf,
   catalogueSeen,
   CONSUMES,
+  CREATED_FACTS_EVENT,
   creationOf,
   CREATIONS_EVENT,
   creationsOf,
@@ -287,6 +296,7 @@ import {
   SEASON_EVENT,
   seenThisSeason,
   shopOf,
+  sightingOf,
   SIGHTINGS_EVENT,
   stateSchema,
   statOf,
@@ -305,9 +315,13 @@ import {
 } from '#src/media.ts';
 import { isId, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 import {
+  GENERATED_EVENT,
   LOREGAME_PARSER,
+  PLAYER_TURN_EVENT,
+  PROFILE_EVENT,
   REQUIREMENTS_EVENT,
   RESET_EVENT,
+  TRAVEL_EVENT,
   USE_PICTURE_EVENT,
 } from '#src/plugins/loregame.ts';
 import { type ProfilePictureView } from '#src/profile-picture.ts';
@@ -352,6 +366,12 @@ const recipeOutput = z.looseObject({
     .describe(
       "Where its description is recorded: its creation alone, its discovery alone, both word for word, or both differing (mismatch: the creation's is taken); none without one"
     ),
+  gives: z
+    .object({ item: z.string(), rarity: z.string() })
+    .nullable()
+    .describe(
+      "What its creation said it makes, as the item was called then (made is what a craft showed); null if not known. The game's secret until the recipe is made: for choosing alone, never shown to players, nor to anything that writes to them"
+    ),
 });
 
 /** The state's queries (MegaBotTron1999's D227): each on the live state, its answer copied. */
@@ -377,7 +397,7 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     ),
   },
   creations: {
-    help: 'Who created what this season (#20), the earliest first: each thing a generator made, its kind, name or story text, code, when, and its author; by a player (username or id), a kind, an exact name or story text, made since a time',
+    help: 'Who created what this season (#20), the earliest first: each thing a generator made, its kind, name or story text, code, when, and its author; a recipe’s `gives` (the game’s secret until the recipe is made: never shown to players), a guardian’s `place`, what an item made usable holds (`content`), a story’s picture (`media`, each entry’s id for `media({ id })`); by a player (username or id), a kind, an exact name or story text, made since a time',
     input: z.object({
       player: z.string().optional(),
       kind: z.enum(CREATION_KINDS).optional(),
@@ -404,7 +424,7 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     ),
   },
   bestiary: {
-    help: 'The guardians this season (#31), the earliest first: each one made or fought, by its exact name (emoji and all), its level, its author (its creation’s: an id, else a username; none if not known), its creation’s id, and its latest picture (`picture`: its id, for `media({ id })`; none if none kept) with every one kept (`media`); one by its exact name, or those an author made (username or id)',
+    help: 'The guardians this season (#31), the earliest first: each one made or fought, by its exact name (emoji and all), its level, its author (its creation’s: an id, else a username; none if not known), its creation’s id, the place it was made at (`place`, its code; none if not known), and its latest picture (`picture`: its id, for `media({ id })`; none if none kept) with every one kept (`media`); one by its exact name, or those an author made (username or id)',
     input: z.object({
       name: z.string().optional().describe('Its exact name, emoji and all'),
       author: z.string().optional().describe('Who made it: their id, or username in any case'),
@@ -576,12 +596,12 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     run: (s) => s.catalogue,
   },
   recipes: {
-    help: "The game's recipes, by name: each one's level, what it takes (one of each item, with its rarity and tags) and what it gives (once seen made), as any player's list and answers last told, then those known by their creation alone; each with its description (description: its creation's text, else its first craft's story; null if neither) and where that is recorded (described: creation, discovery, both word for word, or mismatch when the two differ; null without one)",
+    help: "The game's recipes, by name: each one's level, what it takes (one of each item, with its rarity and tags) and what it gives (made, once seen made), as its creation, then any player's list and answers last told; then those known by their creation alone; each with its description (description: its creation's text, else its first craft's story; null if neither) and where that is recorded (described: creation, discovery, both word for word, or mismatch when the two differ; null without one), and what its creation said it makes (gives: the game's secret, never shown to players)",
     output: z.record(z.string(), recipeOutput),
     run: (s) => recipesOf(s, undefined),
   },
   recipe: {
-    help: "A recipe, by its name or a part of it (as /ricetta, ignoring case, when one recipe alone has it): what it takes and gives, its description and where that is recorded (as recipes), and a player's own (the owner's unless named): how many items they lack and which, as last told; none if no one recipe is named so",
+    help: "A recipe, by its name or a part of it (as /ricetta, ignoring case, when one recipe alone has it): what it takes and gives, its description and where that is recorded, what its creation said it makes (gives: the game's secret, never shown to players), all as recipes, and a player's own (the owner's unless named): how many items they lack and which, as last told; none if no one recipe is named so",
     input: z.object({ name: z.string(), player: z.string().optional() }),
     output: recipeOutput.extend({ name: z.string(), player: z.unknown() }).nullable(),
     run: keptByState((s: LoreState, input: { name: string; player?: string }) =>
@@ -1788,6 +1808,14 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
           });
         }
       },
+      // 0.85.0 keeps what a creation tells of its recipe, its equipment and its guardian's place: a
+      // state kept without them has them filled from the event log at the next start
+      // (`CREATIONS_BACKFILL`), which a migration cannot read; a rebuild (a new `reducerVersion`)
+      // would lose what the exports' history gave.
+      (store: Store) => {
+        if (store.read<{ state?: unknown }>(STATE_DOC)?.state === undefined) return;
+        store.write(CREATIONS_BACKFILL, { from: 'the migration to game-bots 0.85.0' });
+      },
     ],
     queries: resolving(QUERIES, people),
   };
@@ -1842,6 +1870,11 @@ export const PHOTO_INPUT = 'photo';
  */
 export const BESTIARY_BACKFILL = 'bestiary-backfill';
 /**
+ * The document the migration to 0.85.0 leaves: the next start reads the event log once for what the
+ * creations in it tell that the state lacks (src/backfill.ts), then removes it.
+ */
+export const CREATIONS_BACKFILL = 'creations-backfill';
+/**
  * The document a seed of the exports is put in (tools/media-seed): the places' pictures and their
  * requirements, taken at the next start.
  */
@@ -1865,6 +1898,8 @@ export const creationsSeedSchema = z.object({
       name: true,
       code: true,
       text: true,
+      gives: true,
+      what: true,
       at: true,
       chat: true,
       message: true,
@@ -2212,8 +2247,12 @@ async function create(ctx: PluginContext): Promise<Instance> {
   const bestiary = (): Bestiary => (reads['get']?.({ path: 'bestiary' }) ?? {}) as Bestiary;
   const players = (): LoreState['players'] =>
     (reads['get']?.({ path: 'players' }) ?? {}) as LoreState['players'];
-  /** The pictures kept of the place or guardian `s` shows. */
+  /** The pictures kept of the place, guardian or story `s` shows. */
   const mediaKept = (s: Sight): MediaEntry[] => {
+    if (s.entity === 'story') {
+      const all = creationsKept();
+      return Object.hasOwn(all, s.key) ? (all[s.key]?.media ?? []) : [];
+    }
     const all: Record<string, { media: MediaEntry[] }> =
       s.entity === 'place' ? places() : bestiary();
     return Object.hasOwn(all, s.key) ? (all[s.key]?.media ?? []) : [];
@@ -2313,7 +2352,8 @@ async function create(ctx: PluginContext): Promise<Instance> {
   };
 
   /**
-   * Whether the picture `s` shows is still wanted: a place's or a guardian's while it has none; a
+   * Whether the picture `s` shows is still wanted: a place's, a guardian's or a story's while it has
+   * none; a
    * player's while `s` is still their latest profile, its picture not fetched (#32).
    */
   const stillWanted = (s: Sight): boolean => {
@@ -2414,6 +2454,8 @@ async function create(ctx: PluginContext): Promise<Instance> {
    * kept as nothing: their record tells the profile seen, and when its picture was last fetched.
    */
   const want = (s: Sight): void => {
+    // A story the state keeps no creation of (before its season): nothing to picture.
+    if (s.entity === 'story' && mediaKept(s).length === 0) return;
     if (s.entity === 'player') {
       const tag = `player:${s.key}:${s.chat}/${s.message}`;
       const photo = ctx.useOptional<Photos>(PHOTO_INPUT);
@@ -2455,6 +2497,32 @@ async function create(ctx: PluginContext): Promise<Instance> {
   };
 
   /**
+   * What the log tells of the creations that the state lacks (src/backfill.ts), once, after the
+   * migration to 0.85.0: handed to the reducer as history, which fills it in. The players' sightings
+   * are read only for a guardian whose place is not known.
+   */
+  const backfillCreations = (): void => {
+    if (ctx.store.read(CREATIONS_BACKFILL) === undefined) return;
+    const unplaced = Object.values(creationsKept()).some(
+      (c) => c.kind === 'guardian' && c.place == null
+    );
+    const types = [
+      GENERATED_EVENT,
+      ...(unplaced ? [PLAYER_TURN_EVENT, TRAVEL_EVENT, PROFILE_EVENT] : []),
+    ];
+    const entries = types.flatMap((type) => ctx.events.read({ type })) as BusEvent[];
+    const facts = createdFactsIn(entries, sightingOf);
+    deliver?.(
+      { type: CREATED_FACTS_EVENT, t: ctx.clock.now(), ...facts, playback: true },
+      undefined
+    );
+    queueMicrotask(() => ctx.store.remove(CREATIONS_BACKFILL));
+    ctx.log.info(
+      `${CREATIONS_BACKFILL} taken: ${entries.length} event(s) read, telling of ${facts.recipes.length} recipe(s), ${facts.equipment.length} piece(s) of equipment and ${facts.guardians.length} guardian(s)' places`
+    );
+  };
+
+  /**
    * At each start (#32), the retries due being in memory alone: the picture of each guardian that
    * has none asked for once, from its confirmation, else its latest fight, as the state holds them
    * (no read of the log). A player's is not: their next profile fetches it.
@@ -2470,6 +2538,12 @@ async function create(ctx: PluginContext): Promise<Instance> {
       want({ entity: 'guardian', key: name, name, ...from });
     }
     ctx.log.info(`the guardians' pictures still wanted: ${asked} asked for at the start`);
+    // Each story whose picture is not fetched yet: a live one whose fetch failed, or was cut short.
+    for (const [key, c] of Object.entries(creationsKept())) {
+      const from = c.media?.findLast((m) => m.kind === 'unknown')?.source;
+      if (c.kind === 'story' && from !== undefined)
+        want({ entity: 'story', key, name: key, ...from });
+    }
     // Each use whose picture is not fetched yet (#33): a live one whose fetch failed, or a past one
     // a rebuild from the exports gave (`withUse`), by its answer's message.
     const uses = usesWanted(
@@ -2763,6 +2837,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
           bestiary: bestiary(),
           players: players(),
           item_pictures: reads['get']?.({ path: 'item_pictures' }) ?? {},
+          creations: creationsKept(),
         } as LoreState,
         input.id
       );
@@ -2794,6 +2869,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
       creationsSeed();
       sweepBots();
       backfill();
+      backfillCreations();
       askAgain();
       // No history to take, and the state holds the season before a reset: stopped again.
       if (history === undefined) staleStop();
@@ -2828,7 +2904,7 @@ export const loregameStatePlugin: Plugin = {
         type: 'interface',
         members: ['actions.photo'],
         optional: true,
-        help: "The account's photos (telegram-user, D151): each picture of a place or a guardian fetched once, at its first sight, a player's profile picture at each profile of theirs heard, and an item's at each use and its creation (#33); a failed fetch tried again after 1 min, 10 min, 1 h, 6 h and 24 h, then at its next sight; each guardian without a picture asked for again at a start; without it, where a place or guardian was seen, no bytes",
+        help: "The account's photos (telegram-user, D151): each picture of a place or a guardian fetched once, at its first sight, a story's at its creation, a player's profile picture at each profile of theirs heard, and an item's at each use and its creation (#33); a failed fetch tried again after 1 min, 10 min, 1 h, 6 h and 24 h, then at its next sight; each guardian without a picture asked for again at a start; without it, where a place or guardian was seen, no bytes",
       },
     },
     interface: {
@@ -2836,7 +2912,7 @@ export const loregameStatePlugin: Plugin = {
       state: {
         ...base.manifest.interface?.state,
         media: {
-          help: "A picture's bytes, by its id (sha256:<hex>, as the places', the guardians', the profile pictures' and the items' `media` give it): its data, type and size; none if not kept",
+          help: "A picture's bytes, by its id (sha256:<hex>, as the places', the guardians', the profile pictures', the stories' and the items' `media` give it): its data, type and size; none if not kept",
           input: z.object({ id: z.string() }),
           output: mediaResultSchema,
         },

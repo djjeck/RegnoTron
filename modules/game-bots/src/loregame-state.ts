@@ -74,6 +74,7 @@ import {
 import { type Announcement, type Mark } from '@megabottron1999/turns/state-plugin.ts';
 import { z } from 'zod';
 import { ACCUMULO, ACCUMULO_MAX, ACCUMULO_MECHANICS } from '#src/accumulo.ts';
+import { createdFactsSchema } from '#src/backfill.ts';
 import {
   type Bestiary,
   BESTIARY_EVENT,
@@ -100,6 +101,7 @@ import {
   ordered,
   withAuthors,
   withCreation,
+  withCreationMedia,
 } from '#src/creations.ts';
 import {
   type Discoveries,
@@ -117,7 +119,7 @@ import {
   withItemsFound,
   withRecipeFound,
 } from '#src/discoveries.ts';
-import { GENERATORS } from '#src/generators.ts';
+import { contentSchema, FLOW_KINDS, GENERATORS } from '#src/generators.ts';
 import { HEALTH_STATES } from '#src/health.ts';
 import {
   itemMediaOf,
@@ -125,6 +127,7 @@ import {
   itemPicturesSchema,
   type ItemPicturesView,
   linkedItemPictures,
+  USABLE_TAG,
   withItemPicture,
   withPicturePlayers,
   withUse,
@@ -161,6 +164,7 @@ import {
   COMPANY_EVENT,
   EQUIPMENT_EVENT,
   FLOW_EVENT,
+  FLOW_REFUSED_EVENT,
   GENERATED_EVENT,
   GIFT_EVENT,
   HEALTH_EVENT,
@@ -294,6 +298,11 @@ export const BOT_RECORD = `${LOREGAME_STATE}.bot`;
  * level-ups, the profiles, the skills menus and the equipment, every player's.
  */
 const TURN_EVENT = `${LOREGAME_PARSER}.turn`;
+/**
+ * What the event log tells of the creations that the state lacks (src/backfill.ts): never
+ * published, handed to the reducer by the node at its start, once. It fills what is missing alone.
+ */
+export const CREATED_FACTS_EVENT = `${LOREGAME_PARSER}.createdFacts`;
 export const CONSUMES: readonly string[] = [
   TURN_EVENT,
   BAN_EVENT,
@@ -342,6 +351,8 @@ export const CONSUMES: readonly string[] = [
   BESTIARY_EVENT,
   HEALTH_EVENT,
   FLOW_EVENT,
+  FLOW_REFUSED_EVENT,
+  CREATED_FACTS_EVENT,
 ];
 
 /**
@@ -561,7 +572,7 @@ const playerRecipe = z.object({
 const flowSchema = z
   .object({
     flow: z
-      .enum(['item', 'story', 'guardian', 'season', 'utility', 'equipment', 'blueprint', 'recipe'])
+      .enum(FLOW_KINDS)
       .nullable()
       .describe('Its command: /generaoggetto … /generaricetta; none if not known'),
     since: z.string().describe('Opened'),
@@ -1153,6 +1164,8 @@ interface Gain {
   rarity: string;
   tags: string[];
   via: Holding['via'];
+  /** An equippable item's level range, where the event tells it; none where it does not. */
+  level?: Holding['level'];
 }
 
 const reward = z.object({
@@ -1263,22 +1276,28 @@ function gainsOf(e: BusEvent): { whose: Whose; gains: Gain[] } | undefined {
   if (e.type === GENERATED_EVENT || e.type === USED_EVENT) {
     const w = whoseOf(e);
     if (w === undefined) return undefined;
+    const g = e.type === USED_EVENT ? undefined : generatedSchema.safeParse(e).data;
     const items =
       e.type === USED_EVENT
         ? (usedSchema.safeParse(e).data?.found ?? [])
-        : [generatedSchema.safeParse(e).data?.gained].filter((g) => g != null);
+        : g === undefined || g.gained === null || g.kind === 'recipe'
+          ? // A recipe's is what it makes: its author receives nothing (§5.14).
+            []
+          : [g.gained];
     const via: Gain['via'] = e.type === USED_EVENT ? 'used' : 'generated';
     return {
       whose: w,
-      gains: real(items.map(({ item, rarity, tags }) => ({ item, qty: 1, rarity, tags, via }))),
+      gains: real(
+        items.map(({ item, rarity, tags, level }) => ({ item, qty: 1, rarity, tags, via, level }))
+      ),
     };
   }
   if (e.type === RECIPE_MADE_EVENT) {
     const w = whoseOf(e);
     const d = recipeMadeSchema.safeParse(e);
     if (w === undefined || !d.success) return undefined;
-    const { item, qty, rarity, tags } = d.data.made;
-    return { whose: w, gains: real([{ item, qty, rarity, tags, via: 'recipe' }]) };
+    const { item, qty, rarity, tags, level } = d.data.made;
+    return { whose: w, gains: real([{ item, qty, rarity, tags, via: 'recipe', level }]) };
   }
   if (e.type !== TURN_EVENT) return undefined;
   const gains = turnGains(e);
@@ -1312,6 +1331,10 @@ const banEventSchema = z.looseObject({
 });
 
 const asIso = (ms: number): string => new Date(ms).toISOString();
+
+/** Whether a time (ISO) is of the season the state holds: every one, while its start is not known. */
+const inSeason = (s: Pick<LoreState, 'season'>, at: string): boolean =>
+  s.season.since === null || Date.parse(at) >= Date.parse(s.season.since);
 
 /**
  * The state after an event, as to the bans: a ban set or ended, and every ban that ended by the
@@ -2026,6 +2049,8 @@ function namedIn(e: BusEvent): Named[] {
   if (e.type === GENERATED_EVENT) {
     const g = generatedSchema.safeParse(e);
     if (!g.success) return [];
+    // A recipe's ingredients, its preview's; never what it makes, the game's secret (§5.14).
+    if (g.data.kind === 'recipe') return of(g.data.used ?? [], 'recipe');
     const made =
       g.data.kind === 'item' && g.data.name !== null && g.data.code !== null
         ? [{ item: g.data.name, rarity: g.data.code, tags: [] }]
@@ -2158,13 +2183,45 @@ function withForwarded(state: LoreState, e: BusEvent): LoreState {
 /** Every item seen in the game, by name (§6). */
 function reduceCatalogue(state: LoreState, e: BusEvent): LoreState {
   if (e.type === FORWARDED_EVENT) return withForwarded(state, e);
+  if (e.type === GENERATED_EVENT && e['kind'] === 'utility') return withUsable(state, e['name']);
   const found = namedIn(e);
   if (found.length === 0) return state;
   const catalogue = withCatalogued(state.catalogue, found, asIso(e.t));
   return catalogue === state.catalogue ? state : { ...state, catalogue };
 }
 
-const creationEventSchema = z.looseObject({
+/**
+ * An item made usable (`/generautilizzo`): `[usabile]` from now on, as the bot writes it, in the
+ * catalogue and wherever a player holds it. One the state does not know changes nothing: the
+ * outcome tells no rarity, and its next sighting tells its tags.
+ */
+function withUsable(state: LoreState, item: unknown): LoreState {
+  if (typeof item !== 'string') return state;
+  const usable = <V extends { tags: string[] }>(all: Record<string, V>): Record<string, V> => {
+    const was = ownOf(all, item);
+    return was === undefined || was.tags.includes(USABLE_TAG)
+      ? all
+      : withKey(all, item, { ...was, tags: [...was.tags, USABLE_TAG] });
+  };
+  const inventory = (inv: Inventory): Inventory => {
+    const items = usable(inv.items);
+    return items === inv.items ? inv : { ...inv, items };
+  };
+  let players = state.players;
+  for (const [key, p] of Object.entries(state.players)) {
+    const inv = inventory(p.inventory);
+    if (inv !== p.inventory) players = withKey(players, key, { ...p, inventory: inv });
+  }
+  return {
+    ...state,
+    catalogue: usable(state.catalogue),
+    inventory: inventory(state.inventory),
+    players,
+  };
+}
+
+/** What a generator's event says of what it created: the creation kept of it. */
+export const creationEventSchema = z.looseObject({
   kind: z.enum(CREATION_KINDS),
   name: z.string().nullable(),
   code: z.string().nullable(),
@@ -2173,12 +2230,16 @@ const creationEventSchema = z.looseObject({
   answer: z.string().nullable().optional(),
   gained: z.object({ item: z.string() }).nullable().optional(),
   what: z.string().nullable().optional(),
+  content: contentSchema.nullable().optional(),
+  media: z.string().nullable().optional(),
 });
 const seededSchema = creationSchema.pick({
   kind: true,
   name: true,
   code: true,
   text: true,
+  gives: true,
+  what: true,
   at: true,
   chat: true,
   message: true,
@@ -2207,14 +2268,21 @@ function authorOfEvent(state: LoreState, e: BusEvent): PlayerRef | null {
   return e['owner'] === true || e.type === TURN_EVENT ? state.owner.player : null;
 }
 
+/** The place the player of an event surely stands at, by its code; none if not known. */
+function standingAt(state: LoreState, e: BusEvent): string | null {
+  const key = e['owner'] === true ? ownerKey(state) : e['player'];
+  const p = typeof key === 'string' ? playerOf(state, key) : null;
+  const at = p !== null && Object.hasOwn(p.stats, 'location') ? p.stats['location'] : undefined;
+  const code = (at?.value as { code?: unknown } | null | undefined)?.code;
+  return at?.exact === true && typeof code === 'string' ? code : null;
+}
+
 /**
  * Who created what this season (#20, src/creations.ts): a generator's outcome paired with its
  * player, live or replayed; a seed's, from the exports; an amendment of an author. A creation made
  * before the season's start is not kept, and a new start drops those before it.
  */
 function reduceCreations(state: LoreState, e: BusEvent): LoreState {
-  const since = state.season.since;
-  const inSeason = (at: string): boolean => since === null || Date.parse(at) >= Date.parse(since);
   const keep = (creations: Creations): LoreState =>
     creations === state.creations ? state : { ...state, creations };
   // A new start, the event's (the marks' step, after this one, keeps it).
@@ -2225,7 +2293,7 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
     if (!r.success) return state;
     let all = state.creations;
     for (const c of r.data.creations)
-      if (inSeason(c.at)) all = withCreation(all, { ...c, source: 'export', history: [] });
+      if (inSeason(state, c.at)) all = withCreation(all, { ...c, source: 'export', history: [] });
     return keep(all);
   }
   if (e.type === AMEND_EVENT) {
@@ -2242,9 +2310,15 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
   if (e.type !== GENERATED_EVENT) return state;
   const g = creationEventSchema.safeParse(e);
   const at = asIso(e.t);
-  if (!g.success || !inSeason(at)) return state;
+  if (!g.success || !inSeason(state, at)) return state;
   const author = authorOfEvent(state, e);
   if (author === null) return state;
+  const { answer, chat } = g.data;
+  // A story's outcome is a photo of it, if its player gave one: its picture, not fetched yet.
+  const source: MediaEntry['source'] | undefined =
+    g.data.kind === 'story' && g.data.media === 'photo' && chat != null && answer != null
+      ? { chat, message: answer, via: 'creation', at }
+      : undefined;
   const c: Creation = {
     kind: g.data.kind,
     name: g.data.name,
@@ -2258,7 +2332,12 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
     history: [],
     ...(g.data.kind === 'recipe' ? { gives: g.data.gained?.item ?? null } : {}),
     // An item made usable: what it holds (#33).
-    ...(g.data.kind === 'utility' ? { what: g.data.what ?? null } : {}),
+    ...(g.data.kind === 'utility'
+      ? { what: g.data.what ?? null, content: g.data.content ?? null }
+      : {}),
+    // A guardian is made where its player stands (§5.9).
+    ...(g.data.kind === 'guardian' ? { place: standingAt(state, e) } : {}),
+    ...(source === undefined ? {} : { media: [{ id: null, kind: 'unknown' as const, source }] }),
   };
   return keep(withCreation(state.creations, c));
 }
@@ -2270,15 +2349,13 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
  * those seen only before it.
  */
 function reduceBestiary(state: LoreState, e: BusEvent): LoreState {
-  const since = state.season.since;
-  const inSeason = (at: string): boolean => since === null || Date.parse(at) >= Date.parse(since);
   const keep = (bestiary: Bestiary): LoreState =>
     bestiary === state.bestiary ? state : { ...state, bestiary };
   if (e.type === SEASON_EVENT)
     return keep(bestiarySince(state.bestiary, typeof e['since'] === 'string' ? e['since'] : null));
   if (e.type === GUARDIAN_FORWARDED_EVENT) {
     const f = forwardedGuardianOf(e);
-    return f === undefined || !inSeason(f.at)
+    return f === undefined || !inSeason(state, f.at)
       ? state
       : keep(withForwardedGuardian(state.bestiary, f));
   }
@@ -2286,11 +2363,11 @@ function reduceBestiary(state: LoreState, e: BusEvent): LoreState {
     const r = bestiaryEventSchema.safeParse(e);
     if (!r.success) return state;
     let b = state.bestiary;
-    for (const s of r.data.sightings) if (inSeason(s.at)) b = withSighting(b, s);
+    for (const s of r.data.sightings) if (inSeason(state, s.at)) b = withSighting(b, s);
     return keep(b);
   }
   const s = guardianSightingOf(e);
-  return s === undefined || !inSeason(s.at) ? state : keep(withSighting(state.bestiary, s));
+  return s === undefined || !inSeason(state, s.at) ? state : keep(withSighting(state.bestiary, s));
 }
 
 /**
@@ -2326,8 +2403,12 @@ function reduceDiscoveries(state: LoreState, e: BusEvent): LoreState {
       next = withRecipeFound(next, {
         ...found,
         recipe:
-          recipeMadeOf(state, r.data.used, r.data.made) ??
-          recipeByStory(state, typeof e['story'] === 'string' ? e['story'] : null),
+          recipeMadeOf(
+            state,
+            r.data.used,
+            r.data.made,
+            typeof e['story'] === 'string' ? e['story'] : null
+          ) ?? null,
         item: r.data.made.item,
         rarity: r.data.made.rarity,
         story: typeof e['story'] === 'string' && e['story'] !== '' ? e['story'] : null,
@@ -2434,13 +2515,13 @@ function placeOfEvent(
  * The recipe a craft recites the story of (#24): the season's recipe created with that exact
  * description, when no listed recipe tells it; none if none, or several.
  */
-function recipeByStory(state: LoreState, story: string | null): string | null {
-  if (story === null || story.trim() === '') return null;
+function recipeByStory(state: LoreState, story: string | null): string | undefined {
+  if (story === null || story.trim() === '') return undefined;
   const text = story.trim();
   const fits = Object.values(state.creations).filter(
     (c) => c.kind === 'recipe' && c.name !== null && c.text?.trim() === text
   );
-  return fits.length === 1 ? (fits[0]?.name ?? null) : null;
+  return fits.length === 1 ? (fits[0]?.name ?? undefined) : undefined;
 }
 
 /**
@@ -2498,7 +2579,99 @@ const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
   reduceHealth,
   reduceHighWater,
   reduceFlow,
+  reduceFlowRefused,
+  reduceCreatedFacts,
 ];
+
+const flowRefusedSchema = z.looseObject({
+  player: z.string(),
+  owner: z.boolean(),
+  flow: z.enum(FLOW_KINDS).nullable(),
+  reason: z.string(),
+  command: z.boolean(),
+  cost: z.number().nullable(),
+  coins: z.number().optional(),
+});
+
+/**
+ * A refusal in a player's flow (§5.13), as evidence of what they hold, only where it can mean one
+ * thing: `Non possiedi l'oggetto!` to their `/genera…` itself, no generator of its kind; the coins
+ * asked after their confirmation, the very cost it said, fewer than that (how many is not told).
+ */
+function reduceFlowRefused(state: LoreState, e: BusEvent): LoreState {
+  if (e.type !== FLOW_REFUSED_EVENT) return state;
+  const r = flowRefusedSchema.safeParse(e);
+  const whose = whoseOf(e);
+  if (!r.success || whose === undefined) return state;
+  const at = asIso(e.t);
+  const { flow, reason, command, cost, coins } = r.data;
+  if (reason === 'item' && command && flow !== null) {
+    const inv = inventoryOf(state, whose);
+    const h = inv === undefined ? undefined : own(inv.items, GENERATORS[flow]);
+    if (inv === undefined || h === undefined || (h.qty === 0 && h.exact)) return state;
+    const none = { ...h, qty: 0, exact: true, date: at };
+    const items = withItem(inv.items, GENERATORS[flow], none);
+    return withInventory(state, whose, { ...inv, items, held: heldOf(items) }, at);
+  }
+  const key = whose.owner ? ownerKey(state) : whose.player;
+  const p = key === null ? null : playerOf(state, key);
+  if (reason !== 'coins' || coins === undefined || cost !== coins || p === null || key === null)
+    return state;
+  const held = Object.hasOwn(p.stats, 'coins') ? Number(p.stats['coins']?.value) : undefined;
+  if (held === undefined || held < coins) return state;
+  const stats = move(p.stats, 'coins', () => coins - 1, false, at);
+  return { ...state, players: withKey(state.players, key, { ...p, as_of: at, stats }) };
+}
+
+/**
+ * What the event log told of the creations, where the state lacks it (src/backfill.ts): a recipe's
+ * level and ingredients, and what its creation gives; the level of equipment a generator gave, on
+ * its holder's copy; the place a guardian was made at. Nothing known is changed, and nothing the
+ * creation cost, consumed or gave is counted again. The same twice changes nothing.
+ */
+function reduceCreatedFacts(state: LoreState, e: BusEvent): LoreState {
+  if (e.type !== CREATED_FACTS_EVENT) return state;
+  const f = createdFactsSchema.safeParse(e);
+  if (!f.success) return state;
+  let { recipes, creations } = state;
+  for (const r of f.data.recipes) {
+    if (!inSeason(state, r.at)) continue;
+    const told = { level: recipeLevelOf(r.code), ingredients: r.ingredients };
+    recipes = withRecipeCreated(recipes, r.name, told, r.at);
+    const c = ownOf(creations, r.creation);
+    if (c?.kind === 'recipe' && c.name === r.name && c.gives == null && r.gives !== null)
+      creations = withKey(creations, r.creation, { ...c, gives: r.gives });
+  }
+  for (const g of f.data.guardians) {
+    const c = ownOf(creations, g.creation);
+    if (c?.kind === 'guardian' && c.place == null)
+      creations = withKey(creations, g.creation, { ...c, place: g.place });
+  }
+  let s: LoreState =
+    recipes === state.recipes && creations === state.creations
+      ? state
+      : { ...state, recipes, creations };
+  for (const { player, owner, item, rarity, level } of f.data.equipment) {
+    const levelled = (inv: Inventory): Inventory => {
+      const h = own(inv.items, item);
+      return h === undefined || h.qty === 0 || h.level !== undefined || h.rarity !== rarity
+        ? inv
+        : { ...inv, items: withItem(inv.items, item, { ...h, level }) };
+    };
+    if (owner) {
+      const inventory = levelled(s.inventory);
+      if (inventory !== s.inventory) s = { ...s, inventory };
+      continue;
+    }
+    const key = player === null ? undefined : keyFor(s, player);
+    const p = key === undefined ? undefined : ownOf(s.players, key);
+    if (key === undefined || p === undefined) continue;
+    const inventory = levelled(p.inventory);
+    if (inventory !== p.inventory)
+      s = { ...s, players: withKey(s.players, key, { ...p, inventory }) };
+  }
+  return s;
+}
 
 const flowEventSchema = z.looseObject({
   player: z.string().optional(),
@@ -2795,6 +2968,7 @@ function withGains(next: LoreState, e: BusEvent): LoreState {
   let items = inv.items;
   for (const g of gained.gains) {
     const before = own(items, g.item);
+    const level = g.level ?? before?.level;
     items = withItem(items, g.item, {
       qty: (before?.qty ?? 0) + g.qty,
       // An item none of: none held, if the inventory was listed whole since.
@@ -2803,7 +2977,7 @@ function withGains(next: LoreState, e: BusEvent): LoreState {
       via: g.via,
       rarity: g.rarity === '' ? (before?.rarity ?? null) : g.rarity,
       tags: g.tags,
-      ...(before?.level === undefined ? {} : { level: before.level }),
+      ...(level === undefined ? {} : { level }),
     });
   }
   return withInventory(next, gained.whose, { ...inv, items, held: heldOf(items) }, at);
@@ -3731,6 +3905,10 @@ function reduceMedia(state: LoreState, e: BusEvent): LoreState {
     const item_pictures = withItemPicture(state.item_pictures, key, { player, media, ...preview });
     return item_pictures === state.item_pictures ? state : { ...state, item_pictures };
   }
+  if (m.data.entity === 'story') {
+    const creations = withCreationMedia(state.creations, key, media);
+    return creations === state.creations ? state : { ...state, creations };
+  }
   if (m.data.entity === 'player') {
     // A player's profile picture (#31): theirs as the state keeps them now, the owner's included;
     // none for a player it does not keep.
@@ -3753,6 +3931,10 @@ export function mediaEntryOf(s: LoreState, id: string): MediaEntry | undefined {
   const pictured = Object.values(s.players).flatMap((p) => (p.picture === null ? [] : [p.picture]));
   for (const p of [...Object.values(s.places), ...Object.values(s.bestiary), ...pictured]) {
     const found = p.media.find((m) => m.id === id);
+    if (found !== undefined) return found;
+  }
+  for (const c of Object.values(s.creations)) {
+    const found = c.media?.find((m) => m.id === id);
     if (found !== undefined) return found;
   }
   return itemMediaOf(s.item_pictures).find((m) => m.id === id);
@@ -4071,14 +4253,19 @@ const listedSchema = z.object({
   tags: z.array(z.string()),
   level: z.object({ low: z.number(), high: z.number() }).nullable(),
 });
-/** What a generator's event says (the parser's `loregame.generated`). */
-const generatedSchema = z.looseObject({
+/**
+ * What a generator's event says (the parser's `loregame.generated`). A recipe's `gained` is what it
+ * makes, never what its author received, and its `used` what it takes, which its creation does not
+ * consume (§5.14).
+ */
+export const generatedSchema = z.looseObject({
   player: z.string(),
   owner: z.boolean(),
-  kind: z.enum(['item', 'story', 'guardian', 'season', 'utility', 'equipment', 'blueprint']),
+  kind: z.enum(FLOW_KINDS),
   name: z.string().nullable(),
   code: z.string().nullable(),
   gained: listedSchema.nullable(),
+  used: z.array(listedSchema).optional(),
   reward: z.number(),
   cost: z.number(),
   removed: z.enum(['Bene', 'Male', 'Neutrale']).nullable(),
@@ -4194,25 +4381,61 @@ const recipeMadeSchema = z.looseObject({
 
 /**
  * The recipe a recipe made was (it names none): the one known to take the same items, or to give
- * the same; none if no one recipe is.
+ * the same, as a craft showed it, else as its creation told; else the one whose creation recites
+ * its `story` (`recipeByStory`). None if no one recipe is.
  */
 export function recipeMadeOf(
   s: LoreState,
   used: readonly { item: string }[],
-  made: { item: string }
+  made: { item: string },
+  story: string | null = null
 ): string | undefined {
   const key = (items: readonly { item: string }[]) =>
     JSON.stringify(items.map((i) => i.item).sort());
   const takes = key(used);
-  const fits = Object.entries(s.recipes).filter(
-    ([, r]) =>
-      (r.ingredients.length > 0 && key(r.ingredients) === takes) || r.made?.item === made.item
-  );
-  return fits.length === 1 ? fits[0]?.[0] : undefined;
+  const created = recipesCreated(s.creations);
+  const fits = [...new Set([...Object.keys(s.recipes), ...created.keys()])].filter((name) => {
+    const r = ownOf(s.recipes, name);
+    const takesThem = r !== undefined && r.ingredients.length > 0 && key(r.ingredients) === takes;
+    return takesThem || (r?.made ?? created.get(name)?.gives)?.item === made.item;
+  });
+  return fits.length === 1 ? (fits[0] as string) : recipeByStory(s, story);
+}
+
+/** A recipe's level, from its creation's code (`L2`); none for another code. */
+const recipeLevelOf = (code: string | null | undefined): number | null => {
+  const m = /^L(\d+)$/u.exec(code ?? '');
+  return m === null ? null : Number(m[1]);
+};
+
+/**
+ * The recipes with what a creation told of `name`, its level and ingredients (`at`, when): each
+ * only where the state knows none, since a list, an answer and a craft tell the recipe as the game
+ * has it now (it renames items), and are never undone by it. The same record if it adds nothing.
+ */
+function withRecipeCreated(
+  recipes: LoreState['recipes'],
+  name: string,
+  told: { level: number | null; ingredients: readonly z.infer<typeof ingredient>[] },
+  at: string
+): LoreState['recipes'] {
+  const was = ownOf(recipes, name);
+  const ingredients = told.ingredients.map(({ item, rarity, tags }) => ({ item, rarity, tags }));
+  if (was === undefined)
+    return withKey(recipes, name, { level: told.level, ingredients, made: null, as_of: at });
+  const next = {
+    ...was,
+    level: was.level ?? told.level,
+    ingredients: was.ingredients.length > 0 ? was.ingredients : ingredients,
+  };
+  return next.level === was.level && next.ingredients.length === was.ingredients.length
+    ? recipes
+    : withKey(recipes, name, next);
 }
 
 /**
- * The recipes (§5.14). A list sets the recipes the game has, by level, and the player's own, each
+ * The recipes (§5.14). A creation tells its recipe's level and ingredients, until an answer or a
+ * craft tells them anew; what it gives stays its creation's (`recipesOf`). A list sets the recipes the game has, by level, and the player's own, each
  * with how many items they lack (theirs is the whole list: those it does not name are gone). An
  * answer to `/ricetta <name>` tells what a recipe takes, and is evidence of its player's
  * inventory: each item held, exactly so many; each lacking, none (no item is both [M]). A recipe
@@ -4220,6 +4443,13 @@ export function recipeMadeOf(
  * `recipes`, and, if it is known which recipe it was, tells what that takes and gives.
  */
 function reduceRecipes(state: LoreState, e: BusEvent): LoreState {
+  if (e.type === GENERATED_EVENT) {
+    const g = generatedSchema.safeParse(e).data;
+    if (g?.kind !== 'recipe' || g.name === null || !inSeason(state, asIso(e.t))) return state;
+    const told = { level: recipeLevelOf(g.code), ingredients: g.used ?? [] };
+    const recipes = withRecipeCreated(state.recipes, g.name, told, asIso(e.t));
+    return recipes === state.recipes ? state : { ...state, recipes };
+  }
   if (e.type !== RECIPES_EVENT && e.type !== RECIPE_EVENT && e.type !== RECIPE_MADE_EVENT)
     return state;
   const whose = whoseOf(e);
@@ -4284,7 +4514,7 @@ function reduceRecipes(state: LoreState, e: BusEvent): LoreState {
       ...s,
       recipes: withKey(s.recipes, d.data.name, {
         level: known?.level ?? null,
-        ingredients,
+        ingredients: ingredients.length > 0 ? ingredients : (known?.ingredients ?? []),
         made: known?.made ?? null,
         as_of: at,
       }),
@@ -4330,14 +4560,19 @@ function reduceRecipes(state: LoreState, e: BusEvent): LoreState {
   const d = recipeMadeSchema.safeParse(e);
   if (!d.success) return state;
   for (const u of d.data.used) s = used(s, whose, u.item, at, u.qty);
-  const which = recipeMadeOf(s, d.data.used, d.data.made);
-  const recipe = which === undefined ? undefined : ownOf(s.recipes, which);
+  const story = e['story'];
+  const which = recipeMadeOf(s, d.data.used, d.data.made, typeof story === 'string' ? story : null);
+  // One known by its creation alone is the game's from this craft on.
+  const recipe =
+    which === undefined
+      ? undefined
+      : (ownOf(s.recipes, which) ?? ownOf(recipesOf(s, undefined), which));
   if (which !== undefined && recipe !== undefined) {
     const { item, rarity, tags } = d.data.made;
     s = {
       ...s,
       recipes: withKey(s.recipes, which, {
-        ...recipe,
+        level: recipe.level,
         ingredients: d.data.used.map(({ item, rarity, tags }) => ({ item, rarity, tags })),
         made: { item, rarity, tags },
         as_of: at,
@@ -4378,6 +4613,21 @@ export interface RecipeView extends Recipe {
   description: string | null;
   /** Where its description is recorded, and whether the copies agree; none without one. */
   described: Described | null;
+  /**
+   * The item its creation said it makes, as it was called then: the game's secret, as `made` is,
+   * which alone is what a craft showed. None for one whose creation is not known.
+   */
+  gives: { item: string; rarity: string } | null;
+}
+
+/** What the season's creations tell of a recipe: when it was first made, and the earliest of each. */
+interface RecipeCreated {
+  at: string;
+  /** Its level's code (`L2`), what it gives' rarity too. */
+  code: string | null;
+  /** The earliest that tells a description. */
+  told?: Creation;
+  gives: { item: string; rarity: string } | null;
 }
 
 /** A text, none if blank. */
@@ -4386,17 +4636,20 @@ const toldText = (t: string | null | undefined): string | null =>
 
 /**
  * Each recipe created this season, by its exact name: when it was first, and the earliest creation
- * of it that tells a description (an amendment's may tell none).
+ * of it that tells a description, and what it gives (an amendment's may tell none).
  */
-function recipesCreated(creations: Creations): Map<string, { at: string; told?: Creation }> {
-  const by = new Map<string, { at: string; told?: Creation }>();
-  for (const c of Object.values(creations)) {
+function recipesCreated(creations: Creations): Map<string, RecipeCreated> {
+  const by = new Map<string, RecipeCreated>();
+  for (const [, c] of ordered(creations)) {
     if (c.kind !== 'recipe' || c.name === null) continue;
     const was = by.get(c.name);
-    const at = was === undefined || c.at < was.at ? c.at : was.at;
-    const told =
-      toldText(c.text) !== null && (was?.told === undefined || c.at < was.told.at) ? c : was?.told;
-    by.set(c.name, told === undefined ? { at } : { at, told });
+    const told = was?.told ?? (toldText(c.text) === null ? undefined : c);
+    by.set(c.name, {
+      at: was?.at ?? c.at,
+      code: was?.code ?? c.code,
+      gives: was?.gives ?? (c.gives == null ? null : { item: c.gives, rarity: c.code ?? '' }),
+      ...(told === undefined ? {} : { told }),
+    });
   }
   return by;
 }
@@ -4420,16 +4673,17 @@ function describedOf(
 }
 
 /**
- * Every recipe the state knows, by name, each with its description: the game's (`recipes`, as
- * lists and answers last told), then, the earliest first, those known by their creation alone (no
- * level, ingredients or `made` told yet, `as_of` its creation's time). A craft's recipe is one of
- * these (`recipeMadeOf`, `recipeByStory`). Worked out once per state (`keptByState`).
+ * Every recipe the state knows, by name, each with its description and what its creation said it
+ * gives: the game's (`recipes`, as its creation, lists and answers last told), then, the earliest
+ * first, those known by their creation alone (no ingredients nor `made` told yet, `as_of` its
+ * creation's time). A craft's recipe is one of these (`recipeMadeOf`). Worked out once per state (`keptByState`).
  */
 export const recipesOf = keptByState((s: LoreState, _: undefined): Record<string, RecipeView> => {
   const created = recipesCreated(s.creations);
   const out: Record<string, RecipeView> = {};
   const put = (name: string, r: Recipe): void => {
-    const value = { ...r, ...describedOf(s, name, created.get(name)?.told) };
+    const c = created.get(name);
+    const value = { ...r, gives: c?.gives ?? null, ...describedOf(s, name, c?.told) };
     Object.defineProperty(out, name, {
       value,
       enumerable: true,
@@ -4441,7 +4695,7 @@ export const recipesOf = keptByState((s: LoreState, _: undefined): Record<string
   const alone = [...created].filter(([name]) => !Object.hasOwn(s.recipes, name));
   alone.sort(([a, x], [b, y]) => (x.at === y.at ? (a < b ? -1 : 1) : x.at < y.at ? -1 : 1));
   for (const [name, c] of alone)
-    put(name, { level: null, ingredients: [], made: null, as_of: c.at });
+    put(name, { level: recipeLevelOf(c.code), ingredients: [], made: null, as_of: c.at });
   return out;
 });
 

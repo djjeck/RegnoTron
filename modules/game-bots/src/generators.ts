@@ -23,15 +23,35 @@
  *   (#20).
  *
  * Each generator used is one of its kind consumed: "un generatore di oggetti" … (`GENERATORS`).
+ *
+ * **A restart** between a confirmation and its outcome loses nothing: the confirmations waiting are
+ * the parser's to keep in its store (`GenerationWatch.kept`), each with its own 15 minutes.
  */
+import { z } from 'zod';
 import { type Listed } from '#src/inventory.ts';
 
-/** What a generator makes. */
-export type GeneratedKind =
-  'item' | 'story' | 'guardian' | 'season' | 'utility' | 'equipment' | 'blueprint';
+/** What a generator makes, but a recipe (src/recipes.ts), which is created another way. */
+export const GENERATED_KINDS = [
+  'item',
+  'story',
+  'guardian',
+  'season',
+  'utility',
+  'equipment',
+  'blueprint',
+] as const;
+export type GeneratedKind = (typeof GENERATED_KINDS)[number];
+
+/** Everything a `/genera…` command makes, a recipe too: every kind the parser publishes. */
+export const FLOW_KINDS = [...GENERATED_KINDS, 'recipe'] as const;
+/**
+ * A generator's conversation (docs/game-bots.md §5.13, §5.14, #27): one of the eight `/genera…`
+ * commands, by the kind it makes; a recipe's too.
+ */
+export type FlowKind = (typeof FLOW_KINDS)[number];
 
 /** The generator each kind consumes, as an inventory names it. */
-export const GENERATORS: Record<GeneratedKind, string> = {
+export const GENERATORS: Record<FlowKind, string> = {
   item: 'un generatore di oggetti',
   story: 'un generatore di storie',
   guardian: 'un generatore di guardiani',
@@ -39,6 +59,7 @@ export const GENERATORS: Record<GeneratedKind, string> = {
   utility: 'un generatore di utilizzi',
   equipment: 'un generatore di equipaggiabili',
   blueprint: 'un generatore di blueprint',
+  recipe: 'un generatore di ricette',
 };
 
 /** A confirmation: what is about to be made, and what it costs beside its generator. */
@@ -267,18 +288,97 @@ export function previewPictureOf(m: {
 }
 
 /**
+ * What the content of an item made usable is: a `text`, a picture (`PICTURE_KINDS`), an `audio` (a
+ * voice note too), a `script` (a `.ts` file), or anything else (`other`).
+ */
+export const CONTENT_KINDS = ['text', ...PICTURE_KINDS, 'audio', 'script', 'other'] as const;
+export type ContentKind = (typeof CONTENT_KINDS)[number];
+
+/** The longest text kept of a content: Telegram's own limit of a message. */
+export const CONTENT_TEXT_MAX = 4096;
+/** What a confirmation calls a content that is a text (`utilityWhat`). */
+const TEXT_WHAT = 'il messaggio';
+
+/**
  * What an item made usable holds (#33): its player's message the bot took as its content, the
- * latest they sent while its flow waited for input (src/flows.ts), and the picture it carries.
+ * latest they sent while its flow waited for input (src/flows.ts), and what it carries. Its text is
+ * kept, when the bot says it took a text; a file is named, never read: a script's code is its
+ * player's, who may have sent it in private.
  */
 export interface UtilityContent {
   chat: string;
   message: string;
   /** The picture it carries; none for anything else (a text, an audio, a script). */
   media: PictureKind | null;
+  /** What it is. */
+  kind?: ContentKind;
+  /** A text's words; none for another kind, or a text longer than `CONTENT_TEXT_MAX`. */
+  text?: string | null;
+  /** A file's name, media type and size in bytes; none without one. */
+  file?: { name: string; mime: string; size: number } | null;
+}
+
+/**
+ * What an item made usable holds, its player's message (`UtilityContent`), as
+ * the parser publishes it; what one published without a `kind` is, its `media` alone tells.
+ */
+export const contentSchema = z.object({
+  chat: z.string(),
+  message: z.string(),
+  media: z
+    .enum(PICTURE_KINDS)
+    .nullable()
+    .describe('The picture it carries (a photo, a GIF, a picture sent as a file); none else'),
+  kind: z
+    .enum(CONTENT_KINDS)
+    .optional()
+    .describe('What it is: a text, a picture, an audio, a script, or anything else'),
+  text: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("A text's words, where the bot says it took a message; none for another kind"),
+  file: z
+    .object({
+      name: z.string(),
+      mime: z.string(),
+      size: z.number().describe('In bytes'),
+    })
+    .nullable()
+    .optional()
+    .describe('The file it carries, named, never read; none without one'),
+});
+
+/** A player's message as the content of an item made usable, `id` its message's. */
+export function contentOf(m: {
+  chat: string;
+  id: string;
+  text: string;
+  media?: { kind: string } | undefined;
+  document?: { name: string; mime: string; size: number } | undefined;
+}): UtilityContent {
+  const media = pictureKindOf(m);
+  const d = m.document;
+  const carries = m.media?.kind;
+  let kind: ContentKind = 'other';
+  if (media !== null) kind = media;
+  else if (carries === 'audio' || carries === 'voice' || d?.mime.startsWith('audio/') === true)
+    kind = 'audio';
+  else if (d !== undefined) kind = /\.ts$/iu.test(d.name) ? 'script' : 'other';
+  // A link's preview is its text's.
+  else if (carries === undefined || carries === 'preview') kind = 'text';
+  return {
+    chat: m.chat,
+    message: m.id,
+    media,
+    kind,
+    text: kind === 'text' && m.text.length <= CONTENT_TEXT_MAX ? m.text : null,
+    file: d === undefined ? null : { name: d.name, mime: d.mime, size: d.size },
+  };
 }
 
 /** A confirmation waiting for its outcome: whose, where, when, and its message. */
-interface Waiting extends GenerationAsked {
+export interface Waiting extends GenerationAsked {
   chat: string;
   /** The confirmation's message id, if known: a guardian's is a photo of it (#31). */
   message: string | null;
@@ -287,6 +387,11 @@ interface Waiting extends GenerationAsked {
   t: number;
   /** An item made usable: its content, if heard (#33). */
   content: UtilityContent | null;
+}
+
+/** A content as its confirmation calls it: its text dropped when the bot took no text. */
+function contentAs(c: UtilityContent | null, what: string | null): UtilityContent | null {
+  return c === null || c.text == null || what === TEXT_WHAT ? c : { ...c, text: null };
 }
 
 /** How long a confirmation waits for its button: the player may think it over. */
@@ -325,7 +430,17 @@ export interface PlayerGenerated extends Generated {
  * and gave 6 a text their player had left; docs/game-bots.md §5.13].
  */
 export class GenerationWatch {
-  private waiting: Waiting[] = [];
+  private waiting: Waiting[];
+
+  /** `kept`: the confirmations waiting at its last stop (`kept()`). */
+  constructor(kept: readonly Waiting[] = []) {
+    this.waiting = [...kept];
+  }
+
+  /** The confirmations waiting, to keep across a restart. */
+  kept(): Waiting[] {
+    return [...this.waiting];
+  }
 
   /**
    * A confirmation of `player`'s (the one whose command it replies to), at `t`; `content`, an item
@@ -339,6 +454,7 @@ export class GenerationWatch {
   ): boolean {
     const asked = parseGenerationAsked(m.text);
     if (asked === undefined) return false;
+    this.waiting = this.waiting.filter((w) => t - w.t <= GENERATION_WAIT_MS);
     const unnamed = asked.kind === 'story' || asked.kind === 'utility';
     if (unnamed)
       this.waiting = this.waiting.filter(
@@ -354,7 +470,7 @@ export class GenerationWatch {
       message: m.id ?? null,
       ...who,
       t,
-      content: asked.kind === 'utility' ? content : null,
+      content: asked.kind === 'utility' ? contentAs(content, asked.what) : null,
     });
     return true;
   }
@@ -392,12 +508,6 @@ export class GenerationWatch {
     };
   }
 }
-
-/**
- * A generator's conversation (docs/game-bots.md §5.13, §5.14, #27): one of the eight `/genera…`
- * commands, by the kind it makes; a recipe's too.
- */
-export type FlowKind = GeneratedKind | 'recipe';
 
 /** Each flow's command, as a player types it (`@LoreGameBot` may follow). */
 export const FLOW_COMMANDS: Record<FlowKind, string> = {

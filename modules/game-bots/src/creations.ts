@@ -21,19 +21,15 @@
  * Creations and players are named by players, anything, `__proto__` included.
  */
 import { z } from 'zod';
+import { contentSchema, FLOW_KINDS } from '#src/generators.ts';
+import { type MediaEntry, mediaEntrySchema } from '#src/media.ts';
 import { isUsername, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 
-export const CREATION_KINDS = [
-  'item',
-  'story',
-  'guardian',
-  'season',
-  'utility',
-  'equipment',
-  'blueprint',
-  // A recipe created (`/generaricetta`, #24): its name, its description as `text`, what it gives.
-  'recipe',
-] as const;
+/**
+ * What a generator makes; a recipe created (`/generaricetta`, #24) too: its name, its description as
+ * `text`, what it gives.
+ */
+export const CREATION_KINDS = FLOW_KINDS;
 export type CreationKind = (typeof CREATION_KINDS)[number];
 
 export const authorSchema = z.object({
@@ -61,13 +57,32 @@ export const creationSchema = z.object({
     .string()
     .nullable()
     .optional()
-    .describe('A recipe: the item it makes, credited to its author (#24); none for another kind'),
+    .describe(
+      "A recipe: the item it makes, credited to its author (#24); none for another kind. The game's secret until the recipe is made: never shown to players"
+    ),
   what: z
     .string()
     .nullable()
     .optional()
     .describe(
       "An item made usable: what it holds, as its confirmation named it, in the bot's words (il messaggio, l'audio, lo script, la GIF, l'immagine); none if not named (#33); absent for another kind"
+    ),
+  place: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      'A guardian: the place it was made at, by its code, where its player stood; none if not known; absent for another kind'
+    ),
+  content: contentSchema
+    .nullable()
+    .optional()
+    .describe('An item made usable: what it holds; none if not heard; absent for another kind'),
+  media: z
+    .array(mediaEntrySchema)
+    .optional()
+    .describe(
+      "A story: its picture, its outcome's photo (docs/game-bots.md §6.2), `unknown` until fetched; absent without one, or for another kind"
     ),
   at: z.string().describe('When it was made (an amendment that says none: when amended)'),
   chat: z.string().nullable().describe("Its outcome's chat; none if not seen"),
@@ -162,14 +177,41 @@ export function withCreation(all: Creations, c: Creation): Creations {
     message: was.message ?? c.message,
     author: authorOf(was.author, c.author),
   };
+  const gives = was.gives ?? c.gives;
+  if (gives !== undefined) merged.gives = gives;
   const what = was.what ?? c.what;
   if (what !== undefined) merged.what = what;
+  const place = was.place ?? c.place;
+  if (place !== undefined) merged.place = place;
+  const content = was.content ?? c.content;
+  if (content !== undefined) merged.content = content;
+  const media = was.media ?? c.media;
+  if (media !== undefined) merged.media = media;
   if (JSON.stringify(merged) === JSON.stringify(was)) return all;
   // Its message now known: kept by it, its id from its message.
   const next = creationIdOf(merged);
   if (next === id) return withKey(all, id, merged);
   const { [id]: _, ...rest } = all;
   return withKey(rest, next, merged);
+}
+
+/**
+ * `all` with a picture of the creation `id`'s (a story's): one of a message kept already replaces
+ * it, but one not fetched (`unknown`); `all` itself if it changes nothing, or `id` is not kept.
+ */
+export function withCreationMedia(all: Creations, id: string, entry: MediaEntry): Creations {
+  const was = ownOf(all, id);
+  if (was === undefined) return all;
+  const { chat, message } = entry.source;
+  const same = (m: MediaEntry): boolean => m.source.chat === chat && m.source.message === message;
+  const media = was.media ?? [];
+  const kept = media.find(same);
+  if (
+    kept !== undefined &&
+    (entry.kind === 'unknown' || (kept.id === entry.id && kept.kind === entry.kind))
+  )
+    return all;
+  return withKey<Creation>(all, id, { ...was, media: [...media.filter((m) => !same(m)), entry] });
 }
 
 /** Which creation an amendment names: by its id, or its kind and name, or a story's text. */

@@ -182,6 +182,24 @@ describe('what a rebuild keeps of the state before it', () => {
   const TYPES = { media: 'loregame.media', amend: 'loregame.amendCreation' };
   const source = { chat: GROUP, message: '5', via: VIA, at: '2026-10-01T10:00:00.000Z' };
 
+  it('gives the stories’ pictures, by their creation’s id', () => {
+    const media = [{ id: null, kind: 'unknown', source }];
+    const story = {
+      kind: 'story',
+      name: null,
+      text: 'Un drago dorme.',
+      at: source.at,
+      author: { player: { id: '1' }, via: 'seen' },
+      history: [],
+    };
+    const was = { creations: { [`${GROUP}/5`]: { ...story, media }, [`${GROUP}/6`]: story } };
+    expect(keptAcross(was, TYPES)).toMatchObject({
+      pictures: 1,
+      amended: 0,
+      events: [{ type: 'loregame.media', entity: 'story', key: `${GROUP}/5`, media: media[0] }],
+    });
+  });
+
   it('gives the places’ pictures, and each amendment in order, by label', () => {
     const was = {
       places: {

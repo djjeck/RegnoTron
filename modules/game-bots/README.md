@@ -8,6 +8,8 @@ The turns of the group's game bots, read on the turn plugins of `@megabottron199
   gain with the count and the stats, its level-up: [docs/game-bots.md](../../docs/game-bots.md) §5),
   and `loregame.turn` publishes it so;
 - `src/loregame-state.ts`: the owner's state at @LoreGameBot (its schema, reducer and freshness);
+- `src/refusals.ts`: why the bot refuses a step of a flow, with its amounts; `src/backfill.ts`: what
+  the event log tells of the creations that the state lacks;
 - `src/media.ts`: the pictures the state keeps: an entry's schema, its id (`sha256:<hex>`) and file,
   and which event shows which place;
 - `src/bans.ts`: @LoreGameBot's bans, as the parser watches them (`BanWatch`);
@@ -211,8 +213,11 @@ oldest waiting in its chat, a story's of its place first, a player's latest only
 `loregame.generated`: every `/genera…` command's outcome the season's exports hold, with its author
 (docs/game-bots.md §5.13). The generator leaves its player's inventory, what it made or gave enters
 it, its reward and cost move their coins, a guardian made is recorded at their place, and a season
-made takes its faction's season generators. The moving box opened (`/usa`) is `loregame.used`: the
-box out, what it held in (docs/game-bots.md §5.13, §6).
+made takes its faction's season generators. A recipe's creation costs its generator and coins, and
+gives its player nothing: its product is what the recipe makes. The confirmations and previews
+waiting for their outcome are kept in the parser's store (`waiting`), so that a creation a restart
+falls into is published all the same. The moving box opened (`/usa`) is `loregame.used`: the box
+out, what it held in (docs/game-bots.md §5.13, §6).
 
 **Generator flows.** While a player is in a `/genera…` flow, the bot takes their messages, from any
 chat, as its input, a command too. `generatorStepOf(message)` (`src/generators.ts`, pure, exported
@@ -229,23 +234,27 @@ never a step that opens or moves a flow, unless their flow waits for input and t
 its input. A message replying to nothing goes to the flow it can continue (docs/game-bots.md §5.13);
 one that several could is ambiguous, none chosen. It publishes `loregame.flow` (`chat`, `player`,
 `owner`, `open`, `flow`, `step`, `message`) only when one opens or closes, and keeps the flows
-across a restart (its store's `flows`), as the bans. The group's edge must deliver every sender, as
-for the bans. A command the owner sends while their flow waits for input (open at a prompt, a picker
-or a retry) is the flow's input, not a turn: no `loregame.sent` is published for it, and no watch
-waits for its answer; a player's send then is treated the same, with a warning. The recipe picker's
-filter menus (`Filtra ingredienti …`, `<category>\n\nScegli un filtro:`) are its picker's states.
+across a restart (its store's `flows`), as the bans. Each refusal in a flow is
+`loregame.flowRefused`, with why and its amounts (`src/refusals.ts`), after the confirmation too.
+The group's edge must deliver every sender, as for the bans. A command the owner sends while their
+flow waits for input (open at a prompt, a picker or a retry) is the flow's input, not a turn: no
+`loregame.sent` is published for it, and no watch waits for its answer; a player's send then is
+treated the same, with a warning. The recipe picker's filter menus (`Filtra ingredienti …`,
+`<category>\n\nScegli un filtro:`) are its picker's states.
 
 **The recipes.** A player's list of recipes (`/ricetta`), a recipe's answer (`/ricetta <name>`: what
 they lack, and what they hold of what it takes) and a recipe made are published as
 `loregame.recipes`, `loregame.recipe` and `loregame.recipeMade`, each for the player it names. The
-state keeps the game's recipes (each one's level, what it takes and gives) and each player's (how
-many items they lack, and which). Each recipe's description is one field of its answers
-(`description`): its creation's text, else the story its first craft recited, the two copies kept
-underneath, and `described` tells which recorded it and whether they agree. An answer sets the
-inventory of the items it names, exactly; a recipe made takes its items out, puts what it gives in,
-adds one to the player's `recipes`, and marks it made for them (`starred`, as their list's `[*]`
-does; a later list is the authority). What a recipe gives (`made`) is the game's secret: use it to
-choose, never show it to players or to what writes to them (docs/game-bots.md §5.14, §6).
+state keeps the game's recipes (each one's level, what it takes and gives), known from their
+creation until an answer or a craft tells them anew, and each player's (how many items they lack,
+and which). Each recipe's description is one field of its answers (`description`): its creation's
+text, else the story its first craft recited, the two copies kept underneath, and `described` tells
+which recorded it and whether they agree. An answer sets the inventory of the items it names,
+exactly; a recipe made takes its items out, puts what it gives in, adds one to the player's
+`recipes`, and marks it made for them (`starred`, as their list's `[*]` does; a later list is the
+authority). What a recipe gives (`made`, as a craft showed it; `gives`, as its creation told it) is
+the game's secret: use it to choose, never show it to players or to what writes to them
+(docs/game-bots.md §5.14, §6).
 
 **The catalogue.** Every item any of these events names with its rarity (a drop, a level-up, an
 inventory, a gift, a place's requirements, the shop), anyone's, is kept once in the state's
@@ -409,8 +418,13 @@ live news, and `loregame-state.creationAmended` each amendment. A seed of the ex
 
 It reads **`/generaricetta`**: a recipe created is a creation of kind `recipe` (its name, level,
 description, and `gives`, the item it makes), by the author its preview names, accepted at its
-outcome, the preview's edits read. Each discovery keeps its `place` too, and a craft's recipe is
-named by its story when the recipes listed do not tell it.
+outcome, the preview's edits read. A guardian's creation keeps the place it was made at (`place`),
+an item made usable's what it holds (`content`: a message's words; another kind's file by its name,
+type and size), and a story's its picture (`media`, fetched through `photo` as a place's is). **The
+migration to 0.85.0** has the next start read the event log once for the recipes' ingredients, the
+equipment's levels and the guardians' places the state lacks (docs/game-bots.md §6.4). Each
+discovery keeps its `place` too, and a craft's recipe is named by what it took or gave, else by its
+story.
 
 It keeps **who discovered what** this season (the section `discoveries`, docs/game-bots.md §6.6):
 **an item is discovered by its first owner**, whatever its rarity: its first drop for anyone, first

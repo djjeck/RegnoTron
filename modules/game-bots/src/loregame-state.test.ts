@@ -114,6 +114,8 @@ describe('the loregame state', () => {
       'loregame.bestiary',
       'loregame.health',
       'loregame.flow',
+      'loregame.flowRefused',
+      'loregame.createdFacts',
     ]);
   });
 
@@ -1242,9 +1244,10 @@ describe('the recipes (§5.14)', () => {
     expect(recipeOf(s, 'FREDDA', 'bob')).toMatchObject({ name: 'La zuppa fredda' });
     expect(recipeOf(s, 'fredda')).toMatchObject({ player: null });
     expect(recipeOf(s, 'calda')).toBeNull();
+    const bare = { description: null, described: null, gives: null };
     expect(recipesOf(s, undefined)).toEqual({
-      'La zuppa': { ...s.recipes['La zuppa'], description: null, described: null },
-      'La zuppa fredda': { ...s.recipes['La zuppa fredda'], description: null, described: null },
+      'La zuppa': { ...s.recipes['La zuppa'], ...bare },
+      'La zuppa fredda': { ...s.recipes['La zuppa fredda'], ...bare },
     });
     // Worked out once per state.
     expect(recipesOf(s, undefined)).toBe(recipesOf(s, undefined));
@@ -1346,6 +1349,7 @@ describe('the recipes (§5.14)', () => {
       ingredients: [],
       made: null,
       as_of: at(4),
+      gives: { item: 'un piatto', rarity: '1' },
       description: 'Si fa bollire.',
       described: 'creation',
     });
@@ -2737,12 +2741,15 @@ describe('a recipe created, and where each discovery happened (#24)', () => {
       story: 'e soffi.',
       by: { id: '4000' },
     });
-    // A story no recipe created recites: by the item it gave.
-    const other = reduce(s, { ...craft, t: T + 20 * MIN, story: 'e basta.' } as BusEvent);
-    expect(Object.keys(other.discoveries.recipes)).toEqual([
-      'La zuppa fredda 🥣',
-      'una ciotola sbeccata',
-    ]);
+    // A story no recipe created recites, and another product: by the item it gave.
+    const other = reduce(s, {
+      ...craft,
+      t: T + 20 * MIN,
+      used: [listed('un ramo')],
+      made: listed('un falò'),
+      story: 'e basta.',
+    } as unknown as BusEvent);
+    expect(Object.keys(other.discoveries.recipes)).toEqual(['La zuppa fredda 🥣', 'un falò']);
   });
 });
 

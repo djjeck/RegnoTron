@@ -319,6 +319,8 @@ export interface GuardianView {
   author: PlayerRef | null;
   /** Its creation's id (`state.creation({ id })`); none if not known. */
   creation: string | null;
+  /** The place it was made at, by its code: its creation's; none if not known. */
+  place: string | null;
   /** Its latest picture kept: `state.media({ id })` gives its bytes; none if none kept. */
   picture: MediaEntry | null;
   media: MediaEntry[];
@@ -333,6 +335,7 @@ export interface MadeGuardian {
   code: string | null;
   at: string;
   author: { player: PlayerRef | null };
+  place?: string | null | undefined;
 }
 
 /**
@@ -369,6 +372,7 @@ export function guardiansOf(
       first: c !== undefined && ms(c.at) < ms(g.first) ? c.at : g.first,
       author: c?.author.player ?? null,
       creation: c?.id ?? null,
+      place: c?.place ?? null,
       picture: pictureOf(g),
       media: g.media,
       confirmation: g.confirmation,

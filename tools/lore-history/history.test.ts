@@ -169,6 +169,22 @@ describe('a history from exports', () => {
     ]);
   });
 
+  it('leaves out a creation’s media where the export tells none', () => {
+    const e = (media: string | null) =>
+      ({
+        type: 'loregame.generated',
+        t: T,
+        chat: '-1001',
+        answer: '1',
+        media,
+      }) as unknown as BusEvent;
+    const h = historyOf([e(null), e('photo')], [msg('1', '-1001', T)], {
+      version: '0.85.0',
+      made: 'now',
+    });
+    expect(h.events.map((x) => x['media'])).toEqual([undefined, 'photo']);
+  });
+
   it('leaves out the generators’ flows: the live parser’s alone (#27)', async () => {
     const inbounds = [
       msg('1', '@LoreGameBot', T, { own: true, text: '/generaoggetto' }),

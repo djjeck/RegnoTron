@@ -793,7 +793,9 @@ of the season's 60 stories, the oldest alone credited 2 to another player than t
 confirmation came seconds before (one of another place, one behind a player's earlier confirmation
 they had asked again), and gave 6 a text their player had left]. An outcome nothing waits for is no
 one's. Each generator used is one of its kind consumed (`un generatore di oggetti`, `… di storie`,
-`… di guardiani`, `… di stagioni`, `… di utilizzi`, `… di equipaggiabili`, `… di blueprint`).
+`… di guardiani`, `… di stagioni`, `… di utilizzi`, `… di equipaggiabili`, `… di blueprint`,
+`… di ricette`). **A restart** between a confirmation, or a recipe's preview, and its outcome loses
+nothing: the parser keeps those waiting in its store (`waiting`), each with its own 15 minutes.
 
 **`/usa <item>`** uses an item. Of the game's own, only two are consumed [M]: the neutrality ticket
 (§5.9) and the moving box, `uno scatolone da trasloco 📦`, whose answer names its player and what it
@@ -814,8 +816,9 @@ its author is the amendment's (§6.4). **`loregame.generated`** carries each out
 `blueprint`), `name`, `code` (an item's rarity, a guardian's level, a season's or a story's code),
 `gained` (the item it gave: equipment assembled, a blueprint's copy; `item`, `rarity`, `tags`,
 `level`), `reward` and `cost` in coins, and `removed` (the faction whose season generators went),
-and `answer`, the outcome's message id (its photo, §6.2); `confirmation`, the message id of the
-confirmation it answers (a guardian's is a photo of it, the picture its player gave, §6.7); and
+and `answer`, the outcome's message id (its photo, §6.2), with `media`, what that message carries
+(`photo` for a season's or a story's picture; none for nothing); `confirmation`, the message id of
+the confirmation it answers (a guardian's is a photo of it, the picture its player gave, §6.7); and
 `text`, a story's, as its confirmation recites it: in quotes and a full stop before its question [M:
 every one since the reset, 60 stories], `… che recita: "<text>". Sei sicuro?`, for a new story
 (`Stai per generare una nuova storia …`) and one added to a place's
@@ -824,10 +827,13 @@ quotes kept. An item made usable is named by its confirmation (`name`), its outc
 item made usable's carries `what`, what it holds as its confirmation names it, in the bot's words
 (`il messaggio`, `l'audio`, `lo script`, `la GIF`, `l'immagine`; none if it names none), and
 `content`, its player's message the bot took as its content: the latest they sent while their flow
-waited for input (`src/flows.ts`), from any chat, `{ chat, message, media }`, `media` the picture it
-carries (`photo`, `animation` a GIF, `file` a picture sent as a file; none for anything else); none
-if not heard. **`loregame.used`** carries each box opened: `player`, `owner`, `item` and `found`
-(each `item`, `rarity`, `tags`, `level`).
+waited for input (`src/flows.ts`), from any chat, `{ chat, message, media, kind, text, file }`:
+`media` the picture it carries (`photo`, `animation` a GIF, `file` a picture sent as a file; none
+for anything else); `kind` what it is (`text`, one of the pictures', `audio` for a voice note too,
+`script` for a `.ts` file, `other`); `text` a text's words, only where the confirmation says the bot
+took a message (`il messaggio`), up to 4,096 characters, Telegram's own limit; `file` its file's
+name, media type and size, never read. None if not heard. **`loregame.used`** carries each box
+opened: `player`, `owner`, `item` and `found` (each `item`, `rarity`, `tags`, `level`).
 
 **A `/usa` answered with a picture**: an item made usable that holds a picture answers the player's
 `/usa[@LoreGameBot] <text>` with a photo and no caption, in reply to the command, in the group as in
@@ -985,9 +991,16 @@ account reads, by time:
   each step, as the bans are: `chat` (the bot's message's), `player`, `owner`, `open`, `flow`
   (`item`, `story`, `guardian`, `season`, `utility`, `equipment`, `blueprint`, `recipe`; none when a
   shared refusal reopened a flow never known), `step` (the step that opened or closed it; none for
-  an answer to a command that is no step), `message` (the bot's message's id) and `playback`. The
-  parser keeps the flows across a restart (its store's `flows`), as it keeps the bans;
-  `loregame-state` keeps them and holds the owner's commands while theirs is open (§6).
+  an answer to a command that is no step), `message` (the bot's message's id) and `playback`.
+  **`loregame.flowRefused`** is published at each refusal of a player's flow, one that ends it
+  (`refusal`) or keeps it open (`retry`), after its confirmation too, where no flow opens or closes:
+  `chat`, `player`, `owner`, `flow`, `step`, `message`, `playback`, `reason` (`src/refusals.ts`:
+  `item`, `coins`, `level`, `length`, `several`, …), the amounts it names (`coins`, `level`, a
+  text's `min` and `max`, a file's `mb`, a season's `place`, the `query` many items match and those
+  listed, `items`, each `item` and `rarity`), `command`, whether it answers the `/genera…` itself,
+  and `cost`, the coins their confirmation said it costs. One several flows could be refused by is
+  not published. The parser keeps the flows across a restart (its store's `flows`), as it keeps the
+  bans; `loregame-state` keeps them and holds the owner's commands while theirs is open (§6).
 
 Over the exports (`npm run lore-check`, every season, measured on 4 Dec 2026), the **Flows** check
 reads every message of the bot's in a `/genera…` conversation: 1,207 `/genera…` commands, 4,594
@@ -1036,9 +1049,10 @@ Scrivi /ricetta <nome ricetta> per vedere quali oggetti ti mancano per una certa
   `Devi avere almeno <c> ₭!`, a cancellation, or nothing (its buttons expired). The parser keeps
   each chat's previews, the last version of each, and at an ending of the same name and cost within
   15 minutes publishes `loregame.generated` of kind `recipe` (`name`, `code` its level, `text` its
-  description, `gained` the product, `used` the ingredients, `cost`), by the preview's `@<p>`: never
-  by whoever answered the prompts, which in the group the bot sometimes took from another player. A
-  recipe made later recites its description exactly (§6.6).
+  description, `gained` the product, `used` the ingredients, `cost`, `confirmation` the preview's
+  message id), by the preview's `@<p>`: never by whoever answered the prompts, which in the group
+  the bot sometimes took from another player. A recipe made later recites its description exactly
+  (§6.6).
 
 **`/generaricetta`'s steps**, as §5.13 reads every flow's (its flow rules there; the shared refusals
 and the cancel too):
@@ -1059,6 +1073,13 @@ and the cancel too):
 | confirmation | its preview: `/ricetta <name>`, `@<username>, prendi in mano:`, `- <item> x<n>` a line, `e <description>`, `Ottieni: 1x <item> [<code>]!`, `Costo: <n>₭`                                                                                                                                                                                                                                                                    | command    | `[A·C]`                                                                                                                                                                                                                     |
 | refusal      | `Devi avere almeno <n> ₭!` (after Conferma)                                                                                                                                                                                                                                                                                                                                                                                 | nothing    |                                                                                                                                                                                                                             |
 | outcome      | `La tua idea si materializza... hai creato la ricetta <name>! Hai consumato <n>₭.`                                                                                                                                                                                                                                                                                                                                          | nothing    |                                                                                                                                                                                                                             |
+
+**What a creation takes of its author** [M: listings before and after, five creations for the
+generator, three for the ingredients, Dec 2026]: one `un generatore di ricette` and the coins of its
+cost. **Its ingredients are not consumed**, nor asked of the author: they are what the recipe takes
+when it is made, and a listing right after shows them held as before. Nor does the author receive
+the product: the `gained` of a recipe's `loregame.generated` is what the recipe makes, never
+something its player was given.
 
 The picker's `Filtra livello 🔍` opens its filter menus, edits of the same message (seen live on 4
 Dec 2026): the categories, then a category's filters; a filter chosen edits it back into the picker,
@@ -1372,33 +1393,45 @@ It is a floor, not the truth, while the turns are all it reads:
   was); what it made or gave is in it, as a drop is (`via: generated`: an item made, equipment
   assembled, a blueprint's copy); its reward and cost move their `coins`; a guardian is recorded as
   made where its player stands (`guardians`, §5.9); a season made takes every season generator of
-  its faction's players. **The moving box opened** is gone, and what it held is in the inventory
-  (`via: used`).
+  its faction's players. A recipe made by `/generaricetta` costs its author its generator and coins,
+  and neither takes its ingredients nor gives its product (§5.14). Equipment keeps the level range
+  its outcome tells. **An item made usable** is tagged `usabile` from its outcome on, in the
+  catalogue and in every inventory that holds it. **A refusal** (`loregame.flowRefused`) is evidence
+  only where it can mean one thing: `Non possiedi l'oggetto!` to a `/genera…` itself, no generator
+  of its kind held; the coins asked after a confirmation, the very cost it said, fewer coins than
+  that (one less than asked at most, not exact). **The moving box opened** is gone, and what it held
+  is in the inventory (`via: used`).
 - **The recipes** (§5.14): the game's (`recipes`, `state.recipes()`), by name, each one's `level`,
-  its `ingredients` (each `item`, its `rarity` and `tags`, one of each taken: from a recipe made, or
-  from an answer, the items lacking and those held alike) and what it gives (`made`, once seen
-  made), as any player's list and answers last told; and each player's (`recipes` in their record),
+  its `ingredients` (each `item`, its `rarity` and `tags`, one of each taken: from its creation,
+  then from a recipe made, or from an answer, the items lacking and those held alike) and what it
+  gives (`made`, once seen made), as its creation, then any player's list, answers and crafts last
+  told. An answer and a craft always win over the creation, since the game renames items, and a
+  list, which tells no ingredient, never undoes them; and each player's (`recipes` in their record),
   as their list and answers last told: `level`, `lacking` (how many items) and `items` (which, from
   an answer, while as many lack), `starred` (made already: `[*]` in their list, or a make of theirs
   seen since; a later list is the authority). A list is the player's whole: the recipes it does not
   name are gone. **An answer is evidence of the inventory:** each item held, exactly so many; each
   lacking, none. **A recipe made** takes its items out (exact while they were), puts what it gives
   in, as a drop (`via: recipe`), and adds one to the player's `recipes` (exact if it was); which
-  recipe it was is told by the items it took, or what it gave, when one recipe alone fits, and marks
-  it made for the player (`starred`). **What a recipe gives is the game's secret** until made:
+  recipe it was is told by the items it took, or what it gave (as a craft showed it, else as its
+  creation told), when one recipe alone fits, else by the story its creation recites (§6.6), and
+  marks it made for the player (`starred`). **What a recipe gives is the game's secret** until made:
   `made` is kept for choosing (which recipes lead to a place's requirement); a consumer must never
-  show it to players, nor to anything that writes to them. **A recipe's description is one text,**
-  which the state records in two places: its creation's `text` (§6.4, the `/generaricetta` preview)
-  and its discovery's `story` (§6.6, the `e …` its first craft recited). Both are kept, and the
-  queries answer it once, as the recipe's `description`: the creation's text, else the discovery's
-  story; none if neither (or blank). `described` tells where it is recorded and whether the copies
-  agree: `creation` or `discovery` alone, `both` word for word (trimmed, as a craft is matched to
-  its creation), or `mismatch` (both, told otherwise, say a typo fixed in one: the creation's is the
-  description); none without one. **`state.recipes()` answers every recipe the state knows:** the
-  game's, then, the earliest first, those known by their creation alone (no list or answer has told
-  them yet: `level`, `made` none, no `ingredients`, `as_of` the creation's time); a craft's recipe
-  is one of them. Worked out once per state. `state.recipe({ name, player? })` answers one of them,
-  by its name or a part of it as `/ricetta` does, with a player's own (the owner's unless named).
+  show it to players, nor to anything that writes to them. **`gives`**, in the queries' answers, is
+  what its creation said it makes (`item`, as it was called then, and `rarity`; none if not known),
+  before any craft, and the same secret: the product is put in no catalogue, inventory or discovery
+  until a craft shows it. **A recipe's description is one text,** which the state records in two
+  places: its creation's `text` (§6.4, the `/generaricetta` preview) and its discovery's `story`
+  (§6.6, the `e …` its first craft recited). Both are kept, and the queries answer it once, as the
+  recipe's `description`: the creation's text, else the discovery's story; none if neither (or
+  blank). `described` tells where it is recorded and whether the copies agree: `creation` or
+  `discovery` alone, `both` word for word (trimmed, as a craft is matched to its creation), or
+  `mismatch` (both, told otherwise, say a typo fixed in one: the creation's is the description);
+  none without one. **`state.recipes()` answers every recipe the state knows:** the game's, then,
+  the earliest first, those known by their creation alone (their ingredients not known: `made` none,
+  no `ingredients`, `level` the creation's, `as_of` its time); a craft's recipe is one of them.
+  Worked out once per state. `state.recipe({ name, player? })` answers one of them, by its name or a
+  part of it as `/ricetta` does, with a player's own (the owner's unless named).
 - **The catalogue** (`catalogue`, `state.catalogue()`): every item seen in the game, by name, its
   `rarity` and `tags` as last told (an item told without its rarity, a gift's at times, keeps the
   one known; one the ingredient picker's button names, its tags not told, keeps its tags and any
@@ -1600,8 +1633,10 @@ guardian (§5); a story's creation card its story's, a guardian's confirmation i
 (§5.13); a profile its player's profile picture (§5.5); a `/usa` of an item made usable, or its
 creation's content, the item's (§5.13). The state keeps **each place's pictures** (`media` in
 `places`, newest last), **each guardian's** (`media` in `bestiary`, §6.7), **each player's profile
-pictures** (`picture.media` in `players`, §6.1), and **each item made usable's** (`item_pictures`,
-§6.8), so that a plugin wanting one asks the state, not Telegram:
+pictures** (`picture.media` in `players`, §6.1), **each story's** (`media` in its creation, §6.4:
+its outcome's photo, when its player gave one, fetched at its creation and asked for again at each
+start until fetched), and **each item made usable's** (`item_pictures`, §6.8), so that a plugin
+wanting one asks the state, not Telegram:
 
 - **Fetched once, at first sight, live:** when the state applies an event that shows a place still
   wanting a picture (none kept, nor a message found to hold another kind of media) — its creation
@@ -1770,7 +1805,17 @@ who made it.
   what the log keeps of it.
 - **A recipe** is a creation of kind `recipe`: its `name`, `code` its level, `text` its description,
   and `gives`, the item it makes, which a consumer credits to the recipe's author when no creation
-  of that item accounts for it.
+  of that item accounts for it; the game's secret until the recipe is made (§6).
+- **A guardian's** `place` is the code of the place it was made at, where its player surely stood;
+  none if not known. **An item made usable's** `what` and `content` are what it holds (§5.13). **A
+  story's** `media` is its picture (§6.2), `unknown` until fetched; absent without one.
+- **The migration to 0.85.0** leaves a mark in the node's store (`creations-backfill`): the next
+  start reads the event log once and fills in what the state lacks of the creations in it
+  (`src/backfill.ts`): a recipe's level, ingredients and `gives`; the level range of equipment a
+  generator gave, on its holder's copy where none is known; and the place a guardian was made at,
+  only where its player's sightings next before and next after it, each within a day, are of one
+  place. Nothing known is changed, and no coin, generator or item is counted again; without the log,
+  nothing is filled. A migration, not a rebuild, for the reason of 0.68.0's (§6.7).
 - **Reads:** `state.creations({ player?, kind?, name?, text?, since? })`, the earliest first, by a
   player (a username in any case, or an id); `state.creation({ id? | kind + name | kind + text })`,
   one. **`loregame-state.created`** announces each new one, from live news alone.
@@ -1836,9 +1881,9 @@ reaches the past too.
 - **Kept across it**, from the state before, what no message tells: every amendment of a creation's
   author, in order, each at its own time (a creation an amendment added, added again by its first
   author; each found by its kind and name or story text, the id the rebuild gives it being the
-  export's); and the pictures' entries, the places', the guardians' and the players' profile
-  pictures' (the files stay in the store). Handed to the reducer as history: nothing is announced,
-  and no picture is fetched.
+  export's); and the pictures' entries, the places', the guardians', the stories' and the players'
+  profile pictures' (the files stay in the store). Handed to the reducer as history: nothing is
+  announced, and no picture is fetched.
 - **A profile's media** (§5.5) is never an export's: an exported message tells no media, so
   tools/lore-history leaves a profile's `media` out (not told, rather than none), and a profile both
   read is given the log's.
@@ -1978,9 +2023,10 @@ consumer can show the game's characters with their pictures and their authors.
   new start (a rebuild's) drops those seen only before it.
 - **Read:** `state.bestiary({ name?, author? })`, the earliest first, each guardian known (seen,
   forwarded, or only created): `name`, `level`, `as_of`, `first`, `author` (a reference, §6.3; none
-  if not known), `creation` (its creation's id), `picture` (its latest image, whose bytes
-  `state.media({ id })` gives; none if none kept), `media`, `confirmation` and `fought`; `name` one
-  by its exact name, `author` those a player made (their username in any case, or id).
+  if not known), `creation` (its creation's id), `place` (the code of the place it was made at, its
+  creation's; none if not known), `picture` (its latest image, whose bytes `state.media({ id })`
+  gives; none if none kept), `media`, `confirmation` and `fought`; `name` one by its exact name,
+  `author` those a player made (their username in any case, or id).
 - **The migration to 0.68.0** adds it empty and leaves a mark in the node's store
   (`bestiary-backfill`): the next start reads the event log once (the start's read the shell allows)
   for the fights and the guardians made in it, and hands them to the reducer as history. A guardian

@@ -8,7 +8,7 @@
  * or a `/v`; a guardian's (#31) from its creation's confirmation (a photo of it), else a turn that
  * fought it (a turn's answer shows the enemy met, not its story, §5). A player's profile picture
  * (#31) is fetched at each profile of theirs heard live with one, since a player may change it at
- * any time. Pure logic here: the schema of an entry, its id from its bytes, the file it is kept in,
+ * any time. A story's is its creation card's photo, the picture its turns show. Pure logic here: the schema of an entry, its id from its bytes, the file it is kept in,
  * whether an entity still wants a picture, and which parser event is a sight of which entity. The
  * fetching is the plugin's (src/plugins/loregame-state.ts).
  *
@@ -132,16 +132,17 @@ export function withMedia(media: readonly MediaEntry[], entry: MediaEntry): Medi
 }
 
 /**
- * The entities the state keeps pictures of: the places, the guardians and the players (#31), and the
- * items made usable (#33).
+ * The entities the state keeps pictures of: the places, the guardians and the players (#31), the
+ * items made usable (#33), and the stories.
  */
-export const MEDIA_ENTITIES = ['place', 'guardian', 'player', 'item'] as const;
+export const MEDIA_ENTITIES = ['place', 'guardian', 'player', 'item', 'story'] as const;
 export type MediaEntity = (typeof MEDIA_ENTITIES)[number];
 
 /**
  * An entity whose picture an event shows: a place, by its code; a guardian, by its exact name; a
  * player, by the key of their reference (their id, else their username); an item made usable, by
- * its exact name (#33), with the player who used it or made it usable.
+ * its exact name (#33), with the player who used it or made it usable; a story, by its creation's
+ * id (`<chat>/<message>`).
  */
 export interface Sight {
   entity: MediaEntity;
@@ -173,6 +174,7 @@ const generatedSight = z.looseObject({
   code: z.string().nullable(),
   answer: z.string().nullable().optional(),
   confirmation: z.string().nullable().optional(),
+  media: z.string().nullable().optional(),
 });
 
 /** A profile (§5.5) as a sight of its player's picture: its message, and what it carries. */
@@ -207,7 +209,8 @@ const fightSight = z.looseObject({
  * place (their answers are a photo of it), and a season made (its creation card); a guardian made
  * (its confirmation, a photo of it with the picture its player gave), and the guardian a turn
  * fought (#31: a turn's answer is a photo of the enemy met, not of its story nor its place [M]).
- * A turn that met no enemy shows its story, which the state does not keep. A profile that carries
+ * A story made shows its picture, where its outcome is a photo (`media`). A turn that met no enemy
+ * shows its story too, but does not say which. A profile that carries
  * media shows its player's picture (#31, §5.5).
  */
 export function sightOf(e: BusEvent): Sight | undefined {
@@ -264,6 +267,12 @@ export function sightOf(e: BusEvent): Sight | undefined {
         via: 'confirmation',
         at,
       };
+    }
+    if (g.data.kind === 'story') {
+      const { chat, answer, media } = g.data;
+      if (media !== 'photo' || typeof answer !== 'string') return;
+      const key = `${chat}/${answer}`;
+      return { entity: 'story', key, name: key, chat, message: answer, via: 'creation', at };
     }
     if (g.data.kind !== 'season' || typeof g.data.answer !== 'string') return;
     const { chat, name, code, answer } = g.data;
