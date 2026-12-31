@@ -173,6 +173,13 @@ describe('a recipe being created (/generaricetta, #24)', () => {
     expect(parseRecipePreview(PREVIEW.replace('Costo: 60₭', 'Ciao'))).toBeUndefined();
     expect(parseRecipePreview(PREVIEW.replace('/ricetta La zuppa 🍲', 'La zuppa'))).toBeUndefined();
     expect(parseRecipePreview(PREVIEW.replace('Ottieni: 1x', 'Ricevi'))).toBeUndefined();
+    // Any text may follow its cost, which is left out.
+    const after =
+      "\n\n⚠️ Questo oggetto diventerà un requisito d'accesso per la stagione Casa Prova 🎈 [M11]!";
+    for (const more of [after, `${after}\n\nCosto: 5₭`, '\nE poi basta.'])
+      expect(parseRecipePreview(PREVIEW + more)).toEqual(parseRecipePreview(PREVIEW));
+    const priced = PREVIEW.replace('e mescoli piano', 'Costo: 7₭\n\ne mescoli piano');
+    expect(parseRecipePreview(priced + after)).toMatchObject({ cost: 60 });
     // Its outcome: the name and cost.
     expect(parseRecipeCreated(DONE)).toEqual({ name: 'La zuppa 🍲', cost: 60 });
     expect(parseRecipeCreated('Devi avere almeno 60 ₭!')).toBeUndefined();

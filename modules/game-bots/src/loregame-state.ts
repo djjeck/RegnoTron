@@ -3087,7 +3087,7 @@ function reduceFlowRefused(state: LoreState, e: BusEvent): LoreState {
  * What the event log told of the creations, where the state lacks it (src/backfill.ts): a recipe's
  * level and ingredients, and what its creation gives; the level of equipment a generator gave, on
  * its holder's copy; the place a guardian was made at; the message that held an item made usable's
- * content. Nothing known is changed, and nothing the creation cost, consumed or gave is counted
+ * content; the author of a creation kept without one. Nothing known is changed, and nothing the creation cost, consumed or gave is counted
  * again. The same twice changes nothing.
  */
 function reduceCreatedFacts(state: LoreState, e: BusEvent): LoreState {
@@ -3101,7 +3101,20 @@ function reduceCreatedFacts(state: LoreState, e: BusEvent): LoreState {
     recipes = withRecipeCreated(recipes, r.name, told, r.at);
     const c = ownOf(creations, r.creation);
     if (c?.kind === 'recipe' && c.name === r.name && c.gives == null && r.gives !== null)
-      creations = withKey(creations, r.creation, { ...c, gives: r.gives });
+      creations = withKey(creations, r.creation, {
+        ...c,
+        gives: r.gives,
+        code: c.code ?? r.code,
+        text: c.text ?? r.text ?? null,
+      });
+  }
+  for (const a of f.data.authors ?? []) {
+    const c = ownOf(creations, a.creation);
+    const player = a.owner
+      ? (state.owner.player ?? a.player)
+      : a.player && refOfKey(keyFor(state, a.player));
+    if (c?.author.player === null && c.author.via === 'seen' && player !== null)
+      creations = withKey(creations, a.creation, { ...c, author: { player, via: 'seen' } });
   }
   for (const g of f.data.guardians) {
     const c = ownOf(creations, g.creation);

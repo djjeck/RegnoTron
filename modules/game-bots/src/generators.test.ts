@@ -834,3 +834,49 @@ describe('a step of a generator’s flow (#27)', () => {
     expect(flowCommandOf('generaoggetto')).toBeUndefined();
   });
 });
+
+describe('a confirmation whose question comes after any white space', () => {
+  const use =
+    ' Questa operazione non può essere annullata e lo script non potrà più essere modificato.';
+  it.each([
+    ["l'oggetto la torta rossa per la stagione Casa Prova 🏢 [B6].", 'generare', 'la torta rossa'],
+    ["l'oggetto la torta. Rossa.", 'generare', 'la torta. Rossa'],
+    ["l'oggetto la torta\nrossa.", 'generare', 'la torta\nrossa'],
+    ['il guardiano Gino 🐸.', 'generare', 'Gino 🐸'],
+    ['la stagione Casa Prova 🏢.', 'generare', 'Casa Prova 🏢'],
+    ['una nuova storia che recita: "Piove.\n\nE poi?".', 'generare', null],
+    ['una storia per la stagione Casa Prova 🏢 [B6] che recita: "Piove.".', 'aggiungere', null],
+    [`l'oggetto pane. E sale.${use}`, 'rendere usabile', 'pane. E sale'],
+    [
+      "l'equipaggiamento una spada. L'assemblaggio consuma il generatore e 1.050₭.",
+      'assemblare',
+      'una spada',
+    ],
+    ["l'equipaggiamento una spada [B2] dal tuo inventario.", 'duplicare', 'una spada [B2]'],
+  ])('reads %s alike', (what, verb, name) => {
+    const said = `Stai per ${verb} ${what}`;
+    const before = parseGenerationAsked(`${said} Sei sicuro?`);
+    expect(before).toMatchObject({ name });
+    for (const space of ['\n\n', '\n', ' \n \n', '\u00a0'])
+      expect(parseGenerationAsked(`${said}${space}Sei sicuro?`)).toEqual(before);
+    expect(generatorStepOf(`${said}\n\nSei sicuro?`)?.step).toBe('confirmation');
+  });
+
+  it('keeps what each names: a story’s text and place, what an item holds, a cost', () => {
+    expect(
+      parseGenerationAsked(
+        'Stai per aggiungere una storia per la stagione Casa Prova 🏢 [B6] che recita: "Piove.\n\nE poi?".\n\nSei sicuro?'
+      )
+    ).toMatchObject({ text: 'Piove.\n\nE poi?', code: 'B6' });
+    expect(
+      parseGenerationAsked(
+        `Stai per rendere usabile l'oggetto pane.\n\n${use.trim()}\n\nSei sicuro?`
+      )
+    ).toMatchObject({ name: 'pane', what: 'lo script' });
+    expect(
+      parseGenerationAsked(
+        "Stai per assemblare l'equipaggiamento una spada.\n\nL'assemblaggio consuma il generatore e 1.050₭.\n\nSei sicuro?"
+      )
+    ).toMatchObject({ name: 'una spada', cost: 1050 });
+  });
+});

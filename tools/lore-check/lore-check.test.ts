@@ -556,8 +556,8 @@ describe('the flows check (#27)', () => {
         // An answer to a /genera… it cannot read; an error leaked answering a flow's input.
         ...asked(13, 'dave', '/generastagione', 'Un messaggio qualunque'),
         ...asked(14, 'bob', 'ecco', "Bad replay, expected op 'editMessageText'"),
-        // A shared refusal to no flow: outside.
-        say(15, 'LoreGameBot', 'Devi essere almeno di livello 5!'),
+        // A shared refusal to no flow, those before it too old: outside.
+        say(50, 'LoreGameBot', 'Devi essere almeno di livello 5!'),
       ],
       steps: [],
       drift: { read: 0, unread: 0 },

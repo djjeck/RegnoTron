@@ -10,8 +10,9 @@ The turns of the group's game bots, read on the turn plugins of `@megabottron199
 - `src/loregame-state.ts`: the owner's state at @LoreGameBot (its schema, reducer and freshness);
 - `src/order.ts`: which of two messages came first, by their ids; `src/utility-content.ts`: what an
   item made usable holds, told from the messages of its flow;
-- `src/refusals.ts`: why the bot refuses a step of a flow, with its amounts; `src/backfill.ts`: what
-  the event log tells of the creations that the state lacks;
+- `src/refusals.ts`: why the bot refuses a step of a flow, with its amounts; `src/claims.ts`: whose
+  an outcome is when its confirmation was not read; `src/backfill.ts`: what the event log tells of
+  the creations that the state lacks;
 - `src/media.ts`: the pictures the state keeps: an entry's schema, its id (`sha256:<hex>`) and file,
   and which event shows which place;
 - `src/bans.ts`: @LoreGameBot's bans, as the parser watches them (`BanWatch`);
@@ -241,11 +242,13 @@ It publishes `loregame.flow` (`chat`, `player`, `owner`, `open`, `flow`, `step`,
 when one opens or closes, and keeps the flows across a restart (its store's `flows`), as the bans.
 Each refusal in a flow is `loregame.flowRefused`, with the bot's words whole, why and its amounts
 (`src/refusals.ts`), after the confirmation too; one several players' could be of names each
-(`among`), and an answer in a flow in words never seen is one too (`step` `unread`). The group's
-edge must deliver every sender, as for the bans. A command the owner sends while their flow waits
-for input (open at a prompt, a picker or a retry) is the flow's input, not a turn: no
-`loregame.sent` is published for it, and no watch waits for its answer; a player's send then is
-treated the same, with a warning. The recipe picker's filter menus (`Filtra ingredienti …`,
+(`among`), and an answer in a flow in words never seen is one too (`step` `unread`): its player's
+creation stays theirs where the name they typed, the button pressed or the lack of any other tells
+it (docs/game-bots.md §5.13), and is of no one where two could be its author. The group's edge must
+deliver every sender, as for the bans. A command the owner sends while their flow waits for input
+(open at a prompt, a picker or a retry) is the flow's input, not a turn: no `loregame.sent` is
+published for it, and no watch waits for its answer; a player's send then is treated the same, with
+a warning. The recipe picker's filter menus (`Filtra ingredienti …`,
 `<category>\n\nScegli un filtro:`) are its picker's states.
 
 **The recipes.** A player's list of recipes (`/ricetta`), a recipe's answer (`/ricetta <name>`: what

@@ -73,6 +73,10 @@
  * - **What the log tells of the creations** (src/backfill.ts): the migration to 0.85.0 leaves
  *   `creations-backfill`, and the next start reads the log once for the recipes' ingredients, the
  *   equipment's levels and the guardians' places the state lacks.
+ * - **The creations kept without an author** (docs/game-bots.md §6.4, src/backfill.ts): at a start
+ *   whose state holds one not looked for before, or a recipe without what it gives, the log's unread
+ *   answers are read once for the confirmation that names it. No migration: the store keeps the ids
+ *   looked for in vain (`authors-sought`).
  * - **The pictures** (docs/game-bots.md §6.2, src/media.ts): each place's `media`, newest last,
  *   fetched once, at its first sight heard live (its creation card, else an arrival or a `/v`),
  *   through `photo`, an optional input bound to the account's `telegram-user` node (members
@@ -217,7 +221,7 @@ import {
 import { isPrivate } from '@megabottron1999/turns/turn-parser.ts';
 import { z } from 'zod';
 import { ACCUMULO } from '#src/accumulo.ts';
-import { createdFactsIn } from '#src/backfill.ts';
+import { createdFactsIn, lackingIn, recoveredIn } from '#src/backfill.ts';
 import {
   type Bestiary,
   BESTIARY_EVENT,
@@ -374,6 +378,7 @@ import {
 import { isId, type PlayerRef, playerRefSchema } from '#src/player-ref.ts';
 import {
   CONTENT_EVENT,
+  FLOW_REFUSED_EVENT,
   GENERATED_EVENT,
   LOREGAME_PARSER,
   PLAYER_TURN_EVENT,
@@ -2081,6 +2086,13 @@ export const BESTIARY_BACKFILL = 'bestiary-backfill';
  */
 export const CREATIONS_BACKFILL = 'creations-backfill';
 /**
+ * The creations without an author, or the recipes without what they give, looked for in the event log
+ * and not found (`<chat>/<message>`), by the templates of `TEMPLATES`: not looked for again.
+ */
+export const AUTHORS_SOUGHT = 'authors-sought';
+/** Raised when the templates read a confirmation they did not: every creation is looked for again. */
+const TEMPLATES = 1;
+/**
  * The document the migration to 0.87.0 leaves: the next start reads the event log once for what it
  * tells of the item names (`namesInLog`), then removes it.
  */
@@ -3112,6 +3124,29 @@ async function create(ctx: PluginContext): Promise<Instance> {
   };
 
   /**
+   * What the log's unread answers tell of the creations kept without an author, and of the recipes
+   * without what they take and give (`recoveredIn`), handed to the reducer as history. A start whose
+   * state holds none not looked for before reads no log.
+   */
+  const recoverCreations = (): void => {
+    const kept = ctx.store.read<{ templates?: unknown; ids?: unknown }>(AUTHORS_SOUGHT);
+    const sought = new Set(
+      kept?.templates === TEMPLATES && Array.isArray(kept.ids) ? (kept.ids as string[]) : []
+    );
+    const lacking = lackingIn(creationsKept()).filter(([id]) => !sought.has(id));
+    if (lacking.length === 0) return;
+    const entries = ctx.events.read({ type: FLOW_REFUSED_EVENT }) as BusEvent[];
+    const facts = recoveredIn(entries, lacking);
+    const event = { ...facts, equipment: [], guardians: [], contents: [], playback: true };
+    deliver?.({ type: CREATED_FACTS_EVENT, t: ctx.clock.now(), ...event }, undefined);
+    const left = lackingIn(creationsKept()).map(([id]) => id);
+    ctx.store.write(AUTHORS_SOUGHT, { templates: TEMPLATES, ids: left });
+    ctx.log.info(
+      `${lacking.length} creation(s) without an author, or recipe(s) without what they give: ${entries.length} refusal(s) read, telling ${facts.authors.length} author(s) and ${facts.recipes.length} recipe(s)`
+    );
+  };
+
+  /**
    * What the log tells of the item names never asked about (docs/game-bots.md §6.10), handed to the
    * reducer as history, which raises them: of every name, once, after the migration to 0.87.0; else
    * of the pairs the catalogue holds that were never raised. A start that finds none reads no log.
@@ -3551,6 +3586,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
       sweepBots();
       backfill();
       backfillCreations();
+      recoverCreations();
       backfillNames();
       tellNames();
       askAgain();

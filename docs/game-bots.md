@@ -760,7 +760,8 @@ Each is a conversation of questions (`Inserisci il nome …`, `Seleziona una sta
 picture, a script), which may end in a refusal (`Non possiedi l'oggetto!`, a name too long or short,
 `L'oggetto esiste già!`, `Devi avere almeno <n> ₭!`, a level or faction not allowed), each a step of
 its flow (below); then the bot asks to confirm what it is about to make, replying to the player's
-command (so it is theirs), with a button:
+command (so it is theirs), with a button; its question, `Sei sicuro?`, is on the same line or after
+a blank one [M: an item's, live, 31 Dec 2026], and is read after any white space in all of them:
 
 - `Stai per generare l'oggetto <name>[ per la stagione …]. Sei sicuro?`, `… il guardiano <name>. …`,
   `… la stagione <name>. …`, `Stai per generare una nuova storia che recita: …` (or
@@ -798,7 +799,30 @@ and its text is not the one made [M: of the season's 60 stories, the oldest alon
 another player than the one whose confirmation came seconds before (one of another place, one behind
 a player's earlier confirmation they had asked again), and gave 6 a text their player had left]. An
 outcome nothing waits for, or whose confirmation replies to a message never heard, is published all
-the same, of no player (`player` none), with whatever its confirmation said.
+the same, of no player (`player` none) unless its flow tells them (below), with whatever its
+confirmation said.
+
+**An outcome whose confirmation no template reads** (the bot words its messages anew) is still its
+player's, by their flow (`src/claims.ts`): the flow keeps the bot's answer it could not read
+(`unread`, below), and awaits its outcome for 15 minutes as a confirmed one does. Of the flows of
+the outcome's kind, last heard of in its chat, before it:
+
+- **the one whose player typed the outcome's name** (a guardian's and a season's in two messages,
+  the name and the emoji), or whose unread answer names it: a proof, a flow with no unread answer
+  included, its confirmation never heard;
+- else **the one whose unread answer's buttons went within the 10 seconds before**, as a
+  confirmation read;
+- else **the only one it could be**: its flow ends at an unread answer, and no other player is far
+  enough in a flow of the same kind (one who sent nothing since their command, asked for words, is
+  not). An unread answer replying to nothing counts only with no other flow of the kind there.
+
+**Where two could be its author, it is of no one**: two who typed the same name; for a story or an
+item made usable, one whose confirmation was read beside one whose was not, unless a button tells. A
+player who typed another name than the outcome's did not make it, and a flow cancelled (the player's
+own `/annulla` tells which, where `Operazione annullata.` does not), refused, begun anew or older
+than that claims nothing. In the private chat every outcome is the owner's. One given by a proof or
+a button carries the unread answer as its `confirmation`, else none; its `cost` and `text` are not
+known. One not proven waits the 2 seconds below for a confirmation heard late.
 
 **Telegram delivers messages out of order** [M: about one in ninety over 16 hours, a bot's answer
 before the message it answers among them, by 1 or 2 ids and 159 ms at most]: within a chat the
@@ -814,8 +838,8 @@ Each generator used is one of its kind consumed (`un generatore di oggetti`, `�
 `… di ricette`). **A restart** loses nothing: the parser keeps in its store the confirmations and
 the previews waiting for their outcome (`waiting`), each with its own 15 minutes; and the messages
 an answer of the bot's may still be to (`flow-said`: each `/genera…` of the last 30 minutes, and
-every message of a player whose flow is open or confirmed, with what it carries and the bot's
-answers for a `/generautilizzo`), so that a prompt, a picker or a confirmation heard after the
+every message of a player whose flow is open or awaits its outcome, with what it carries, and the
+bot's answers for a `/generautilizzo`), so that a prompt, a picker or a confirmation heard after the
 restart is still its player's, and a content sent before it still known.
 
 **`/usa <item>`** uses an item. Of the game's own, only two are consumed [M]: the neutrality ticket
@@ -1005,7 +1029,9 @@ account reads, by time:
 - **It closes** on the confirmation (from then on the bot answers their commands as commands: a
   confirmation left unanswered is simply left [M: 28 left, the player's next commands answered
   normally]), an outcome, an ending refusal, `Operazione annullata.`, or an answer to any command of
-  theirs that is no step of a flow (direct proof they are free).
+  theirs that is no step of a flow (direct proof they are free). One to their `/genera…` in no
+  format known closes it too, but may be its confirmation: the flow still awaits its outcome
+  (above).
 - **It reopens** when the bot answers a message of theirs with a retry (`… Riprova.`,
   `Usa i bottoni qui sopra …`, `Manda …`): a stuck picker, whatever the bot did before. A flow
   reopened by a refusal several flows share keeps the flow the player had last.
@@ -1031,11 +1057,13 @@ account reads, by time:
   replying to nothing**, in the group, goes to the flow it can continue: a retry to the player who
   wrote in that chat in the 10 seconds before (theirs, if one of those who wrote has an open flow it
   fits; else the one who wrote, reopened); a picker to the player whose `/genera…` of its flow waits
-  there, else to the flow at its picker there; a cancel to the flow open or confirmed there; an
-  outcome or a refusal after the button to the flow confirmed there, two told apart by the name
-  their confirmation gave, or by the words of an item made usable's; a script's trial run to the
-  flow that has a script; each within 30 minutes of the flow's last step. **One that several flows
-  could continue is ambiguous**: none is chosen, and the Flows check counts it (`tools/lore-check`).
+  there, else to the flow at its picker there (the recipe's shown again under what the bot says of a
+  name typed, §5.14: to the player who wrote there just before, never to one who waits for their
+  first); a cancel to the flow open or awaiting its outcome there; an outcome or a refusal after the
+  button to the flow awaiting it there, two told apart by the name their confirmation gave, or by
+  the words of an item made usable's; a script's trial run to the flow that has a script; each
+  within 30 minutes of the flow's last step. **One that several flows could continue is ambiguous**:
+  none is chosen, and the Flows check counts it (`tools/lore-check`).
 - **`loregame.flow`** is published for any player, only when their flow opens or closes, never at
   each step, as the bans are: `chat` (the bot's message's), `player`, `owner`, `open`, `flow`
   (`item`, `story`, `guardian`, `season`, `utility`, `equipment`, `blueprint`, `recipe`; none when a
@@ -1099,7 +1127,9 @@ Scrivi /ricetta <nome ricetta> per vedere quali oggetti ti mancano per una certa
   (the product's name, the recipe's, its description), then a **preview** replying to the command,
   which may be edited too: `/ricetta <name>`, then a recipe made's shape (`@<p>, prendi in mano:`,
   the ingredients, the description `e …`, `Ottieni: 1x <product> [L<n>]!`) and `Costo: <c>₭` (always
-  5·n·(n+1) for n ingredients [M]). Its **ending**:
+  5·n·(n+1) for n ingredients [M]), then maybe a text, read and left out:
+  `⚠️ Questo oggetto diventerà un requisito d'accesso per la stagione <season> [<code>]!` [M: live,
+  31 Dec 2026], a requirement to be, that the place's own then tell (§5.9). Its **ending**:
   `La tua idea si materializza... hai creato la ricetta <name>! Hai consumato <c>₭.`, or
   `Devi avere almeno <c> ₭!`, a cancellation, or nothing (its buttons expired). The parser keeps
   each chat's previews, the last version of each, and at an ending of the same name and cost, sent
@@ -1141,6 +1171,11 @@ Dec 2026): the categories, then a category's filters; a filter chosen edits it b
 filtered. None is in the exports, which keep a message's last text alone. The parser reads them as
 the picker's states: the category's label is any line ending in an emoji and starting with a
 capital, so a ladder seen later is read too.
+
+**A name typed in place of a button** has the bot show the picker anew under what it says of the
+name [M: live, 31 Dec 2026]: `Oggetto non trovato!`, or
+`Aggiunto <item> [<rarity>][ [<tag>]…] (<n>/7).`, a blank line, then the picker whole. It is the
+picker, whatever that first line says.
 
 **The items the picker names** (`src/ingredients.ts`): it lists the game's items, those nobody has
 owned yet included, so the parser publishes them as **`loregame.ingredients`**, whoever's the menu
@@ -1892,6 +1927,15 @@ who made it.
 - **The migration to 0.86.1** marks each content that is not what its confirmation names, by its
   kind or because its message was found to hold no file, as not sure, and to be looked for (§6.9):
   the next start does.
+- **Recovered from the log:** a creation kept with no author whose confirmation the parser could not
+  read when it came is given its player at the next start, by the refusal published for it
+  (`loregame.flowRefused`, `step` `unread`), now read: of the same chat, sent before the outcome and
+  at most 2 minutes, naming it (a story and an item made usable name nothing, and are not looked
+  for), and of one player alone. A recipe kept without what it gives takes from its preview, found
+  so, its `gives`, `code`, `text`, level and ingredients. An author known or amended never changes,
+  nothing is counted again nor announced. No migration: the node looks at each start, reads the log
+  only if it holds such a creation it has not looked for, and keeps the ids of those not found
+  (`authors-sought`).
 - **Corrected as the messages tell it:** a creation kept with another's outcome, or another content,
   is put right by a seed's `corrections` (tools/creations-seed/README.md), each the id it is kept by
   (`was`), its kind and name, its outcome's `chat`, `message` and `at`, and its `content`. They are

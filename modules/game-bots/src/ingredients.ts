@@ -13,6 +13,8 @@
  *   told from it). A label tells the item's rarity and tags where it ends in them; else its rarity is
  *   the active filter's, where that names one code (`[M2]`, `[L1]`), and its tags are not told.
  *
+ * A name typed in place of a button has the picker shown anew, under what the bot says of it.
+ *
  * The other buttons (the pages', the filters', the confirmation's) start with neither mark, and the
  * filter menus are other texts: none of them names an item. Without buttons (an export), the text
  * alone is read.
@@ -28,7 +30,18 @@ export interface PickerItem {
   tags: string[] | null;
 }
 
-const PICKER = /^Seleziona ingredienti per la ricetta\n/u;
+/**
+ * The picker: its first line, or that line after what the bot says of the name just typed
+ * (`Oggetto non trovato!`, `Aggiunto <item> … (2/7).`: whatever it says, on lines of its own), with
+ * its count then.
+ */
+export const PICKER =
+  /^(?:Seleziona ingredienti per la ricetta\n|(?!Stai per )[\s\S]+?\n\s*\nSeleziona ingredienti per la ricetta\n(?:[\s\S]*?\n)?Selezionati: \d+\/\d+)/u;
+/** Whether `text` is the picker as shown anew to a player who typed a name: never a flow's first. */
+export const isPickerAgain = (text: string): boolean => {
+  const said = text.normalize('NFC').trim();
+  return PICKER.test(said) && !said.startsWith('Seleziona ingredienti per la ricetta\n');
+};
 const SELECTED = /^Ingredienti selezionati\b.*:$/u;
 const MARK = /^(?:▫|✅)\uFE0F? /u;
 const FILTER = /^Filtro attivo: (.+)$/mu;

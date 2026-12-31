@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parsePicker, PickerWatch } from './ingredients.ts';
+import { generatorStepOf } from './generators.ts';
+import { isPickerAgain, parsePicker, PickerWatch } from './ingredients.ts';
 
 // Invented items; the bot's own words are the game's.
 const HEAD = 'Seleziona ingredienti per la ricetta';
@@ -31,6 +32,38 @@ describe('the ingredient picker’s items', () => {
       bare('un mestolo'),
       { item: 'un sasso', rarity: 'B2', tags: ['usabile'] },
     ]);
+  });
+
+  it('reads the picker shown anew under what a name typed did', () => {
+    const picker = [
+      HEAD,
+      'Usa i bottoni o scrivi il nome di un oggetto per selezionarlo.',
+      'Filtro attivo: Nessuno',
+      'Selezionati: 1/7 (minimo 3)',
+      '',
+      'Ingredienti selezionati (per tier):',
+      '▫️ la torta rossa [M10] [usabile]',
+      '⚠️ Limite massimo di oggetti [L2] raggiunto',
+      '',
+      'Pagina 1/21',
+    ].join('\n');
+    const cake = { item: 'la torta rossa', rarity: 'M10', tags: ['usabile'] };
+    expect(isPickerAgain(picker)).toBe(false);
+    for (const said of [
+      'Oggetto non trovato!',
+      'Aggiunto la torta rossa [M10] [usabile] (2/7).',
+      'Aggiunto la torta\nrossa [M10] (2/7).',
+      'Troppi oggetti trovati con quel nome (la torta):',
+    ]) {
+      const text = `${said}\n\n${picker}`;
+      expect(parsePicker(text, [['▫️ un sasso [B2]']])).toEqual([
+        cake,
+        { item: 'un sasso', rarity: 'B2', tags: [] },
+      ]);
+      expect(generatorStepOf(text)).toMatchObject({ flow: 'recipe', step: 'picker' });
+      expect(isPickerAgain(text)).toBe(true);
+    }
+    expect(parsePicker(`Oggetto non trovato!\n\n${HEAD}`)).toBeUndefined();
   });
 
   it('never reads a cut label, and takes its whole name from the text once selected', () => {

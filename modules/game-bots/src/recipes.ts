@@ -138,7 +138,8 @@ export function parseRecipeMade(raw: string): RecipeMade | undefined {
 /**
  * A recipe being created (`/generaricetta`, #24): its preview, replying to the command, with its
  * buttons; the made recipe's shape after a `/ricetta <name>` line, and its cost. The bot may edit it
- * while its buttons are pressed; the last version counts.
+ * while its buttons are pressed; the last version counts. A text may follow its cost (that its item
+ * is to be a place's requirement, `⚠️ Questo oggetto diventerà un requisito d'accesso per …`).
  */
 export interface RecipePreview {
   /** The recipe's name, as its `/ricetta` line gives it. */
@@ -155,21 +156,25 @@ export interface RecipePreview {
 }
 
 const PREVIEW = /^\/ricetta (.+)$/u;
-const COST = /^Costo: ([\d.]+) ?₭$/u;
+const COST = /^Costo: ([\d.]+) ?₭(?:\n|$)/u;
 const CREATED =
   /^La tua idea si materializza\.\.\. hai creato la ricetta (.+)! Hai consumato ([\d.]+) ?₭\.?$/su;
 const coins = (s: string): number => Number(s.replace(/\./gu, ''));
 
-/** The preview `raw` is, if a recipe's being created: its name, author, ingredients, product, story, cost. */
+/**
+ * The preview `raw` is, if a recipe's being created: its name, author, ingredients, product, story,
+ * cost. Its cost follows its product; the bot may say more after it, which is left out.
+ */
 export function parseRecipePreview(raw: string): RecipePreview | undefined {
   const paras = raw
     .normalize('NFC')
     .trim()
     .split(/\n\s*\n/u);
   const head = PREVIEW.exec(paras[0] ?? '');
-  const cost = COST.exec(paras.at(-1) ?? '');
-  if (head === null || cost === null || paras.length < 4) return undefined;
-  const made = parseRecipeMade(paras.slice(1, -1).join('\n\n'));
+  const at = paras.findLastIndex((p, i) => COST.test(p) && GOT.test(paras[i - 1] ?? ''));
+  const cost = COST.exec(paras[at] ?? '');
+  if (head === null || cost === null || at < 3) return undefined;
+  const made = parseRecipeMade(paras.slice(1, at).join('\n\n'));
   if (made === undefined) return undefined;
   return { name: (head[1] as string).trim(), ...made, cost: coins(cost[1] as string) };
 }

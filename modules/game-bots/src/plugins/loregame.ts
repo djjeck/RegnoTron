@@ -111,7 +111,8 @@
  * **What waits for its outcome** (a generator's confirmation, a recipe's preview) is kept in the
  * parser's store, each with its own 15 minutes, and so are the messages an answer in a flow may
  * still be to (`flow-said`), so that a creation a restart falls into is published all the same. An
- * outcome whose player is not known is published of none, never dropped.
+ * outcome whose confirmation no template reads is given to its flow's player where that is sure
+ * (`src/claims.ts`); one whose player is not known is published of none, never dropped.
  *
  * **Messages come out of order** (src/order.ts): an outcome whose confirmation, player or content is
  * not heard yet is held a moment (`HOLD_MS`) for them, then published with what is known; and what
@@ -141,6 +142,7 @@ import {
 } from '#src/accumulo.ts';
 import { HOLD_MS, type LateAnswer, type PlayerAnswer } from '#src/answer-watch.ts';
 import { BanWatch, type Heard } from '#src/bans.ts';
+import { authorshipOf, type Claim } from '#src/claims.ts';
 import { parseEquip } from '#src/equipment.ts';
 import { type Flow, type FlowHeard, FlowWatch, type KeptSaid } from '#src/flows.ts';
 import { isKnownFormat } from '#src/formats.ts';
@@ -327,7 +329,7 @@ const FLOWS_DOC = 'flows';
 const LATE_CONTENT_MS = 5 * 60_000;
 
 /** An outcome of a generator, or of a recipe's creation, as far as its event needs its message. */
-type Outcome = Pick<Inbound, 'chat' | 'id' | 'time' | 'text' | 'media' | 'playback'>;
+type Outcome = Pick<Inbound, 'chat' | 'private' | 'id' | 'time' | 'text' | 'media' | 'playback'>;
 
 /** A ban, as an answer to a command other than the turn: nothing spent, every command held. */
 const bannedReading = (until: number): TurnReading => ({
@@ -1731,19 +1733,41 @@ export const loregamePlugin: Plugin = {
       if (is) keepWaiting();
       return is;
     };
-    /** A recipe created (#24): its preview's author, by the name it gives them. */
-    const recipeCreated = (m: Outcome): void => {
+    /**
+     * Whose an outcome no confirmation read tells is: its claim's, in private the owner's, else no
+     * one's known; and the confirmation it answers, if it is the claim's unread one for sure.
+     */
+    const claimedBy = (m: Outcome, claim: Claim | undefined) => {
+      const { player = '', owner = false } =
+        claim ?? (isPrivate(m) ? { player: chat.self() ?? '', owner: true } : {});
+      const sure = claim !== undefined && claim.by !== 'only' && claim.unread?.reply === true;
+      return { player, owner, confirmation: sure ? (claim.unread?.message ?? null) : null };
+    };
+    /** Whether a claim need not wait for a confirmation heard late: one that proves itself. */
+    const proves = (claim: Claim | undefined): boolean =>
+      claim !== undefined && claim.by !== 'only' && claim.unread?.reply === true;
+    /** The flow an outcome is of, over: its claim's, or the one its confirmation's command began. */
+    const flowOver = (m: Outcome, of: Claim | string | null | undefined): void => {
+      if (of == null) return;
+      const did = flows.over(of, { chat: m.chat, id: m.id, t: m.time });
+      if (did.changed === true) ctx.store.write(FLOWS_DOC, { flows: flows.kept() });
+      flowOf(m, did);
+    };
+    /** A recipe created (#24): its preview's author, by the name it gives them, else `claim`'s. */
+    const recipeCreated = (m: Outcome, claim: Claim | undefined): void => {
       const r = recipesMade.created(m, m.time);
       if (r === undefined) {
-        // No preview heard: whose it is, and what it takes, are not known.
+        // No preview heard: what it takes and gives is not known.
         const c = parseRecipeCreated(m.text);
         if (c === undefined) return;
+        const { player, owner, confirmation } = claimedBy(m, claim);
+        flowOver(m, claim);
         publish(
           GENERATED_EVENT,
           {
             chat: m.chat,
-            player: '',
-            owner: false,
+            player,
+            owner,
             kind: 'recipe',
             name: c.name,
             code: null,
@@ -1753,7 +1777,7 @@ export const loregamePlugin: Plugin = {
             removed: null,
             text: null,
             answer: m.id ?? null,
-            confirmation: null,
+            confirmation,
             media: m.media?.kind ?? null,
             ...(m.playback ? { playback: true } : {}),
           },
@@ -1801,35 +1825,60 @@ export const loregamePlugin: Plugin = {
     /**
      * The outcome `m` published, of a generator (§5.13) or a recipe, with the confirmation it
      * answers; false, and nothing published, while something of it is not heard yet, unless `last`:
-     * its confirmation (or one of its words), its player, or what the item made usable holds.
+     * its confirmation (or one of its words), its player, or what the item made usable holds. One
+     * whose confirmation no template read is its flow's (`claim`, src/claims.ts).
      */
     const settled = (m: Outcome, last: boolean): boolean => {
-      if (parseRecipeCreated(m.text) !== undefined) {
-        if (!last && !recipesMade.waits(m, m.time)) return false;
-        recipeCreated(m);
+      const at = { chat: m.chat, id: m.id, t: m.time };
+      const recipe = parseRecipeCreated(m.text);
+      if (recipe !== undefined) {
+        const claim = recipesMade.waits(m, m.time)
+          ? undefined
+          : flows.claim(at, { kind: 'recipe', name: recipe.name })?.one;
+        if (!last && !recipesMade.waits(m, m.time) && !proves(claim)) return false;
+        recipeCreated(m, claim);
         return true;
       }
-      const next = generations.next(m, m.time);
-      if (next === undefined) return true;
-      const { waiting: w } = next;
-      const at = { chat: m.chat, id: m.id, t: m.time };
+      const heardOf = generations.next(m, m.time);
+      if (heardOf === undefined) return true;
+      const { waiting: asked, made: its } = heardOf;
+      // Its player, their command heard after its confirmation.
+      const late =
+        asked?.player === '' && !asked.owner && asked.command != null
+          ? flows.whoseIs(m.chat, asked.command, chat.self())
+          : undefined;
+      const theirs = late ?? asked;
+      const known = theirs !== undefined && (theirs.owner || theirs.player !== '');
+      const claims = flows.claim(at, its, known ? asked?.command : undefined);
+      const same = (c: Claim): boolean =>
+        theirs !== undefined &&
+        (theirs.owner || c.owner
+          ? theirs.owner === c.owner
+          : keyOf(theirs.player, undefined) === keyOf(c.player, undefined));
+      const whose = authorshipOf(heardOf, known, claims, same, m.time);
+      const claim = whose.by === 'claim' ? whose.claim : undefined;
+      // What its confirmation says is told, unless it is another's, or may be.
+      const next =
+        whose.by === 'confirmation' || (claim !== undefined && !known)
+          ? heardOf
+          : { made: its, sure: false };
+      const w = next.waiting;
       const holding =
         w?.kind === 'utility' && w.message !== null
           ? flows.holding(m.chat, w.message, at)
           : undefined;
-      // Its player, their command heard after its confirmation.
-      const late =
-        w?.player === '' && !w.owner && w.command != null
-          ? flows.whoseIs(m.chat, w.command, chat.self())
-          : undefined;
-      const known = w !== undefined && (w.owner || w.player !== '' || late !== undefined);
-      if (!last && (!known || !next.sure || (holding?.sought ?? null) !== null)) return false;
+      const sureOf = known && whose.by === 'confirmation' && next.sure;
+      if (!last && ((!sureOf && !proves(claim)) || (holding?.sought ?? null) !== null))
+        return false;
       if (w !== undefined && !next.sure)
         ctx.log.warn(
           `the outcome #${m.id ?? '?'} in ${m.chat} is paired with the only confirmation waiting, #${w.message ?? '?'}, of other words`
         );
       const made = generations.take(next);
-      const { player, owner } = late ?? made;
+      const none = made.player === '' && !made.owner && late === undefined;
+      const by = claimedBy(m, claim);
+      const { player, owner } = none ? by : (late ?? made);
+      flowOver(m, claim ?? w?.command);
       const utility = {
         ...(holding === undefined ? { content: made.content } : holdingFields(holding)),
       };
@@ -1848,7 +1897,7 @@ export const loregamePlugin: Plugin = {
           removed: made.removed,
           text: made.text,
           answer: m.id ?? null,
-          confirmation: made.confirmation,
+          confirmation: made.confirmation ?? (none ? by.confirmation : null),
           media: m.media?.kind ?? null,
           ...(made.kind === 'utility' ? { what: made.what, ...utility } : {}),
           ...made.extra,
@@ -1912,11 +1961,13 @@ export const loregamePlugin: Plugin = {
       if (parseGenerated(m.text) === undefined && parseRecipeCreated(m.text) === undefined) return;
       if (settled(m, m.playback)) return keepWaiting();
       const { chat: where, id, time, text, media, playback } = m;
+      const inPrivate = m.private;
       const o: Outcome = {
         chat: where,
         time,
         text,
         playback,
+        ...(inPrivate === undefined ? {} : { private: inPrivate }),
         ...(id === undefined ? {} : { id }),
         ...(media === undefined ? {} : { media }),
       };
@@ -2415,8 +2466,12 @@ export const loregamePlugin: Plugin = {
       // A recipe's preview, edited while its buttons are pressed (#24): the last version counts.
       previewed(m);
       // A generator's confirmation, its button pressed: its buttons are gone.
-      if ((m.buttons ?? []).length === 0 && generations.pressed(m, m.edited ?? m.time))
-        keepWaiting();
+      if ((m.buttons ?? []).length === 0) {
+        if (generations.pressed(m, m.edited ?? m.time)) keepWaiting();
+        // One no template read, too.
+        if (flows.pressed(m, m.edited ?? m.time))
+          ctx.store.write(FLOWS_DOC, { flows: flows.kept() });
+      }
       release();
       const menu = parseSkillMenu(m.text);
       const of = menu === undefined ? undefined : answerTo(m, SKILLS_COMMAND, chat.self());

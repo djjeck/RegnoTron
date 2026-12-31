@@ -3,7 +3,8 @@
  * `/genera…` command a conversation of questions, then a confirmation of what is about to be made,
  * a button, and its outcome. Pure, but for what a plugin hands it.
  *
- * - **The confirmation** replies to the player's command (so it is theirs) and names what it makes:
+ * - **The confirmation** replies to the player's command (so it is theirs) and names what it makes,
+ *   its question on the same line or after a blank one:
  *   "Stai per generare l'oggetto <name>[ per la stagione …]. Sei sicuro?", "Stai per generare il
  *   guardiano <name>. …", "Stai per generare la stagione <name>. …", "Stai per generare una nuova
  *   storia che recita: …" (or "una storia [<code>] per <faction> …", "Stai per aggiungere una
@@ -30,6 +31,7 @@
  * the parser's to keep in its store (`GenerationWatch.kept`), each with its own 15 minutes.
  */
 import { z } from 'zod';
+import { PICKER } from '#src/ingredients.ts';
 import { type Listed } from '#src/inventory.ts';
 import { compare } from '#src/order.ts';
 
@@ -168,26 +170,28 @@ export function parseGenerationAsked(raw: string): GenerationAsked | undefined {
   const none = { text: null, code: null, cost: 0, what: null };
   let m: RegExpExecArray | null;
   if (
-    (m = /^Stai per generare l'oggetto (.+?)(?: per la stagione .+)?\. Sei sicuro\?$/su.exec(text))
+    (m = /^Stai per generare l'oggetto (.+?)(?: per la stagione .+)?\.\s+Sei sicuro\?$/su.exec(
+      text
+    ))
   )
     return { kind: 'item', name: m[1] as string, ...none };
-  if ((m = /^Stai per generare il guardiano (.+)\. Sei sicuro\?$/su.exec(text)))
+  if ((m = /^Stai per generare il guardiano (.+)\.\s+Sei sicuro\?$/su.exec(text)))
     return { kind: 'guardian', name: m[1] as string, ...none };
-  if ((m = /^Stai per generare la stagione (.+)\. Sei sicuro\?$/su.exec(text)))
+  if ((m = /^Stai per generare la stagione (.+)\.\s+Sei sicuro\?$/su.exec(text)))
     return { kind: 'season', name: m[1] as string, ...none };
-  if (/^Stai per (?:generare una (?:nuova )?storia|aggiungere una storia) /u.test(text))
+  if (/^Stai per (?:generare una (?:nuova )?storia|aggiungere una storia)\s/u.test(text))
     return { ...none, kind: 'story', name: null, text: storyText(text), code: storyCode(text) };
   // Its name up to the sentence after it: a name may hold a full stop of its own (#33).
   if (
     (m =
-      /^Stai per rendere usabile l'oggetto (.+)\. Questa operazione non può essere annullata /su.exec(
+      /^Stai per rendere usabile l'oggetto (.+)\.\s+Questa operazione non può essere annullata /su.exec(
         text
-      ) ?? /^Stai per rendere usabile l'oggetto (.+?)\. /su.exec(text))
+      ) ?? /^Stai per rendere usabile l'oggetto (.+?)\.\s/su.exec(text))
   )
     return { kind: 'utility', name: m[1] as string, ...none, what: utilityWhat(text) };
   if (
     (m =
-      /^Stai per assemblare l'equipaggiamento (.+?)\. L'assemblaggio consuma il generatore e (\d[\d.]*) ?₭\./su.exec(
+      /^Stai per assemblare l'equipaggiamento (.+?)\.\s+L'assemblaggio consuma il generatore e (\d[\d.]*) ?₭\./su.exec(
         text
       ))
   )
@@ -805,6 +809,8 @@ export const FLOOD_GUARD = 'Stai calmo maschio...';
  * matches, NFC. The older wordings this season's exports hold are here too: a backfill replays them.
  */
 const STEPS: readonly (readonly [readonly FlowKind[], FlowStep, RegExp])[] = [
+  // /generaricetta's ingredient picker, first: the line above it may be worded as another step is.
+  [['recipe'], 'picker', PICKER],
   // Shared by every flow.
   [[], 'cancel', /^Operazione annullata\.$/u],
   [[], 'refusal', /^Non possiedi l'oggetto!$/u],
@@ -900,8 +906,7 @@ const STEPS: readonly (readonly [readonly FlowKind[], FlowStep, RegExp])[] = [
     /^Non hai nessun oggetto con questo nome nel tuo inventario\. Riprova\.$/u,
   ],
   [['blueprint'], 'retry', /^L'oggetto non è equipaggiabile! Riprova\.$/u],
-  // /generaricetta: its ingredient picker (a filter line since late November), confirmed.
-  [['recipe'], 'picker', /^Seleziona ingredienti per la ricetta\n/u],
+  // /generaricetta: its ingredient picker, confirmed.
   [['recipe'], 'picker', /^Ingredienti confermati \(\d+\/\d+\)\.$/u],
   // Its filter menus (`Filtra livello 🔍`), edits of the picker: the categories, then a category's
   // filters, by its label (a ladder, `Il Bene 😇`, or `Creabili [L<n>] ⚒️`), a line ending in its
@@ -924,8 +929,9 @@ const STEPS: readonly (readonly [readonly FlowKind[], FlowStep, RegExp])[] = [
   ],
 ];
 
-/** A recipe's preview, its confirmation: its `/ricetta` line, its card, its cost. */
-const RECIPE_CARD = /^\/ricetta [\s\S]+?\n\n@\S+, prendi in mano:\n[\s\S]*\nCosto: [\d.]+ ?₭$/u;
+/** A recipe's preview, its confirmation: its `/ricetta` line, its card, its cost, any text after. */
+const RECIPE_CARD =
+  /^\/ricetta [\s\S]+?\n\n@\S+, prendi in mano:\n[\s\S]*\nCosto: [\d.]+ ?₭(?:\n[\s\S]*)?$/u;
 /** A recipe created, its outcome. */
 const RECIPE_CREATED =
   /^La tua idea si materializza\.\.\. hai creato la ricetta .+! Hai consumato/su;

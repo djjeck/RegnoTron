@@ -39,6 +39,12 @@
  * (`takeLate`). What an item made usable holds is worked out from the messages kept, at its outcome
  * (`holding`, src/utility-content.ts), never followed step by step.
  *
+ * **An answer in no format known** (src/formats.ts) loses no one's creation: the flow keeps it
+ * (`Flow.unread`), closed if it answers their `/genera…` (from then on the bot may answer their
+ * commands as commands), and awaits its outcome as a confirmed one does, for `GENERATION_WAIT_MS`,
+ * until a step read of the same flow, a cancel, a refusal, or their `/annulla`. Whose an outcome no
+ * confirmation waits for is, `claim` tells (src/claims.ts).
+ *
  * The flood guard (`Stai calmo maschio...`) answers a command before reading it: it changes no flow.
  *
  * **Each player by their key** (game-bots 0.67.1): their stable id whenever it is known (the
@@ -48,12 +54,15 @@
  */
 import { isPrivate } from '@megabottron1999/turns/turn-parser.ts';
 import { type Heard } from '#src/bans.ts';
+import { type Candidate, type Claim, type Claims, claimsOf, type Unread } from '#src/claims.ts';
+import { isKnownFormat } from '#src/formats.ts';
 import {
   contentOf,
   FLOOD_GUARD,
   flowCommandOf,
   type FlowKind,
   type FlowStep,
+  GENERATION_WAIT_MS,
   type GeneratorStep,
   generatorStepOf,
   parseGenerated,
@@ -62,9 +71,10 @@ import {
   utilityAskOf,
   type UtilityContent,
 } from '#src/generators.ts';
+import { isPickerAgain } from '#src/ingredients.ts';
 import { compare, type Placed } from '#src/order.ts';
 import { isId } from '#src/player-ref.ts';
-import { parseRecipePreview } from '#src/recipes.ts';
+import { parseRecipeCreated, parseRecipePreview } from '#src/recipes.ts';
 import { type Refusal, refusalOf } from '#src/refusals.ts';
 import {
   type Holding,
@@ -86,6 +96,8 @@ const KEPT_STEPS = 1000;
 const LATE_MS = 10_000;
 /** How many players' flows a watch keeps, the closed ones longest unchanged dropped first. */
 const KEPT_FLOWS = 1000;
+/** The command that leaves a flow. */
+const CANCEL = /^\/annulla(?:@\w+)?$/iu;
 /** The owner's key among the flows: their username may be unknown, or change. */
 const OWNER = '\u0000owner';
 
@@ -102,8 +114,11 @@ export interface Flow {
   chat: string;
   /** Its `/genera…` command, `<chat>\n<id>`; none if not known. */
   command: string | null;
-  /** Its last step; `ended` after an outcome, an ending refusal, a cancel. */
-  step: FlowStep | 'ended';
+  /**
+   * Its last step; `ended` after an outcome, an ending refusal, a cancel; `unread` after an answer
+   * to its command in no format known.
+   */
+  step: FlowStep | 'ended' | 'unread';
   /** When and in which chat its last step came. */
   at: number;
   where: string;
@@ -115,6 +130,8 @@ export interface Flow {
   what?: string | null;
   /** The coins its confirmation said it costs, beside its generator. */
   cost?: number;
+  /** The bot's answer in no format known since its last step read; absent without one. */
+  unread?: Unread;
 }
 
 /** A flow as a store of 0.86.0 may keep it: a `/generautilizzo`'s latest message with it. */
@@ -199,8 +216,7 @@ interface Said {
 }
 
 /**
- * A message a watch keeps across a restart (`FlowWatch.keptSaid`): what it carries too, of a player
- * in a `/generautilizzo` flow.
+ * A message a watch keeps across a restart (`FlowWatch.keptSaid`), with what it carries.
  */
 export interface KeptSaid extends Omit<Said, 'kind' | 'n'> {
   kind?: FlowKind | undefined;
@@ -230,6 +246,16 @@ const OPENING: ReadonlySet<FlowStep> = new Set(['prompt', 'picker', 'retry', 'pr
 /** Whether `s` can be a step of `f`'s flow. */
 const fits = (s: GeneratorStep, f: Flow): boolean =>
   s.flows.length === 0 || f.flow === null || s.flows.includes(f.flow);
+
+/** Whether `f` awaits its outcome: confirmed, or its last answer in its command's reply not read. */
+const awaits = (f: Flow): boolean =>
+  f.step === 'confirmation' || (f.step !== 'ended' && f.unread?.reply === true);
+
+/** What an outcome's text says was made, a recipe too. */
+function madeOf(text: string): { kind: FlowKind; name: string | null } | undefined {
+  const recipe = parseRecipeCreated(text);
+  return recipe === undefined ? parseGenerated(text) : { kind: 'recipe', name: recipe.name };
+}
 
 /** The refusal `step` is, if one, in the words of `text`, of the flow that was `was` before it. */
 function refused(
@@ -330,7 +356,7 @@ export class FlowWatch {
   /**
    * The messages to keep across a restart, for an answer of the bot's that comes after it to find
    * whose it is: every `/genera…` heard in the last `FLOW_ACTIVE_MS` before `t`, and every message of
-   * a player whose flow is open or awaits its outcome.
+   * a player whose flow is open or awaits its outcome, with what it carries.
    */
   keptSaid(t: number): KeptSaid[] {
     const live = (s: Said): boolean => {
@@ -340,11 +366,10 @@ export class FlowWatch {
     const all = [...this.said.values()].filter(
       (s) => (s.kind !== undefined && t - s.t <= FLOW_ACTIVE_MS) || live(s)
     );
-    const making = new Set(all.filter((s) => s.kind === 'utility').map((s) => s.key));
     return all.map(({ kind, n: _, content, ...s }) => ({
       ...s,
       ...(kind === undefined ? {} : { kind }),
-      ...(content !== undefined && making.has(s.key) ? { content } : {}),
+      ...(content === undefined ? {} : { content }),
       ...(this.pending.some((p) => p.chat === s.chat && p.id === s.id) ? { waits: true } : {}),
     }));
   }
@@ -517,17 +542,25 @@ export class FlowWatch {
       // An answer to a command of theirs that is no step: they are free.
       if (target?.command !== true) {
         if (m.replyTo === undefined) {
-          const mayBe = this.mayAnswer(m).map((x) => ({
-            player: name(x.key, x.player),
-            owner: x.owner,
-          }));
-          return mayBe.length === 0 ? heard : { ...heard, mayBe };
+          const could = this.mayAnswer(m);
+          if (could.length === 0) return heard;
+          const mayBe = could.map((x) => ({ player: name(x.key, x.player), owner: x.owner }));
+          const [one] = could;
+          const its = one === undefined ? undefined : this.flows.get(one.key);
+          // One player's alone, in their open flow: it may be what its outcome follows.
+          const marked =
+            one !== undefined && could.length === 1 && its?.open === true && !isKnownFormat(m)
+              ? this.unreadIn(one.key, its, m)
+              : {};
+          return { ...heard, ...marked, mayBe };
         }
         if (target === undefined || f?.open !== true) return heard;
         // The bot's words to their input, in no format known.
+        const marked = isKnownFormat(m) ? {} : this.unreadIn(target.key, f, m);
         const of = { player: name(target.key, target.player), owner: target.owner, flow: f.flow };
         return {
           ...heard,
+          ...marked,
           of: { ...of, how: 'reply' },
           ...refused(m.text, { step: 'unread' }, false, f),
         };
@@ -536,7 +569,11 @@ export class FlowWatch {
       const unread =
         target.kind === undefined ? {} : refused(m.text, { step: 'unread' }, true, undefined);
       if (target.kind !== undefined) heard.of = { ...who, flow: target.kind, how: 'reply' };
-      return { ...heard, ...unread, answered: who, ...this.close(target.key, m.time, self) };
+      const after =
+        target.kind === undefined || isKnownFormat(m)
+          ? this.close(target.key, m.time, self)
+          : this.unreadTo(target, m, self);
+      return { ...heard, ...unread, answered: who, ...after };
     }
     if (m.text.normalize('NFC').trim() === FLOOD_GUARD) {
       // It never read the command: no flow starts, none ends.
@@ -574,11 +611,7 @@ export class FlowWatch {
       };
     }
     const was = this.flows.get(whose.key);
-    if (
-      was?.message !== undefined &&
-      m.id !== undefined &&
-      compare({ ...m, t: m.time, id: m.id }, { chat: was.where, id: was.message, t: was.at }) < 0
-    ) {
+    if (was !== undefined && this.before(m, was)) {
       // Sent before the flow's last step: it moves nothing back.
       const flow = whose.command?.kind ?? step.flow ?? was.flow;
       return { ...heard, of: { player: whose.player, owner: whose.owner, flow, how: whose.how } };
@@ -586,6 +619,126 @@ export class FlowWatch {
     const told = this.apply(whose, step, m);
     if (told.of === undefined) return { ...heard, ...told };
     return { ...heard, ...told, ...refused(m.text, step, target?.kind !== undefined, was) };
+  }
+
+  /** Whether `m` was sent before the last step of `f`, by their ids: it moves nothing back. */
+  private before(m: Heard, f: Flow | undefined): boolean {
+    if (f?.message === undefined || m.id === undefined) return false;
+    const last = { chat: f.where, id: f.message, t: f.at };
+    return compare({ chat: m.chat, t: m.time, id: m.id }, last) < 0;
+  }
+
+  /** `m`, an answer in no format known in the open flow `f`: kept with it, the flow as it was. */
+  private unreadIn(key: string, f: Flow, m: Heard): Pick<FlowHeard, 'changed'> {
+    const reply = m.replyTo !== undefined;
+    if (this.before(m, f) || (!reply && (f.unread?.reply === true || f.where !== m.chat)))
+      return {};
+    const unread = { message: m.id ?? null, text: m.text, t: m.time, reply };
+    const last = { at: m.time, where: m.chat, ...(m.id === undefined ? {} : { message: m.id }) };
+    this.keep(key, { ...f, ...(reply ? last : {}), unread });
+    return { changed: true };
+  }
+
+  /**
+   * `m`, an answer in no format known to the `/genera…` `command`: its flow closed, awaiting its
+   * outcome all the same. After its confirmation it changes nothing.
+   */
+  private unreadTo(command: Said, m: Heard, self: string | undefined) {
+    const was = this.flows.get(command.key);
+    if (this.before(m, was)) return {};
+    const id = `${command.chat}\n${command.id}`;
+    const same = was !== undefined && was.step !== 'ended' && was.command === id;
+    if (same && was.step === 'confirmation') return {};
+    const player = command.key === OWNER ? (self ?? command.player) : command.player;
+    this.keep(command.key, {
+      ...(same
+        ? was
+        : { owner: command.owner, since: m.time, chat: m.chat, command: id, name: null }),
+      player,
+      flow: command.kind ?? null,
+      open: false,
+      step: 'unread',
+      at: m.time,
+      where: m.chat,
+      ...(m.id === undefined ? {} : { message: m.id }),
+      unread: { message: m.id ?? null, text: m.text, t: m.time, reply: true },
+    });
+    const closed = was?.open === true ? { news: this.newsOf({ ...was, player }, false, null) } : {};
+    return { changed: true as const, ...closed };
+  }
+
+  /**
+   * The unread answer `id` of `chat` edited at `t`, its buttons gone: pressed. Whether one kept is.
+   */
+  pressed(m: { chat: string; id?: string | undefined }, t: number): boolean {
+    for (const [key, f] of this.flows) {
+      const { unread } = f;
+      if (unread === undefined || unread.pressed !== undefined || f.where !== m.chat) continue;
+      if (m.id === undefined || unread.message !== m.id) continue;
+      this.flows.set(key, { ...f, unread: { ...unread, pressed: t } });
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whose the outcome `made`, the message `m`, is (src/claims.ts), by the flows alone: those of its
+   * kind last heard of in its chat, before it, in the last `GENERATION_WAIT_MS`, not over, or over
+   * by it. `but`: the command of a confirmation read whose player is known, their flow left out.
+   */
+  claim(
+    m: Placed,
+    made: { kind: FlowKind; name: string | null },
+    but?: string | null
+  ): Claims | undefined {
+    const all = [...this.flows].flatMap(([key, f]): Candidate[] => {
+      if (f.where !== m.chat || (f.flow !== null && f.flow !== made.kind)) return [];
+      if (but != null && f.command === `${m.chat}\n${but}`) return [];
+      const byIt = f.step === 'ended' && f.at === m.t && (f.message ?? null) === (m.id ?? null);
+      if (!byIt) {
+        if (!f.open && !awaits(f)) return [];
+        if (compare({ chat: f.where, id: f.message, t: f.at }, m) > 0) return [];
+      }
+      if (m.t - (f.unread?.t ?? f.at) > GENERATION_WAIT_MS) return [];
+      const command = f.command === null ? undefined : this.said.get(f.command);
+      const sent = this.players()
+        .filter((s) => s.key === key && compare(s, m) < 0)
+        .filter((s) => (command === undefined ? s.t >= f.since : compare(s, command) > 0))
+        .sort(compare)
+        .map((s) => s.content?.text ?? '');
+      if (sent.some((s) => CANCEL.test(s.trim()))) return [];
+      const confirmed = f.step === 'confirmation' ? { confirmed: f.name } : {};
+      const busy = sent.length > 0 || f.step === 'picker' || f.step === 'progress';
+      const { player, owner, unread = null } = f;
+      return [{ key, player, owner, ...confirmed, unread, typed: sent, busy }];
+    });
+    return claimsOf(all, made, m.t);
+  }
+
+  /**
+   * The outcome `m` is of the flow of `claim`, or of the one awaiting it that the command `claim`
+   * began: over, if it was not. What it did to it.
+   */
+  over(claim: Claim | string, m: Placed): FlowHeard {
+    const key =
+      typeof claim !== 'string'
+        ? claim.key
+        : [...this.flows].find(([, f]) => awaits(f) && f.command === `${m.chat}\n${claim}`)?.[0];
+    const was = key === undefined ? undefined : this.flows.get(key);
+    if (key === undefined || was === undefined || was.step === 'ended') return {};
+    const message = m.id == null ? {} : { message: m.id };
+    this.keep(key, {
+      ...was,
+      open: false,
+      step: 'ended',
+      at: m.t,
+      where: m.chat,
+      ...message,
+    });
+    return {
+      changed: true,
+      ...(was.open ? { news: this.newsOf(was, false, 'outcome') } : {}),
+    };
   }
 
   /** Whose `m` is, a step of a flow: one player, each who could be (ambiguous), or none. */
@@ -612,10 +765,9 @@ export class FlowWatch {
     if (isPrivate(m)) {
       // Replying to nothing, or to a message not heard: the owner's, if it can be.
       const f = this.flows.get(OWNER);
-      const confirmed = f?.step === 'confirmation';
       if (step.step === 'outcome' || step.step === 'refusal' || step.step === 'cancel')
-        return f !== undefined && (f.open || confirmed) ? owner : undefined;
-      if (step.step === 'picker') {
+        return f !== undefined && (f.open || awaits(f)) ? owner : undefined;
+      if (step.step === 'picker' && !isPickerAgain(m.text)) {
         const asked = this.waiting(m, step).find((p) => p.key === OWNER);
         return asked === undefined ? owner : { ...owner, command: asked };
       }
@@ -630,7 +782,8 @@ export class FlowWatch {
       const f = this.flows.get(keys[0] as string) as Flow;
       return { key: keys[0] as string, player: f.player, owner: f.owner, how };
     };
-    if (step.step === 'retry') {
+    const again = step.step === 'picker' && isPickerAgain(m.text);
+    if (step.step === 'retry' || again) {
       // The player who just wrote there: their open flow it fits, or theirs reopened.
       const wrote = new Map<string, Said>();
       for (const w of this.writers.get(m.chat) ?? [])
@@ -640,6 +793,11 @@ export class FlowWatch {
         return f?.open === true && fits(step, f);
       });
       if (open.length > 0) return one(open, 'writer');
+      if (again)
+        return one(
+          active.filter(([, f]) => f.open && fits(step, f)).map(([k]) => k),
+          'order'
+        );
       if (wrote.size !== 1) return wrote.size === 0 ? undefined : [...wrote.values()];
       const [w] = [...wrote.values()] as [Said];
       return {
@@ -671,11 +829,26 @@ export class FlowWatch {
     }
     if (step.step === 'cancel')
       return one(
-        active.filter(([, f]) => f.open || f.step === 'confirmation').map(([k]) => k),
+        active.filter(([, f]) => f.open || awaits(f)).map(([k]) => k),
         'order'
       );
     if (step.step === 'outcome' || step.step === 'refusal') {
-      const confirmed = active.filter(([, f]) => f.step === 'confirmation' && fits(step, f));
+      // `Non possiedi l'oggetto!` answers other commands too: it ends no flow by an unread answer.
+      const others = step.step === 'refusal' && refusalOf(m.text).reason === 'item';
+      let confirmed = active.filter(
+        ([, f]) => (others ? f.step === 'confirmation' : awaits(f)) && fits(step, f)
+      );
+      const outcome = step.step === 'outcome' ? madeOf(m.text) : undefined;
+      if (outcome !== undefined && confirmed.some(([, f]) => f.step !== 'confirmation')) {
+        // An unread answer's player among them: by proof alone, the rest told once it is settled.
+        const at = { chat: m.chat, id: m.id, t: m.time };
+        const claim = this.claim(at, outcome)?.one;
+        if (claim !== undefined && claim.by !== 'only') return one([claim.key], 'name');
+        const { name } = outcome;
+        confirmed = confirmed.filter(
+          ([, f]) => f.step === 'confirmation' && name !== null && f.name?.startsWith(name) === true
+        );
+      }
       if (confirmed.length <= 1)
         return one(
           confirmed.map(([k]) => k),
@@ -712,7 +885,7 @@ export class FlowWatch {
 
   /**
    * The players whose flow the bot's message `m`, of no step and replying to nothing, could be an
-   * answer in, as its known answers of its own are: a flow confirmed in that chat (a refusal after
+   * answer in, as its known answers of its own are: a flow awaiting its outcome there (a refusal after
    * its button), or an open one whose player just wrote there (a retry); in private, the owner's,
    * open or confirmed.
    */
@@ -720,7 +893,7 @@ export class FlowWatch {
     return [...this.flows]
       .filter(([key, f]) => {
         if (m.time - f.at > FLOW_ACTIVE_MS || (isPrivate(m) && key !== OWNER)) return false;
-        if (f.step === 'confirmation') return isPrivate(m) || f.where === m.chat;
+        if (awaits(f)) return isPrivate(m) || f.where === m.chat;
         if (!f.open) return false;
         const wrote = (this.writers.get(m.chat) ?? []).some(
           (w) => w.key === key && w.t <= m.time && m.time - w.t <= JUST_WROTE_MS
@@ -753,7 +926,7 @@ export class FlowWatch {
       where: m.chat,
       ...(m.id === undefined ? {} : { message: m.id }),
     };
-    const moved = (f: Flow): FlowHeard => {
+    const moved = ({ unread: _, ...f }: Flow): FlowHeard => {
       this.keep(who.key, { ...f, player: who.player, step: step.step, ...last });
       return { of, changed: true };
     };
@@ -792,9 +965,10 @@ export class FlowWatch {
         return who.command === undefined && was?.step !== 'confirmation' ? {} : { of };
       case 'confirmation': {
         const asked = parseGenerationAsked(m.text);
-        const name = asked?.name ?? null;
-        const cost = asked?.cost ?? parseRecipePreview(m.text)?.cost ?? 0;
-        const base: Flow = was ?? {
+        const preview = asked === undefined ? parseRecipePreview(m.text) : undefined;
+        const name = asked?.name ?? preview?.name ?? null;
+        const cost = asked?.cost ?? preview?.cost ?? 0;
+        const { unread: _, ...base }: Flow = was ?? {
           player: who.player,
           owner: who.owner,
           flow: kind,
@@ -824,7 +998,7 @@ export class FlowWatch {
       default: {
         // An outcome, an ending refusal, a cancel: the flow is over. One that ends no flow of theirs
         // and answers no `/genera…` (`Non possiedi l'oggetto!` to a `/usa`) is none of a flow's.
-        const live = was !== undefined && (was.open || was.step === 'confirmation');
+        const live = was !== undefined && (was.open || awaits(was));
         if (!live && who.command === undefined) return {};
         if (was === undefined) return { of };
         this.keep(who.key, {
