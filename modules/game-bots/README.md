@@ -273,10 +273,11 @@ tell no rarity, and the entry's is then empty until a later sighting tells it (d
 §5.14). `actions.catalogueForwarded` adds one from a creation message forwarded to another bot (an
 item made in a private chat with the bot, which the state never sees): its exact name, its rarity
 and the message's original time, as `via: forwarded`, a dated fact of the node's own log that a
-rebuild keeps; an item listed already changes nothing and logs nothing, and the item is discovered
-by its first owner, not by this. Such an entry is `seen: null` until the game's first sighting of it
-after, whose time it takes; any other entry is seen at its `first`. `loregame-state.itemsCatalogued`
-announces the new ones (docs/game-bots.md §6).
+rebuild keeps; of an item listed already, only when it was made is kept, if not known, for its
+name's history (docs/game-bots.md §6.10); and the item is discovered by its first owner, not by
+this. Such an entry is `seen: null` until the game's first sighting of it after, whose time it
+takes; any other entry is seen at its `first`. `loregame-state.itemsCatalogued` announces the new
+ones (docs/game-bots.md §6).
 
 **Gifts.** `/give`, `/dai` and `/paga` (coins) are published as `loregame.gift`, with the id of the
 message read (`answer`), paired with the giver's command (the answer replies to none; a refusal
@@ -439,6 +440,25 @@ migration to 0.86.1** has it look for each content that is not of the kind its c
 (docs/game-bots.md §6.4). A creation kept with another's outcome or content is put right by a seed's
 `corrections` (tools/creations-seed/README.md). Each discovery keeps its `place` too, and a craft's
 recipe is named by what it took or gave, else by its story.
+
+It asks **whether two item names are one item's** (docs/game-bots.md §6.10): an admin of the game
+may rename an item by hand (`la torta di @alice` becomes `la torta di alice`), and distinct items
+exist whose names differ no more than that, so nothing in the names tells. Two catalogued names of
+the same rarity that look alike are a question, told to the owner once (`ctx.notify`); the bot's own
+words may tell them apart, never make them one. The owner answers with
+`actions.answerItemNames({ old, new, answer })` (`same`, `different` or `open`), and may change any
+answer: nothing kept is joined, only read together, so that every query answers a renamed item under
+its current name and takes any name it had (`state.get` alone gives the records as kept). A
+consumer:
+
+- shows the pairs to the owner from `state.itemNames({ status: 'open' })`, and hears
+  `loregame-state.itemNamesRaised`, `itemNamesSettled` and `itemNamesAnswered`;
+- holds, if it reports discoveries, a `loregame-state.discovery` that says `maybe` (the older names
+  it may be) until its pairs are told;
+- resolves the names it holds of its own with `state.itemName({ name, at? })`, or many at once with
+  `currentItemName(links, name, at?)` (`@regnotron/game-bots/item-names.ts`) over
+  `state.itemLinks()`, `at` the original time of a creation's message: an old name may be given to a
+  new item.
 
 It keeps **who discovered what** this season (the section `discoveries`, docs/game-bots.md §6.6):
 **an item is discovered by its first owner**, whatever its rarity: its first drop for anyone, first

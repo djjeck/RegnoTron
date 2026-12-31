@@ -160,6 +160,16 @@
  *   that a rebuild keeps it; the reducer keeps nothing of it as a player, and no profile picture of
  *   it is fetched. No sender is filtered: the game's own messages are a bot's. Added, none known, by
  *   the migration to 0.82.0.
+ * - **Item names** (docs/game-bots.md §6.10, src/item-names.ts): two catalogued names that look
+ *   alike are a question to the owner, who is told of each once (`ctx.notify`), those found at one
+ *   start in one notice. `actions.answerItemNames` is the owner's answer, a dated fact of the node's
+ *   own log (`loregame-state.names`), read back as `loregame.names`; `state.itemNames` reads the
+ *   pairs, `state.itemName` and `state.itemLinks` the current name of one that was renamed.
+ *   `loregame-state.itemNamesRaised`, `itemNamesSettled` and `itemNamesAnswered` announce them. Every
+ *   query is answered with the links applied (src/linked.ts), a name given to it included;
+ *   `state.get` alone gives the records as kept, each under the name it was seen with. Added by the
+ *   migration to 0.87.0, which raises the pairs of the catalogue and leaves `names-backfill`: the
+ *   next start reads the log once for what it tells of them.
  * - **Its events:** `loregame-state.banned` (a player's ban set or changed, with its end and
  *   whether they are the owner) and `loregame-state.unbanned` (ended: `lifted`, as the bot served
  *   them again, or `expired`), each for any player, from live news alone (not history).
@@ -239,6 +249,19 @@ import {
   mergeHistory,
 } from '#src/history.ts';
 import {
+  currentItemName,
+  type ItemLink,
+  itemLinkSchema,
+  itemLinksOf,
+  itemPairSchema,
+  type ItemPairView,
+  itemPairViewSchema,
+  NAME_ANSWERS,
+  nameAnswerSchema,
+  type NamesAnswered,
+  raisedText,
+} from '#src/item-names.ts';
+import {
   itemAskOf,
   itemMediaOf,
   unfetchableText,
@@ -247,6 +270,7 @@ import {
   usesWanted,
 } from '#src/item-pictures.ts';
 import { keptByState } from '#src/kept.ts';
+import { linked, nameLinksOf, nameNow } from '#src/linked.ts';
 import {
   type Accumulo,
   accumuloOf,
@@ -271,6 +295,7 @@ import {
   foldReadiness,
   FORWARDED_EVENT,
   FORWARDED_RECORD,
+  forwardedTells,
   freshness,
   groupFound,
   GUARDIAN_FORWARDED_EVENT,
@@ -291,6 +316,8 @@ import {
   inventoryOfPlayer,
   investmentsOf,
   isOwner,
+  type ItemNamesFilter,
+  itemNamesOf,
   itemPicturesView,
   keyIn,
   LORE_READINESS,
@@ -300,6 +327,12 @@ import {
   marketHistory,
   marketNow,
   mediaEntryOf,
+  NAMES_EVENT,
+  NAMES_LOG_EVENT,
+  NAMES_RECORD,
+  namesInLog,
+  namesOf,
+  namesRefused,
   ownedFound,
   ownerKey,
   peopleKept,
@@ -320,6 +353,7 @@ import {
   sightingOf,
   SIGHTINGS_EVENT,
   stateSchema,
+  STATING_TYPES,
   statOf,
 } from '#src/loregame-state.ts';
 import { type Point } from '#src/market.ts';
@@ -701,7 +735,80 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     output: z.record(z.string(), z.number()),
     run: (s) => heldKept(s, undefined),
   },
+  itemNames: {
+    help: "The item names that may be one item's, renamed by hand: each pair of catalogued names that look alike, of the same rarity (`old`, first seen earlier, and `new`), its `status` (open: not told; different: two items; same: one item, called `new` now), who gave it (`by`: the owner, or the evidence of the game's words, which only ever says different) and when (`at`), that `evidence`, when each name was first and last `seen`, whether the older was given to a new item since (`recreated`), and whether the two were joined for good by it (`joined`); of a status, of an exact name",
+    input: z.object({
+      status: z.enum(NAME_ANSWERS).optional(),
+      name: z.string().optional().describe('Either name of a pair, exactly'),
+    }),
+    output: z.array(itemPairViewSchema),
+    run: keptByState((s: LoreState, input: ItemNamesFilter) => itemNamesOf(s, input)),
+  },
+  itemName: {
+    help: 'The name an item has now, by one it had (its own if the owner linked none): what every other query answers it under. With `at`, the original time of the message that made it: an item made under an old name after the new one was first seen is another item, and keeps it. For many names, ask `itemLinks` once and resolve them with `currentItemName` (@regnotron/game-bots/item-names.ts)',
+    input: z.object({
+      name: z.string(),
+      at: z
+        .string()
+        .refine((v) => !Number.isNaN(Date.parse(v)), 'not a time')
+        .optional()
+        .describe('When it was made (ISO)'),
+    }),
+    output: z.string(),
+    run: (s, input: { name: string; at?: string }) =>
+      currentItemName(itemLinksOf(s.names), input.name, input.at),
+  },
+  itemLinks: {
+    help: 'Every link the owner made between two names of one item, for `currentItemName` (@regnotron/game-bots/item-names.ts): the `old` name and the `new`, when the new one was first seen (`since`), and whether the old name is a new item’s now (`joined`: it is for names dated before `since`)',
+    output: z.array(itemLinkSchema),
+    run: (s) => itemLinksOf(s.names),
+  },
 };
+
+/** The queries that name an item, by the field of their input that does. */
+const BY_ITEM: Readonly<Record<string, string>> = {
+  count: 'name',
+  discovery: 'name',
+  holders: 'item',
+  itemPictures: 'item',
+};
+
+/**
+ * `queries` read with the links between item names applied (docs/game-bots.md §6.10): the state's
+ * items each under its current name, and so an item an input names.
+ */
+function underCurrentNames(
+  queries: Record<string, StateQuery<Kept>>
+): Record<string, StateQuery<Kept>> {
+  return Object.fromEntries(
+    Object.entries(queries).map(([name, q]) => {
+      const field = BY_ITEM[name];
+      const run = (s: Kept, input: Record<string, unknown> | undefined): unknown => {
+        const item = field === undefined ? undefined : input?.[field];
+        const named =
+          field !== undefined && typeof item === 'string' && input?.['kind'] !== 'recipe'
+            ? { ...input, [field]: nameNow(nameLinksOf(s.names), item) }
+            : input;
+        return q.run(linked(s), named as never);
+      };
+      return [name, { ...q, run }];
+    })
+  );
+}
+
+/** What the node asks of its own state, on the live one: offered to no one. */
+const OWN_QUERIES = {
+  forwardedTells: {
+    help: '',
+    output: z.string(),
+    run: (s: Kept, input: { item: string; at: string }) => forwardedTells(s, input.item, input.at),
+  },
+  namesRefused: {
+    help: '',
+    output: z.string().nullable(),
+    run: (s: Kept, input: NamesAnswered) => namesRefused(s, input) ?? null,
+  },
+} satisfies Record<string, StateQuery<Kept>>;
 
 /** The state, as `statePlugin` keeps it: an object of sections. */
 type Kept = LoreState & Record<string, unknown>;
@@ -892,8 +999,14 @@ export function withPlayerRefs(state: Rec): Rec {
   };
 }
 
-/** The state plugin's spec, its queries resolving a username through `people` when given. */
-function specOf(people?: PeopleReader): StateSpec<Kept> {
+/**
+ * The state plugin's spec, its queries resolving a username through `people` when given; with the
+ * node's `own` queries, if any.
+ */
+function specOf(
+  people?: PeopleReader,
+  own: Record<string, StateQuery<Kept>> = {}
+): StateSpec<Kept> {
   return {
     id: LOREGAME_STATE,
     description:
@@ -1013,6 +1126,12 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
             .pick({ recipe: true, item: true, rarity: true, story: true })
             .partial()
             .describe("A recipe's: the recipe, the item it gave, its story").shape,
+          maybe: z
+            .array(z.string())
+            .optional()
+            .describe(
+              "An item's: the older names it may be, renamed, while the owner has not said (`itemNames`, open): it may be no discovery, and itemNamesSettled or itemNamesAnswered tells; absent if none"
+            ),
         })
         .describe(
           "A thing first turned up in the game: an item's first owner (its first drop, inventory sighting, craft, purchase or gift; `via` says which); a recipe's first craft. An item's first ownership in a group chat after one in a private chat is no new discovery"
@@ -1057,6 +1176,21 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
           ),
         })
         .describe('Items new to the catalogue'),
+      itemNamesRaised: itemPairViewSchema.describe(
+        "Two item names that look alike, of the same rarity: one item renamed, or two? The owner's to say (answerItemNames); they are two until then"
+      ),
+      itemNamesSettled: itemPairViewSchema.describe(
+        "Two item names that look alike told apart by the game's own words (`evidence`): two items"
+      ),
+      itemNamesAnswered: itemPairViewSchema
+        .extend({
+          before: itemPairSchema.shape.status
+            .nullable()
+            .describe('Its status until then; none for a pair the answer made'),
+        })
+        .describe(
+          "The owner's answer on two item names: `same`, every query answers the item under the new name from now on; `different` or `open`, each under its own"
+        ),
     },
     announce,
     migrations: [
@@ -1869,8 +2003,23 @@ function specOf(people?: PeopleReader): StateSpec<Kept> {
         );
         store.write(STATE_DOC, { ...kept, state: { ...kept.state, creations } });
       },
+      // 0.87.0 asks which item names that look alike are one item's: the pairs of the catalogue kept
+      // are raised, none linked, and what the event log tells of them is read at the next start
+      // (`NAMES_BACKFILL`), which a migration cannot; a rebuild (a new `reducerVersion`) would lose
+      // what the exports' history gave. The state kept before a rebuild is given them as the state is.
+      (store: Store) => {
+        const at = new Date().toISOString();
+        for (const doc of [STATE_DOC, BEFORE_HISTORY]) {
+          const kept = store.read<{ state?: Partial<LoreState> }>(doc);
+          if (kept?.state === undefined) continue;
+          const names = namesOf({ ...initialState(), ...kept.state }, at);
+          store.write(doc, { ...kept, state: { ...kept.state, names, last_seen: {} } });
+          if (doc === STATE_DOC)
+            store.write(NAMES_BACKFILL, { from: 'the migration to game-bots 0.87.0' });
+        }
+      },
     ],
-    queries: resolving(QUERIES, people),
+    queries: { ...resolving(underCurrentNames(QUERIES), people), ...own },
   };
 }
 
@@ -1927,6 +2076,13 @@ export const BESTIARY_BACKFILL = 'bestiary-backfill';
  * for what the creations in it tell that the state lacks (src/backfill.ts), then removes it.
  */
 export const CREATIONS_BACKFILL = 'creations-backfill';
+/**
+ * The document the migration to 0.87.0 leaves: the next start reads the event log once for what it
+ * tells of the item names (`namesInLog`), then removes it.
+ */
+export const NAMES_BACKFILL = 'names-backfill';
+/** The pairs of item names the owner was told of, each its two names: none is told again. */
+export const NAMES_TOLD = 'names-told';
 /**
  * The document a seed of the exports is put in (tools/media-seed): the places' pictures and their
  * requirements, taken at the next start.
@@ -2007,6 +2163,12 @@ const forwardedOutput = z.union([
   z.object({ ok: z.literal(false), error: z.string() }),
 ]);
 
+/** What `actions.answerItemNames` answers: the pair as it is now, or why the answer is refused. */
+const namesAnsweredOutput = z.union([
+  z.object({ ok: z.literal(true), pair: itemPairViewSchema }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
+
 /**
  * What `actions.bestiaryForwarded` takes: a guardian a creation message forwarded to a bot names,
  * and that message's photo, the core's `Media` (D153): its bytes and type, an image.
@@ -2045,6 +2207,7 @@ const OWN_FACTS: Readonly<Record<string, string>> = {
   [GUARDIAN_FORWARDED_RECORD]: GUARDIAN_FORWARDED_EVENT,
   [BOT_RECORD]: BOT_EVENT,
   [CORRECTED_RECORD]: CORRECTED_EVENT,
+  [NAMES_RECORD]: NAMES_EVENT,
 };
 
 /**
@@ -2215,6 +2378,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
           if (live && pattern === LOREGAME_PARSER) learnBots(namesIn(e));
           handler(e, at);
           if (!live) return;
+          tellNames();
           sight(e);
           // A reset seen live, not played back, that left the state stale: stopped (#28).
           if (e.type === RESET_EVENT && e['playback'] !== true) staleStop();
@@ -2260,7 +2424,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
    * The log's entries with the node's own facts, the forwarded creations: an item's
    * (`FORWARDED_RECORD`) handed to the reducer as `FORWARDED_EVENT`, a guardian's
    * (`GUARDIAN_FORWARDED_RECORD`) as `GUARDIAN_FORWARDED_EVENT`, each at its place in the log; and
-   * the bots' and the corrections' (`OWN_FACTS`).
+   * the bots', the corrections' and the answers' on item names (`OWN_FACTS`).
    */
   const withOwnFacts = (cursor: LogCursor, types: readonly string[] | undefined): LogTail => {
     const tail = ctx.events.after(
@@ -2303,10 +2467,35 @@ async function create(ctx: PluginContext): Promise<Instance> {
     },
   }) as PluginContext['events'];
   // Its own spec, its queries resolving a username through the account's people (game-bots 0.67.0).
-  const inner = await statePlugin<Kept>(specOf(ctx.people)).create(
+  const inner = await statePlugin<Kept>(specOf(ctx.people, OWN_QUERIES)).create(
     Object.create(ctx, { bus: { value: bus }, events: { value: events } }) as PluginContext
   );
   const reads = inner.interface?.state as Record<string, (input?: unknown) => unknown>;
+  /** The name an item has now, by one it had. */
+  const now = (name: string): string =>
+    currentItemName((reads['itemLinks']?.() ?? []) as ItemLink[], name);
+  /** How many times the item names changed, when last looked at; none (`null`) before. */
+  let namesSeen: number | null | undefined = null;
+  const keyOfPair = (p: { old: string; new: string }): string => JSON.stringify([p.old, p.new]);
+  /** The pairs of item names the owner was told of, or answered. */
+  const namesTold = (): string[] => {
+    const kept = ctx.store.read<unknown>(NAMES_TOLD);
+    return Array.isArray(kept) ? (kept as string[]) : [];
+  };
+  /** Each pair of item names open that the owner was not told of, told in one notice, once. */
+  const tellNames = (): void => {
+    const f = reads['freshness']?.({ section: 'names' }) as { deltas?: number } | undefined;
+    if (f?.deltas === namesSeen) return;
+    namesSeen = f?.deltas;
+    const open = (reads['itemNames']?.({ status: 'open' }) ?? []) as ItemPairView[];
+    if (open.length === 0) return;
+    const before = namesTold();
+    const fresh = open.filter((p) => !before.includes(keyOfPair(p)));
+    if (fresh.length === 0) return;
+    ctx.store.write(NAMES_TOLD, [...before, ...fresh.map(keyOfPair)]);
+    ctx.log.info(`${fresh.length} pair(s) of item names that look alike: the owner is asked`);
+    ctx.notify(raisedText(fresh));
+  };
   const places = (): LoreState['places'] =>
     (reads['get']?.({ path: 'places' }) ?? {}) as LoreState['places'];
   const bestiary = (): Bestiary => (reads['get']?.({ path: 'bestiary' }) ?? {}) as Bestiary;
@@ -2814,7 +3003,8 @@ async function create(ctx: PluginContext): Promise<Instance> {
   const item = (e: BusEvent): void => {
     const asked = itemAskOf(
       e,
-      () => (reads['get']?.({ path: 'catalogue' }) ?? {}) as LoreState['catalogue']
+      () => (reads['get']?.({ path: 'catalogue' }) ?? {}) as LoreState['catalogue'],
+      now
     );
     if (asked === undefined) return;
     if (asked.notice !== undefined) told(asked.notice, e['playback'] === true);
@@ -2918,6 +3108,21 @@ async function create(ctx: PluginContext): Promise<Instance> {
   };
 
   /**
+   * What the log tells of the item names kept before the state asked about them (docs/game-bots.md
+   * §6.10), once, after the migration to 0.87.0: handed to the reducer as history.
+   */
+  const backfillNames = (): void => {
+    if (ctx.store.read(NAMES_BACKFILL) === undefined) return;
+    const entries = STATING_TYPES.flatMap((type) => ctx.events.read({ type })) as BusEvent[];
+    const told = namesInLog(reads['get']?.() as LoreState, entries);
+    deliver?.({ type: NAMES_LOG_EVENT, t: ctx.clock.now(), ...told, playback: true }, undefined);
+    queueMicrotask(() => ctx.store.remove(NAMES_BACKFILL));
+    ctx.log.info(
+      `${NAMES_BACKFILL} taken: ${entries.length} event(s) read, telling when ${Object.keys(told.last).length} item(s) were last named, and ${told.pairs.length} pair(s) of names apart`
+    );
+  };
+
+  /**
    * At each start (#32), the retries due being in memory alone: the picture of each guardian that
    * has none asked for once, from its confirmation, else its latest fight, as the state holds them
    * (no read of the log). A player's is not: their next profile fetches it.
@@ -2996,11 +3201,11 @@ async function create(ctx: PluginContext): Promise<Instance> {
       const at = `${u['chat']}/${u['answer']}`;
       if (liveUses.has(at) || done.has(at)) continue;
       let text: string | undefined;
-      if (kept.has(at)) text = itemAskOf(e, () => catalogue)?.notice;
+      if (kept.has(at)) text = itemAskOf(e, () => catalogue, now)?.notice;
       else {
         // Named no one item when it came: those the catalogue gives it now, unless only one.
         const typed = typeof u['typed'] === 'string' ? u['typed'] : '';
-        const matches = usableMatches(typed, catalogue);
+        const matches = usableMatches(typed, catalogue, now);
         text = unmatchedText(typed, matches.length === 1 ? [] : matches);
       }
       if (text === undefined) continue;
@@ -3112,17 +3317,46 @@ async function create(ctx: PluginContext): Promise<Instance> {
 
   /**
    * An item a creation message forwarded to another bot names: written to the node's own log as a
-   * dated fact and handed to the reducer, unless the catalogue lists it already (nothing written).
+   * dated fact and handed to the reducer, unless it tells nothing new (nothing written): the
+   * catalogue lists it already, and when it was made is known.
    */
   const catalogueForwarded = (input: unknown): z.infer<typeof forwardedOutput> => {
     const r = forwardedInput.safeParse(input);
     if (!r.success) return { ok: false, error: r.error.issues[0]?.message ?? 'not an item' };
     if (!live) return { ok: false, error: 'not running' };
-    const catalogue = (reads['get']?.({ path: 'catalogue' }) ?? {}) as LoreState['catalogue'];
-    if (Object.hasOwn(catalogue, r.data.item)) return { ok: true, added: false };
+    const { item, at } = r.data;
+    const tells = reads['forwardedTells']?.({ item, at });
+    if (tells === 'known') return { ok: true, added: false };
     ctx.record(FORWARDED_RECORD, r.data);
     deliver?.({ type: FORWARDED_EVENT, t: ctx.clock.now(), ...r.data }, undefined);
-    return { ok: true, added: true };
+    tellNames();
+    return { ok: true, added: tells === 'item' };
+  };
+
+  /**
+   * The owner's answer on two item names (docs/game-bots.md §6.10): written to the node's own log as
+   * a dated fact and handed to the reducer, unless refused, or theirs already (nothing written).
+   */
+  const answerItemNames = (input: unknown): z.infer<typeof namesAnsweredOutput> => {
+    const r = nameAnswerSchema.safeParse(input);
+    if (!r.success) return { ok: false, error: r.error.issues[0]?.message ?? 'not an answer' };
+    if (!live) return { ok: false, error: 'not running' };
+    const why = reads['namesRefused']?.(r.data) as string | null;
+    if (why !== null) return { ok: false, error: why };
+    const pair = (): ItemPairView | undefined =>
+      ((reads['itemNames']?.({ name: r.data.old }) ?? []) as ItemPairView[]).find(
+        (p) => p.old === r.data.old && p.new === r.data.new && p.joined === null
+      );
+    const was = pair();
+    if (was?.status === r.data.answer && was.by === 'owner') return { ok: true, pair: was };
+    // They know of the pair: one they leave open is not asked about again.
+    const before = namesTold();
+    const key = keyOfPair(r.data);
+    if (!before.includes(key)) ctx.store.write(NAMES_TOLD, [...before, key]);
+    ctx.record(NAMES_RECORD, r.data);
+    deliver?.({ type: NAMES_EVENT, t: ctx.clock.now(), ...r.data }, undefined);
+    const now = pair();
+    return now === undefined ? { ok: false, error: 'not taken' } : { ok: true, pair: now };
   };
 
   /**
@@ -3294,6 +3528,9 @@ async function create(ctx: PluginContext): Promise<Instance> {
     }
   };
 
+  const offered = Object.fromEntries(
+    Object.entries(inner.interface?.state ?? {}).filter(([q]) => !Object.hasOwn(OWN_QUERIES, q))
+  );
   return {
     ...inner,
     async start() {
@@ -3306,6 +3543,8 @@ async function create(ctx: PluginContext): Promise<Instance> {
       sweepBots();
       backfill();
       backfillCreations();
+      backfillNames();
+      tellNames();
       askAgain();
       // No history to take, and the state holds the season before a reset: stopped again.
       if (history === undefined) staleStop();
@@ -3319,12 +3558,13 @@ async function create(ctx: PluginContext): Promise<Instance> {
     },
     interface: {
       ...inner.interface,
-      state: { ...inner.interface?.state, media },
+      state: { ...offered, media },
       actions: {
         ...inner.interface?.actions,
         amendCreation,
         catalogueForwarded,
         bestiaryForwarded,
+        answerItemNames,
       },
     },
   };
@@ -3362,7 +3602,7 @@ export const loregameStatePlugin: Plugin = {
           output: amendOutput,
         },
         catalogueForwarded: {
-          help: "Adds an item to the catalogue from a creation message forwarded to another bot: its exact name, its rarity as the message tells it, and the message's original time. Kept as a dated fact of the node's own log, so a rebuild keeps it; an item listed already changes nothing and logs nothing. No discovery: its first owner discovers it; and not seen by the game (seen null) until a later sighting",
+          help: "Adds an item to the catalogue from a creation message forwarded to another bot: its exact name, its rarity as the message tells it, and the message's original time. Kept as a dated fact of the node's own log, so a rebuild keeps it; an item listed already is not added: when it was made alone is kept, if not known, for its name's history (itemNames), and otherwise nothing changes nor is logged. No discovery: its first owner discovers it; and not seen by the game (seen null) until a later sighting",
           input: forwardedInput,
           output: forwardedOutput,
         },
@@ -3370,6 +3610,11 @@ export const loregameStatePlugin: Plugin = {
           help: "Adds a guardian to the bestiary from a creation message forwarded to another bot: its exact name, its level (L<n>), the message's original time, and the message's photo, its picture, if given. One the bestiary lacks is added (first and as_of that time); one it knows keeps its level and times, and is given the picture if it has none. Kept as a dated fact of the node's own log, so a rebuild keeps it; one that changes nothing logs nothing. One made before the season's start is refused. Its author stays its creation's",
           input: guardianForwardedInput,
           output: guardianForwardedOutput,
+        },
+        answerItemNames: {
+          help: "The owner's answer on two item names that look alike (itemNames): `same`, one item renamed by hand, which every query then answers under the new name, its history and its creator the old one's; `different`, two items; `open`, not told. For the owner alone to give, never to be worked out: the game has distinct items whose names differ only by a capital, a space or an @. Any answer may be changed, one the game's words gave included, and nothing kept is lost by it: undone, each name has exactly what it had. Refused, with why: a name the catalogue does not list, the older name given as the newer, a name linked to another already or in a circle, two names other answers tell different, and one whose older name was given to a new item since. Kept as a dated fact of the node's own log, so a rebuild keeps it; nothing is announced but the answer",
+          input: nameAnswerSchema,
+          output: namesAnsweredOutput,
         },
       },
     },

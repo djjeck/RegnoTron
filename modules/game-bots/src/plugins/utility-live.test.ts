@@ -465,7 +465,7 @@ describe('the creations kept wrong', () => {
     await hear(run, twoFlows(0, 'x'));
     await run.core.stop();
     const text = { chat: GROUP, message: '14', media: null, kind: 'text', text: 'Ciao.' };
-    rewritten(d, 1, (all) => {
+    rewritten(d, 2, (all) => {
       const quaderno = all[`${GROUP}/17`] as Record<string, unknown>;
       const typed = { chat: GROUP, message: '7', media: null };
       const none = { state: 'none', id: null };

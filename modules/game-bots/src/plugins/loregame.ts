@@ -445,6 +445,17 @@ const lateFields = {
     ),
   asked: z.number().optional().describe('replayed: when its command was sent (ms)'),
 };
+/**
+ * When the message of an event read from an edit was first sent: the event's time is the edit's, and
+ * a message edited may repeat what it said before.
+ */
+const sentField = z
+  .number()
+  .optional()
+  .describe('Read from an edit: when its message was first sent (ms); absent otherwise');
+/** The time `m` was first sent, of an edit alone. */
+const sentOf = (m: Pick<Inbound, 'time' | 'edited'>) =>
+  m.edited === undefined ? {} : { sent: m.time };
 /** The late fields of a paired answer, if it was held back. */
 const lateOf = (a: { replayed?: true; asked?: number } | undefined) =>
   a?.replayed === true && a.asked !== undefined ? { replayed: true as const, asked: a.asked } : {};
@@ -533,6 +544,7 @@ const levelUpEvent = z
       )
       .describe('The items it gives'),
     other: z.array(z.string()).describe('Lines of its list read as none of the above'),
+    message: z.string().nullable().describe("The bot's message's id in its chat, if known"),
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe("A player's level-up, whatever brought it: any player's the account can place");
@@ -666,6 +678,7 @@ const requirementsEvent = z
       .describe(
         'Of `guardians`, those already made, by anyone ("Hai già:", the same for every player); none if the block is not split'
       ),
+    message: z.string().nullable().describe("The bot's message's id in its chat, if known"),
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe("A place's requirements, wherever @LoreGameBot states them");
@@ -735,6 +748,7 @@ const inventoryEvent = z
       .describe('Which page its ◀️ ▶️ buttons say it is; none without them'),
     message: z.string().nullable().describe("The listing's message: its pages are its edits"),
     edited: z.literal(true).optional().describe('A page its buttons turned (an edit, D144)'),
+    sent: sentField,
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe("A player's inventory (/zaino, /i), or a page of it, as @LoreGameBot listed it");
@@ -871,7 +885,9 @@ const shopEvent = z
         })
       )
       .describe("The day's items, in the listing's order: the same for every player"),
+    message: z.string().nullable().describe("The listing's message's id in its chat, if known"),
     edited: z.literal(true).optional().describe('A listing its buttons edited (D144)'),
+    sent: sentField,
     playback: back,
   })
   .describe("What @LoreGameBot's shop sells today (/negozio, /shop), as listed to a player");
@@ -886,6 +902,8 @@ const purchaseEvent = z
     tags: z.array(z.string()),
     price: z.number().describe('In coins (₭)'),
     qty: z.number(),
+    message: z.string().nullable().describe("Its listing's message's id in its chat, if known"),
+    sent: sentField,
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe("A player's purchase at the shop, confirmed with its listing's buttons");
@@ -1083,6 +1101,7 @@ const recipeEvent = z
     name: z.string().describe('The recipe'),
     lacking: z.array(countedItem).describe('What they lack, each by how many'),
     held: z.array(countedItem).describe('What they hold of what it takes, each their whole count'),
+    message: z.string().nullable().describe("The bot's message's id in its chat, if known"),
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe('What a recipe takes that a player lacks and holds, as /ricetta <name> tells it');
@@ -1122,6 +1141,7 @@ const ingredientsEvent = z
       .describe('The items it names that this message had not told so yet, its cut names left out'),
     message: z.string().nullable().describe("The picker's message id in its chat, if known"),
     edited: z.literal(true).optional().describe('A page its buttons turned, or an item pressed'),
+    sent: sentField,
     playback: z.literal(true).optional().describe('Read from history, not news: act on none'),
   })
   .describe(
@@ -1592,6 +1612,7 @@ export const loregamePlugin: Plugin = {
           page: pageOf(m.buttons),
           message: m.id ?? null,
           ...(m.edited === undefined ? {} : { edited: true as const }),
+          ...sentOf(m),
           ...(m.playback ? { playback: true as const } : {}),
         },
         m.edited ?? m.time
@@ -1662,6 +1683,7 @@ export const loregamePlugin: Plugin = {
           items,
           message: m.id ?? null,
           ...(m.edited === undefined ? {} : { edited: true as const }),
+          ...sentOf(m),
           ...(m.playback ? { playback: true as const } : {}),
         },
         m.edited ?? m.time
@@ -1955,6 +1977,8 @@ export const loregamePlugin: Plugin = {
             ...bought,
             owner: self !== undefined && bought.player.toLowerCase() === self.toLowerCase(),
             qty: 1,
+            message: m.id ?? null,
+            ...sentOf(m),
             ...(m.playback ? { playback: true as const } : {}),
           },
           t
@@ -1967,7 +1991,9 @@ export const loregamePlugin: Plugin = {
           chat: m.chat,
           ...listing,
           owner: self !== undefined && listing.player.toLowerCase() === self.toLowerCase(),
+          message: m.id ?? null,
           ...(m.edited === undefined ? {} : { edited: true as const }),
+          ...sentOf(m),
           ...(m.playback ? { playback: true as const } : {}),
         },
         t
@@ -2230,7 +2256,14 @@ export const loregamePlugin: Plugin = {
         if (levelUp !== undefined && by !== undefined)
           publish(
             LEVEL_UP_EVENT,
-            { chat: m.chat, player: by.player, owner: by.owner, ...levelUp, ...old },
+            {
+              chat: m.chat,
+              player: by.player,
+              owner: by.owner,
+              ...levelUp,
+              message: m.id ?? null,
+              ...old,
+            },
             m.time
           );
         // The skills menu and the answers to /equipaggia name nobody: they reply to the player's
@@ -2301,6 +2334,7 @@ export const loregamePlugin: Plugin = {
               name: needs.name,
               lacking: needs.lacking,
               held: needs.held,
+              message: m.id ?? null,
               ...old,
             },
             m.time
@@ -2358,7 +2392,7 @@ export const loregamePlugin: Plugin = {
           // are the guardians made (listed as made for every player once one is).
           publish(
             REQUIREMENTS_EVENT,
-            { chat: m.chat, place: r.place, ...r.requirements, ...old },
+            { chat: m.chat, place: r.place, ...r.requirements, message: m.id ?? null, ...old },
             m.time
           );
         }

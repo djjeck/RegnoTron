@@ -279,12 +279,12 @@ over every interval between the owner's profiles since October, a training rose 
 then `Ottieni:` and its list (§5). In the exports since October it ends turns and trainings alone,
 but it is not tied to them: the parser reads it off **any** message of the bot's that ends in one,
 whatever brought it, and publishes it as an event of its own, `loregame.levelUp` (`player`, `owner`,
-`level`, `coins`, `skillPoints`, `items`, `other`). A level-up names nobody, so the parser places it
-as it places the rest: in private the owner's; in the group the sender of the message it replies to,
-whatever that message was; else the player whose training it paired (§5.3). One it cannot place is
-no one's (none since October: all 21 placed [M]). The turn's and the training's outcomes still carry
-the level-up they ended in, but the state reads it from `loregame.levelUp` alone, so it is counted
-once.
+`level`, `coins`, `skillPoints`, `items`, `other`, `message`). A level-up names nobody, so the
+parser places it as it places the rest: in private the owner's; in the group the sender of the
+message it replies to, whatever that message was; else the player whose training it paired (§5.3).
+One it cannot place is no one's (none since October: all 21 placed [M]). The turn's and the
+training's outcomes still carry the level-up they ended in, but the state reads it from
+`loregame.levelUp` alone, so it is counted once.
 
 **XP** [M] is the profile's ⚔️ (§5.5), measured over every interval between the owner's profiles
 since October (25 of 25 exact), and again by `lore-check` over every player's profiles whose turns
@@ -433,7 +433,7 @@ command it replies to.
 `filter`, `items` (each `item`, `qty`, `rarity`, `tags`, `level`), `cut` (an item cut between this
 page and another, not read), `page` (`first`, `last`, both for a listing without buttons; none when
 its buttons are not known: an export, a shell before MegaBotTron1999 0.1.47), `message` (whose edits
-its pages are) and `edited`.
+its pages are), `edited`, and for an edit `sent`, when the message was first sent (ms).
 
 ### 5.9 The places
 
@@ -574,11 +574,12 @@ The game's places ("stagioni") ask a level and items to enter, consumed at the a
 `refused`, with the `requirements`, whose `met` is the guardians already made), `place`, and
 `answer`, the answer's message id (its photo, §6.2). **`loregame.requirements`** carries any
 place's: `place`, `level`, `items`, `guardians` (each a place's code) and `met` (the guardians
-already made, where the block is split; the same for every player). **`loregame.neutral`** carries a
-ticket used (`neutralized`, its player by the name the answer gives) and the owner's neutrality
-ended (`restored`, heard in private alone): `player`, `owner`, `kind`. A guardian made is read from
-its generator's outcome (§5.13). **Not read yet:** where a player thrown out of a neutral place
-above `N1` lands (the state guesses the same step of their faction's ladder).
+already made, where the block is split; the same for every player), and `message`, the bot's.
+**`loregame.neutral`** carries a ticket used (`neutralized`, its player by the name the answer
+gives) and the owner's neutrality ended (`restored`, heard in private alone): `player`, `owner`,
+`kind`. A guardian made is read from its generator's outcome (§5.13). **Not read yet:** where a
+player thrown out of a neutral place above `N1` lands (the state guesses the same step of their
+faction's ladder).
 
 ### 5.10 Gifts
 
@@ -741,11 +742,12 @@ bob, oggi nel negozio:
 
 **`loregame.shop`** carries every listing the parser reads, in any chat, whoever asked: `player` (as
 the listing names them), `owner`, `sagra` (none on an ordinary day), `items` (each `item`, `rarity`,
-`tags`, `price` in coins, and `bought`, the `✅`) and `edited`. `npm run lore-check` reads every one
-of the exports' 178 listings, over 76 days; the shop sold 35 items in them, 8 of them generators
-(`[generatore]`). The sagra announced in the group (`È arrivata la sagra …!`) is not read: the day's
-first listing names it. **`loregame.purchase`** carries each purchase read: `player`, `owner`,
-`item`, `rarity`, `tags`, `price` and `qty` (1).
+`tags`, `price` in coins, and `bought`, the `✅`), `message`, the listing's, `edited`, and for an
+edit `sent`, when the listing was first sent. `npm run lore-check` reads every one of the exports'
+178 listings, over 76 days; the shop sold 35 items in them, 8 of them generators (`[generatore]`).
+The sagra announced in the group (`È arrivata la sagra …!`) is not read: the day's first listing
+names it. **`loregame.purchase`** carries each purchase read: `player`, `owner`, `item`, `rarity`,
+`tags`, `price` and `qty` (1), with its listing's `message` and `sent`.
 
 ### 5.13 Generators and `/usa`
 
@@ -1144,8 +1146,9 @@ capital, so a ladder seen later is read too.
 owned yet included, so the parser publishes them as **`loregame.ingredients`**, whoever's the menu
 is (it replies to nothing, and names no player), at its first message and at each edit: `chat`,
 `items` (each `item`, `rarity`, empty where not told, and `tags`, none where not told), `message`,
-`edited` and `playback`. An item its message has told already is left out, and an edit with no other
-publishes nothing, so pages turned back and forth cost no event.
+`edited`, for an edit `sent` (when the menu was first sent), and `playback`. An item its message has
+told already is left out, and an edit with no other publishes nothing, so pages turned back and
+forth cost no event.
 
 - **From a selected item's line:** its name, rarity and tags, all told. A line that does not end in
   them is not read.
@@ -1162,9 +1165,10 @@ Over the exports, `npm run lore-check` reads all 53 lists, 34 answers and 7 reci
 had 4 recipes, and each one made is known by the items it took. **`loregame.recipes`** carries a
 list: `player`, `owner`, `recipes` (each `name`, `level`, `lacking`, none for `[*]`, and `starred`).
 **`loregame.recipe`** carries an answer: `player`, `owner`, `name`, `lacking` and `held` (each
-`item`, `qty`, `rarity`, `tags`, `level`). **`loregame.recipeMade`** carries a recipe made:
-`player`, `owner`, `used` (each as above), `made`, its `story`, the paragraphs between what it took
-and what it gave (`e …`), as written, and `answer`, the bot's message id.
+`item`, `qty`, `rarity`, `tags`, `level`), and `message`, the bot's. **`loregame.recipeMade`**
+carries a recipe made: `player`, `owner`, `used` (each as above), `made`, its `story`, the
+paragraphs between what it took and what it gave (`e …`), as written, and `answer`, the bot's
+message id.
 
 ### 5.15 Outages and replays
 
@@ -1504,9 +1508,11 @@ It is a floor, not the truth, while the turns are all it reads:
   after sets `seen` to that sighting's time, and no later one moves it; sightings update its rarity
   and tags as any entry's, and `first` and `via` stay. It is a dated fact of the node's own event
   log (`loregame-state.forwarded`), read back with the parser's events by the catch-up, so a rebuild
-  from the log and the exports (§6.5) keeps it. An item the catalogue lists already changes nothing
-  and logs nothing (`{ ok: true, added: false }`), so a caller may replay all it knows; an invalid
-  input is refused (`{ ok: false, error }`), nothing written. It is **no discovery** (§6.6).
+  from the log and the exports (§6.5) keeps it. An item the catalogue lists already is not added
+  (`{ ok: true, added: false }`): when it was made, if the state knows of no creation of it then, is
+  kept all the same, a fact of the log too, for its name's history (§6.10), and nothing else changes
+  nor is logged, so a caller may replay all it knows; an invalid input is refused
+  (`{ ok: false, error }`), nothing written. It is **no discovery** (§6.6).
   **`loregame-state.itemsCatalogued`** announces the items new to the catalogue (`items`, each
   `item`, `rarity`, `tags`, `via`, `seen`), a forwarded one included, from live news alone; a
   forwarded entry seen later is no new item, and is not announced. Replayed (`npm run lore-check`),
@@ -1523,6 +1529,8 @@ It is a floor, not the truth, while the turns are all it reads:
   with its author, amendable.
 - **Rebuilt from the exports** (§6.5): a history of every parser event the exports hold, taken at
   the next start with the log, the amendments and pictures kept.
+- **Item names** (§6.10): the names that look alike and may be one item's, renamed by hand, as the
+  owner answers them; every query answers an item under the name it has now.
 - **Who discovered what** (§6.6): each item's and recipe's first turning up in the game this season,
   with who found it, and each item's first ownership in a group chat.
 - **Their profile** (§5.5), and who they are (`owner.player`: the account's id once told, else their
@@ -1968,9 +1976,10 @@ reaches the past too.
 - **Nothing is announced** of the rebuild but one `loregame-state.changed`, the catch-up's: history,
   not news (MegaBotTron1999's D83).
 - **The node's own facts** in its log, the forwarded creations (an item's, §6,
-  `loregame-state.forwarded`; a guardian's, §6.7, `loregame-state.guardianForwarded`), and the
-  creations corrected (§6.4, `loregame-state.corrected`), are read with the log's events, each at
-  its place in it: a rebuild keeps them as the live state did.
+  `loregame-state.forwarded`; a guardian's, §6.7, `loregame-state.guardianForwarded`), the creations
+  corrected (§6.4, `loregame-state.corrected`) and the owner's answers on item names (§6.10,
+  `loregame-state.names`), are read with the log's events, each at its place in it: a rebuild keeps
+  them as the live state did.
 - **The same exports give the same state:** a rebuild is a function of the history, the log and the
   amendments. A history that does not fit (another format) is left in the store, logged, and the
   state is as it was. To undo one, put `state-before-history` back as `state` with the instance
@@ -2033,8 +2042,9 @@ it to drop; at its discovery, it is in the game already.
   the username the state last saw them with; `state.discovery({ kind, name })`, one; an item's with
   its `group`. **`loregame-state.discovery`** announces each, from live news alone (its `kind`,
   `name` and entry, its `via` included: a consumer tells a purchase's from a drop's by it; an item's
-  `group`, itself or `null`). An item's first ownership in a group after one in a private chat is no
-  new discovery, and is not announced: a consumer that waits for it reads the discovery again.
+  `group`, itself or `null`; and `maybe`, the older names it may be, renamed, while the owner has
+  not said, §6.10). An item's first ownership in a group after one in a private chat is no new
+  discovery, and is not announced: a consumer that waits for it reads the discovery again.
 - **Backfilled** by a rebuild from the exports (§6.5), `group` included: it follows from the fold,
   so a rebuild from the log and a history gives it again. The migration to 0.61.0 starts it empty.
   **The migration to 0.63.0** (`ownedFound`) finds each item an inventory the state keeps holds (the
@@ -2249,3 +2259,84 @@ for any other kind, `saved`: `{ state, id, mime?, size?, name?, why? }`.
   log (§6.4), and a seed of the exports (tools/creations-seed) those from before it. An export tells
   the words of a text, which the account's actions do not: a text whose words neither the log nor an
   export tells is `none`, its words not known.
+
+### 6.10 Item names: one item renamed, or two
+
+An admin of the game may rename an item by hand: `la torta di @alice` becomes `la torta di alice`.
+The bot says nothing of it, and shows the item under its new name from then on [owner]. The state
+keeps everything by an item's exact name, so the renamed item looks like a new one. But **no rule of
+the game tells the two cases apart**: a new item may hold an `@`, and the game has distinct items
+whose names differ only by a capital, by their spacing or by an `@` [owner]. So no name is ever
+normalised, and **no two names are made one but by the owner's answer for that very pair**
+(`src/item-names.ts`): joining two items is far worse than leaving one split.
+
+- **A pair** (`names.pairs`) is two catalogued names that look alike, of the same rarity, known:
+  equal in NFC, an `@` before a word's character dropped, in lower case, their spaces one. That
+  comparison raises the question, and is used for nothing else. The `old` name is the one first seen
+  earlier (a forwarded creation: made earlier, so that one forwarded later may be the older), the
+  `new` the other. It is `open` until told, and the two are two items meanwhile; `different`, by the
+  owner or by the game's own words; `same`, by the owner alone.
+- **The game's words only ever tell two names apart** (`evidence`: its `rule`, and the message, chat
+  and time), and settle a pair that is open. That nothing tells them apart proves nothing.
+  - `created`: the new name has a creation of its own, which a rename has not: an item or equipment
+    made, live or forwarded, or a recipe created that makes it. One made by the time the name was
+    first seen: the game refuses a name taken (§5.13), so an item made under it later was made once
+    the one first seen had lost it. A blueprint's copy, an item made usable and an amendment (§6.4)
+    are no creation of a name.
+  - `together`: one message of the bot's names both.
+  - `after`: the bot names the old one after the new one was first seen.
+  - **Only the bot's own word on an item as it is now counts** for the last two: a drop, a level-up,
+    an inventory, a gift, a place's items, the shop, a purchase, a recipe's list or craft, the
+    ingredient picker, the items a name typed matches. Never a player's text, a `/usa` or what it
+    gives, a creation's own message, nor what a profile says is worn, whose name may be an old one
+    kept. Nor a message of another rarity, where it tells one; nor one first sent before the new
+    name was first seen: an edit of an older message may repeat what it said then, so the events
+    read from edits say when their message was first `sent`, and one that does not proves nothing.
+  - **Once the old name is given to a new item** (`recreated`: a creation of it dated after the new
+    name was first seen; or after the old one was, but for equipment, which may be assembled again,
+    since the game refuses a name taken), its later sightings may be that item's, and prove nothing:
+    a pair told apart by one is open again.
+- **The owner's answer** is `actions.answerItemNames({ old, new, answer })`: `same`, `different`, or
+  `open` to be told again; any answer may be changed, the game's words' included, and evidence found
+  against the owner's is kept on the pair for them to see, changing nothing. It is a dated fact of
+  the node's own log (`loregame-state.names`), so a rebuild keeps it. Refused, with why: a name the
+  catalogue does not list, the older name given as the newer, a name linked to another already or in
+  a circle, two names that other answers tell different, or one whose old name was given to a new
+  item since. Names may chain (renamed twice).
+- **A link joins nothing kept.** Each record stays under the name it was seen with, and is joined
+  when read (`src/linked.ts`), so a link undone gives each name exactly what it had. Every query
+  answers so, every item under the name it has now, and takes any name it had: its creation is the
+  original's (`named`, what it was made as; a recipe's `gave`), its first sighting, discovery and
+  first ownership in a group the earliest, its pictures all of them, its rarity and tags the newest
+  name's. `state.get` alone gives the records as kept, and `stats_drift` the words of its day. The
+  reducer asks the links only where it compares names: an item put on or taken off, a recipe's
+  ingredients, a whole listing against what was held, a `/usa`'s text, an amendment.
+- **What is held is counted once.** What is gained under either name adds up; what the bot says is
+  held under the new name (a page, a recipe's answer) is all of the item, whatever the old one had;
+  what is lost under it, beyond what it had, comes out of what the old one had. An inventory keeps
+  the last two apart from its counts (`aside`), for the names of a pair alone, until it is listed
+  whole.
+- **An old name given to a new item**, once the owner has made it another's: at its creation (live,
+  forwarded, or a seed's), dated after the new name was first seen, what the old name had becomes
+  the new one's for good (`joined`), before the creation is applied, and the new item starts with
+  nothing. The answer can no longer change; the pair stays, to resolve the old name by date. A pair
+  still open then is never to be made one: what each had can no longer be told apart.
+- **Announced**, live: `loregame-state.itemNamesRaised` (a pair open), `itemNamesSettled` (told
+  apart by the game's words) and `itemNamesAnswered` (the owner's answer, with the status `before`),
+  each the pair as `state.itemNames` gives it. The other announcements are of the state as read: a
+  new name of an item known is no discovery and no item new to the catalogue, and an answer is news
+  of itself alone. A discovery of a name that may be an older one's still is announced, with those
+  (`maybe`), so that a consumer may hold it until the pair is told. **The owner is told of each open
+  pair once** (`ctx.notify`), those a start finds in one notice.
+- **Reads:** `state.itemNames({ status?, name? })`, the pairs, each with when both names were first
+  and last `seen` (`last_seen`: when a message of the bot's last named each catalogued item);
+  `state.itemName({ name, at? })`, the name an item has now, `at` the original time of the message
+  that made it: an item made under an old name after the new one was first seen is another, whether
+  or not the state has heard of it; and `state.itemLinks()`, every link, which
+  `currentItemName(links, name, at?)` (`@regnotron/game-bots/item-names.ts`, pure) resolves many
+  names with.
+- **The migration to 0.87.0** raises the pairs of the catalogue kept, told apart by the creations it
+  knows, none linked, and leaves a mark (`names-backfill`): the next start reads the event log once
+  for what tells the others apart, and when each name was last seen. What was lost under a new name
+  before it is not known: a count joined from both may be over until the inventory is listed whole.
+  A migration, not a rebuild, for the reason of 0.68.0's (§6.7).

@@ -119,6 +119,8 @@ describe('the loregame state', () => {
       'loregame.createdFacts',
       'loregame.saved',
       'loregame.corrected',
+      'loregame.names',
+      'loregame.namesSeen',
     ]);
   });
 
@@ -3062,10 +3064,12 @@ describe('an item a forwarded creation names (§6)', () => {
         },
       },
     ]);
-    // Listed already: nothing changes, its rarity included.
-    expect(reduceState(s1, forwarded({ item: 'un vaso di coccio', rarity: 'X', at: iso }))).toBe(
-      s1
-    );
+    // Listed already: its entry stays, its rarity included; when it was made is kept, once.
+    const again = forwarded({ item: 'un vaso di coccio', rarity: 'X', at: iso });
+    const s2 = reduceState(s1, again);
+    expect(s2).toEqual({ ...s1, names: { pairs: [], made: { 'un vaso di coccio': [iso] } } });
+    expect(announce(s1, s2, again)).toEqual([]);
+    for (const known of [again, e]) expect(reduceState(s2, known)).toBe(s2);
     // Not an item: nothing.
     for (const bad of [
       { item: '', rarity: 'B2', at: iso },
@@ -3138,7 +3142,8 @@ describe('the items an ingredient picker names', () => {
       'una pigna': { ...entry, rarity: '' },
       'un sasso': { ...entry, rarity: 'M2' },
     });
-    expect(s).toEqual({ ...initialState(), catalogue: s.catalogue });
+    const last_seen = { 'una pigna': seen(0), 'un sasso': seen(0) };
+    expect(s).toEqual({ ...initialState(), catalogue: s.catalogue, last_seen });
     // One it cannot read changes nothing.
     expect(reduceState(s, picker(1, { item: 'un vaso' }))).toBe(s);
   });
@@ -3152,7 +3157,8 @@ describe('the items an ingredient picker names', () => {
     const s = reduceState(filled, picker(2, told));
     expect(s.catalogue['una pigna']).toMatchObject({ rarity: 'B1', tags: ['usabile'] });
     // Its button, under no filter or another code.
-    expect(reduceState(s, picker(3, button('una pigna'), button('una pigna', 'M2')))).toBe(s);
+    const same = reduceState(s, picker(3, button('una pigna'), button('una pigna', 'M2')));
+    expect(same.catalogue).toBe(s.catalogue);
     // Told with its tags alone, its rarity known by a filter later.
     const tagged = reduceState(
       initialState(),

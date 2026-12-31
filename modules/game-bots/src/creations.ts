@@ -50,6 +50,13 @@ import { isUsername, type PlayerRef, playerRefSchema } from '#src/player-ref.ts'
  */
 export const CREATION_KINDS = FLOW_KINDS;
 export type CreationKind = (typeof CREATION_KINDS)[number];
+/** The kinds whose name is an item's. */
+export const ITEM_KINDS: ReadonlySet<string> = new Set<CreationKind>([
+  'item',
+  'equipment',
+  'blueprint',
+  'utility',
+]);
 
 export const authorSchema = z.object({
   player: playerRefSchema
@@ -66,6 +73,12 @@ export type Author = z.infer<typeof authorSchema>;
 export const creationSchema = z.object({
   kind: z.enum(CREATION_KINDS),
   name: z.string().nullable().describe('What it is called; none for a story'),
+  named: z
+    .string()
+    .optional()
+    .describe(
+      'An item: the name it was made under, where the item is called otherwise now (docs/game-bots.md §6.10); absent if the same'
+    ),
   code: z
     .string()
     .nullable()
@@ -80,6 +93,12 @@ export const creationSchema = z.object({
     .optional()
     .describe(
       "A recipe: the item it makes, credited to its author (#24); none for another kind. The game's secret until the recipe is made: never shown to players"
+    ),
+  gave: z
+    .string()
+    .optional()
+    .describe(
+      'A recipe: what the item it makes was called at its creation, where it is called otherwise now; absent if the same. A secret as `gives` is'
     ),
   what: z
     .string()

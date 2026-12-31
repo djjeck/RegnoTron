@@ -162,6 +162,13 @@ export function withItemsFound(
   return next === d.items ? d : { ...d, items: next };
 }
 
+/** The discoveries of one item by each name it had, as one: its earliest, and its earliest in a group. */
+export function joinedDiscovery(all: ItemDiscovery[]): ItemDiscovery {
+  const first = all.reduce((a, d) => (Date.parse(d.at) < Date.parse(a.at) ? d : a));
+  const group = all.reduce<ItemOwnership | null>((a, d) => earliestOf(a, d.group), null);
+  return { ...first, group };
+}
+
 /** The discoveries with a recipe crafted (`r`), unless known earlier: by its name, else its item. */
 export function withRecipeFound(d: Discoveries, r: RecipeDiscovery): Discoveries {
   const next = withEarliest(d.recipes, r.recipe ?? r.item, r);

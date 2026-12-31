@@ -129,11 +129,13 @@ const folded = (s: string): string => s.normalize('NFC').toLowerCase().replace(/
  * in name order: those whose name is the text, in any case; else, as the game matches (#39), those
  * whose name holds every word of it, in any order (the text may be partial: `pesce` for
  * `un pesce rosso`, `pesce grande` for `un pesce rosso grande`). None for an empty text. The use is
- * one item's when exactly one matches.
+ * one item's when exactly one matches. The names of one item (`now`, its current one) are one match:
+ * the current, if it matches.
  */
 export function usableMatches(
   typed: string,
-  catalogue: Readonly<Record<string, { tags: readonly string[] }>>
+  catalogue: Readonly<Record<string, { tags: readonly string[] }>>,
+  now: (name: string) => string = (name) => name
 ): string[] {
   const text = folded(typed);
   if (text === '') return [];
@@ -149,7 +151,10 @@ export function usableMatches(
           const n = folded(name);
           return words.every((w) => n.includes(w));
         });
-  return found.sort();
+  const items = new Map<string, string>();
+  for (const name of found)
+    if (!items.has(now(name)) || now(name) === name) items.set(now(name), name);
+  return [...items.values()].sort();
 }
 
 /** What a picture's media kind is called in a notice. */
@@ -199,12 +204,13 @@ const urlOf = (u: Use): { url?: string | null } =>
 export function withUse(
   s: ItemPictures,
   e: BusEvent,
-  catalogue: Readonly<Record<string, { tags: readonly string[] }>>
+  catalogue: Readonly<Record<string, { tags: readonly string[] }>>,
+  now?: (name: string) => string
 ): ItemPictures {
   if (e.type !== USE_PICTURE_EVENT) return s;
   const u = useSchema.safeParse(e);
   if (!u.success) return s;
-  const matches = usableMatches(u.data.typed, catalogue);
+  const matches = usableMatches(u.data.typed, catalogue, now);
   if (matches.length !== 1) return s;
   const key = u.data.player;
   const player = typeof key === 'string' && key !== '' ? refOfKey(key) : null;
@@ -263,11 +269,12 @@ export interface ItemAsk {
  * the state holds it then (asked for a use alone): a use's answer, or a creation's content, that is
  * a photo, to fetch; one that is a GIF or a picture sent as a file, kept as such, a use's told (a
  * creation's is kept whole with what the item holds, src/contents.ts); a use naming no one usable
- * item, told; none else.
+ * item, told; none else. `now` as in `usableMatches`.
  */
 export function itemAskOf(
   e: BusEvent,
-  catalogue: () => Readonly<Record<string, { tags: readonly string[] }>>
+  catalogue: () => Readonly<Record<string, { tags: readonly string[] }>>,
+  now?: (name: string) => string
 ): ItemAsk | undefined {
   const at = new Date(e.t).toISOString();
   let item: string;
@@ -279,7 +286,7 @@ export function itemAskOf(
   if (e.type === USE_PICTURE_EVENT) {
     const u = useSchema.safeParse(e);
     if (!u.success) return undefined;
-    const matches = usableMatches(u.data.typed, catalogue());
+    const matches = usableMatches(u.data.typed, catalogue(), now);
     if (matches.length !== 1) return { notice: unmatchedText(u.data.typed, matches) };
     item = matches[0] as string;
     via = 'use';

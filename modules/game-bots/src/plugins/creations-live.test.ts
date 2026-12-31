@@ -559,7 +559,7 @@ describe('the migration to 0.86.0', () => {
     }
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const { version } = json(path.join(docs, '_meta.json'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: version - 2 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: version - 3 }));
     const data = Uint8Array.from([1, 2, 3]);
     const back = await bootState(d, {
       at: T0 + 60 * MIN,
@@ -647,7 +647,7 @@ describe('the migration to 0.85.0', () => {
     kept.state.recipes['La zuppa'].ingredients = [];
     fs.writeFileSync(path.join(docs, 'state.json'), JSON.stringify(kept));
     const { version } = json(path.join(docs, '_meta.json'));
-    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: version - 3 }));
+    fs.writeFileSync(path.join(docs, '_meta.json'), JSON.stringify({ version: version - 4 }));
     return { docs, kept };
   };
 

@@ -61,6 +61,14 @@
  *   side alone, and what its profile, inventory, shop or recipes showed stays for the catalogue,
  *   the places, the recipes and the bestiary, credited to no one.
  *
+ * - **Item names** (`names`, docs/game-bots.md §6.10, src/item-names.ts): the pairs of names that may
+ *   be one item's, renamed by hand: raised as the catalogue grows, told apart by the bot's own
+ *   words, and answered by the owner (`loregame.names`, the node's). Every record is kept under the
+ *   name it was seen with, so the reducer asks the links only where a name is compared with one
+ *   kept (an item equipped, a recipe's ingredients, a whole listing, a `/usa`'s text, an amendment);
+ *   and an inventory keeps aside what its counts alone cannot tell of a paired name (`aside`).
+ *   What reads the state reads it with the links applied (`linked`, src/linked.ts).
+ *
  * Any other outcome (a "too soon", a fight lost, the item lost) changes nothing: the state records
  * facts, and the parser has already read the reply. An item or a player may be named anything
  * (players write them), `__proto__` included, so both are read and written as own properties.
@@ -100,9 +108,12 @@ import {
   type Creations,
   creationSchema,
   doubted,
+  findCreation,
+  ITEM_KINDS,
   linkedAuthors,
   madeSince,
   ordered,
+  SAME_WITHIN_MS,
   withAuthors,
   withContent,
   withCreation,
@@ -132,6 +143,28 @@ import {
 import { contentSchema, FLOW_KINDS, GENERATORS, soughtSchema } from '#src/generators.ts';
 import { HEALTH_STATES } from '#src/health.ts';
 import {
+  answerRefused,
+  brokenBy,
+  initialItemNames,
+  isPaired,
+  type ItemNames,
+  itemNamesSchema,
+  type ItemPair,
+  type ItemPairView,
+  type Made,
+  type Making,
+  nameAnswerSchema,
+  type NamesAnswered,
+  pairOf,
+  type Stated,
+  withAnswer,
+  withForwardedMade,
+  withJoined,
+  withMade,
+  withRaised,
+  withStated,
+} from '#src/item-names.ts';
+import {
   itemMediaOf,
   itemPicturesOf,
   itemPicturesSchema,
@@ -143,6 +176,15 @@ import {
   withUse,
 } from '#src/item-pictures.ts';
 import { keptByState } from '#src/kept.ts';
+import {
+  joinedForGood,
+  joinedInventory,
+  linked,
+  type Links,
+  nameLinksOf,
+  nameNow,
+  statsNow,
+} from '#src/linked.ts';
 import { initialSchedule, type Point, scheduled, type Via } from '#src/market.ts';
 import {
   MEDIA_EVENT,
@@ -315,6 +357,23 @@ export const BOT_EVENT = `${LOREGAME_PARSER}.bot`;
 export const BOT_RECORD = `${LOREGAME_STATE}.bot`;
 
 /**
+ * The owner's answer on two item names (docs/game-bots.md §6.10): the node's
+ * `actions.answerItemNames`, written to its own log as `NAMES_RECORD` and handed to the reducer as
+ * this, live and from the log alike; never published (`loregame-state.itemNamesAnswered` announces
+ * it).
+ */
+export const NAMES_EVENT = `${LOREGAME_PARSER}.names`;
+
+/** The dated fact of an answer on two item names in the node's own log, read back as `NAMES_EVENT`. */
+export const NAMES_RECORD = `${LOREGAME_STATE}.names`;
+
+/**
+ * What the event log tells of the item names (`namesInLog`): when each was last named, and what tells
+ * those of a pair apart; never published, handed to the reducer by the node at its start, once.
+ */
+export const NAMES_LOG_EVENT = `${LOREGAME_PARSER}.namesSeen`;
+
+/**
  * The parser's events it applies: the owner's turns, the bans, the accumulo, the trainings, the
  * level-ups, the profiles, the skills menus and the equipment, every player's.
  */
@@ -382,6 +441,8 @@ export const CONSUMES: readonly string[] = [
   CREATED_FACTS_EVENT,
   SAVED_EVENT,
   CORRECTED_EVENT,
+  NAMES_EVENT,
+  NAMES_LOG_EVENT,
 ];
 
 /**
@@ -567,6 +628,18 @@ const inventorySchema = z.object({
   held: z.number().describe('Items held'),
   items: z.record(z.string(), holding).describe('Items'),
   listed: date.describe('Listed whole (/zaino, every page): every item exact then'),
+  aside: z
+    .record(
+      z.string(),
+      z.object({
+        told: date.describe('When the bot last said how many of it, under this name, are held'),
+        owed: z.number().describe('Those lost since under this name, beyond what it had'),
+      })
+    )
+    .optional()
+    .describe(
+      'Of each item whose name may be another’s too (docs/game-bots.md §6.10), what joining the two needs besides their counts; none if none'
+    ),
 });
 
 /** An equipped item: its name and level range. */
@@ -1082,6 +1155,14 @@ export const stateSchema = z.object({
       })
     )
     .describe('The bot accounts the game names, by id: none is a player'),
+  names: itemNamesSchema.describe(
+    'Item names that may be one item’s, renamed by hand (docs/game-bots.md §6.10): each pair, and what was told of it'
+  ),
+  last_seen: z
+    .record(z.string(), z.string())
+    .describe(
+      'When the bot last named each catalogued item, by the name it gave it: that message’s time'
+    ),
 });
 
 export type Holding = z.infer<typeof holding>;
@@ -1128,6 +1209,8 @@ export function initialState(): LoreState {
     health: initialHealth(),
     item_pictures: {},
     bots: {},
+    names: initialItemNames(),
+    last_seen: {},
   };
 }
 
@@ -1669,7 +1752,7 @@ function gained(xp: Player['xp'], n: number): Player['xp'] {
  * kept in `stats_drift`) and seeded from it again, exact; their level set from it, and their
  * accumulo opened or closed at the level its gate names.
  */
-function playerAfterProfile(p: Player, e: BusEvent): Player {
+function playerAfterProfile(p: Player, e: BusEvent, links: Links): Player {
   const r = profileSchema.safeParse(e);
   if (!r.success) return p;
   const at = asIso(e.t);
@@ -1714,7 +1797,7 @@ function playerAfterProfile(p: Player, e: BusEvent): Player {
           typeof chat === 'string' && typeof message === 'string' ? { chat, message } : null
         );
   return {
-    ...checked(p, said, e.t, at),
+    ...checked(p, said, e.t, at, links),
     as_of: at,
     game: { ...p.game, level: d.level },
     accumulo,
@@ -1727,11 +1810,12 @@ function playerAfterProfile(p: Player, e: BusEvent): Player {
 /**
  * A player after a snapshot of some of their stats (a profile, the skills menu, the slots listed):
  * each held exactly that it says otherwise kept as a mismatch, then those it says seeded from it,
- * exact; the others kept as they were.
+ * exact; the others kept as they were. An item renamed (`links`) is no mismatch.
  */
-function checked(p: Player, said: Stats, t: number, at: string): Player {
+function checked(p: Player, said: Stats, t: number, at: string, links?: Links): Player {
   const explained = bought(p.stats, said);
-  const found: StatDrift[] = mismatches(p.stats, explained.said, t, at).filter(
+  const now = (stats: Stats): Stats => (links === undefined ? stats : statsNow(links, stats));
+  const found: StatDrift[] = mismatches(now(p.stats), now(explained.said), t, at).filter(
     (d) => !explained.stats.includes(d.stat)
   );
   said = explained.said;
@@ -1844,21 +1928,32 @@ const equipSchema = z.looseObject({
  * say it goes in, with the level range their gear knows; an item taken off, its slot emptied. A
  * slot or a range the state cannot tell leaves the equipment not exact.
  */
-function playerAfterEquip(p: Player, e: BusEvent, inventory: LoreState['inventory']): Player {
+function playerAfterEquip(
+  p: Player,
+  e: BusEvent,
+  inventory: LoreState['inventory'],
+  links: Links
+): Player {
   const r = equipSchema.safeParse(e);
   if (!r.success) return p;
   const at = asIso(e.t);
   const d = r.data;
   if (d.kind === 'listing' && d.equipment !== undefined)
     return {
-      ...checked(p, { equipment: { value: d.equipment, exact: true, as_of: at } }, e.t, at),
+      ...checked(p, { equipment: { value: d.equipment, exact: true, as_of: at } }, e.t, at, links),
       as_of: at,
       gear: learnt(p.gear, d.equipment),
     };
   const held = Object.hasOwn(p.stats, 'equipment') ? p.stats['equipment'] : undefined;
   if (held === undefined || d.item === undefined) return p;
   const worn = held.value as Worn;
-  const where = (item: string) => SLOT_NAMES.find((s) => worn[s]?.item === item);
+  // Put on by one name, it may be taken off, or its slot known, by another it had.
+  const now = (item: string): string => nameNow(links, item);
+  const where = (item: string) =>
+    SLOT_NAMES.find((s) => {
+      const w = worn[s];
+      return w !== null && now(w.item) === now(item);
+    });
   if (d.kind === 'removed') {
     const slot = where(d.item);
     return {
@@ -1873,8 +1968,9 @@ function playerAfterEquip(p: Player, e: BusEvent, inventory: LoreState['inventor
       ),
     };
   }
-  const known = Object.hasOwn(p.gear, d.item) ? p.gear[d.item] : undefined;
-  const holding = Object.hasOwn(inventory.items, d.item) ? inventory.items[d.item] : undefined;
+  const names = [d.item, ...[...(links.all.get(now(d.item)) ?? [])].reverse()];
+  const known = names.map((n) => ownOf(p.gear, n)).find((g) => g !== undefined);
+  const holding = names.map((n) => own(inventory.items, n)).find((h) => h !== undefined);
   const slot =
     (d.removed === null || d.removed === undefined ? undefined : where(d.removed)) ??
     known?.slot ??
@@ -1992,15 +2088,21 @@ function reducePlayers(state: LoreState, e: BusEvent): LoreState {
   const at = asIso(e.t);
   const known = Object.hasOwn(state.players, name);
   const before = known ? (state.players[name] as Player) : initialPlayer(at);
+  const links = nameLinksOf(state.names);
   let after = before;
   if (e.type === PLAYER_TURN_EVENT) after = playerAfterTurn(before, e);
   else if (e.type === TRAINING_EVENT) after = playerAfterTraining(before, e);
   else if (e.type === LEVEL_UP_EVENT) after = playerAfterLevelUp(before, e);
-  else if (e.type === PROFILE_EVENT) after = playerAfterProfile(before, e);
+  else if (e.type === PROFILE_EVENT) after = playerAfterProfile(before, e, links);
   else if (e.type === SKILLS_EVENT) after = playerAfterSkills(before, e);
   else if (e.type === EQUIPMENT_EVENT)
     // Their inventory's tags tell an item's slot: the owner's is the state's own.
-    after = playerAfterEquip(before, e, e['owner'] === true ? state.inventory : before.inventory);
+    after = playerAfterEquip(
+      before,
+      e,
+      e['owner'] === true ? state.inventory : before.inventory,
+      links
+    );
   else {
     const a = afterReply(before.accumulo, e);
     if (a !== before.accumulo) after = { ...before, as_of: at, accumulo: a };
@@ -2197,16 +2299,41 @@ const forwardedSchema = z.looseObject({
 
 /**
  * An item a forwarded creation names (`FORWARDED_EVENT`): added as `forwarded`, first seen at the
- * message's original time, with its rarity and no tags, unless the catalogue lists it already. It
- * is no discovery: it owns the item for no one (§6.6).
+ * message's original time, with its rarity and no tags, unless the catalogue lists it already: then
+ * when it was made alone is kept, for its name's history (§6.10). It is no discovery: it owns the
+ * item for no one (§6.6).
  */
 function withForwarded(state: LoreState, e: BusEvent): LoreState {
   const f = forwardedSchema.safeParse(e);
-  if (!f.success || ownOf(state.catalogue, f.data.item) !== undefined) return state;
+  if (!f.success) return state;
   const { item, rarity, at } = f.data;
   const first = asIso(Date.parse(at));
+  if (ownOf(state.catalogue, item) !== undefined) {
+    const names = isMadeKnown(state, item, first)
+      ? state.names
+      : withForwardedMade(state.names, item, first);
+    return names === state.names ? state : { ...state, names };
+  }
   const entry: Catalogued = { rarity, tags: [], first, via: 'forwarded', seen: null };
-  return { ...state, catalogue: withKey(state.catalogue, item, entry) };
+  return withCatalogue(state, withKey(state.catalogue, item, entry), [item], e);
+}
+
+/**
+ * The state with `catalogue`, each of `which` whose rarity is told now, and was not so before, asked
+ * about with the names that look like it (§6.10).
+ */
+function withCatalogue(
+  state: LoreState,
+  catalogue: LoreState['catalogue'],
+  which: readonly string[],
+  e: BusEvent
+): LoreState {
+  if (catalogue === state.catalogue) return state;
+  const told = which.filter(
+    (item) => ownOf(catalogue, item)?.rarity !== ownOf(state.catalogue, item)?.rarity
+  );
+  const names = withRaised(state.names, catalogue, [...new Set(told)], asIso(e.t));
+  return { ...state, catalogue, names };
 }
 
 /** Every item seen in the game, by name (§6). */
@@ -2216,7 +2343,244 @@ function reduceCatalogue(state: LoreState, e: BusEvent): LoreState {
   const found = namedIn(e);
   if (found.length === 0) return state;
   const catalogue = withCatalogued(state.catalogue, found, asIso(e.t));
-  return catalogue === state.catalogue ? state : { ...state, catalogue };
+  return withCatalogue(
+    state,
+    catalogue,
+    found.map((f) => f.item),
+    e
+  );
+}
+
+/** The creations of the items the state keeps, by the name each has: once per creations kept. */
+const madeKept = new WeakMap<Creations, Map<string, Making[]>>();
+function madeIn(creations: Creations): Map<string, Making[]> {
+  let by = madeKept.get(creations);
+  if (by === undefined) {
+    by = new Map();
+    for (const [, c] of ordered(creations)) {
+      // One an amendment added was never seen: whoever amended it named it, not the game.
+      if (c.source === 'amended' && c.message === null) continue;
+      const item =
+        c.kind === 'item' || c.kind === 'equipment' ? c.name : c.kind === 'recipe' ? c.gives : null;
+      if (item == null) continue;
+      const { at, chat, message } = c;
+      const making = { at, chat, message, again: c.kind === 'equipment' };
+      by.set(item, [...(by.get(item) ?? []), making]);
+    }
+    madeKept.set(creations, by);
+  }
+  return by;
+}
+
+/**
+ * Every creation the state knows of an item of the exact name `item`: a generator's, a recipe's
+ * product (a recipe makes an item of a new name), or one a forwarded message told. A blueprint's copy
+ * is of an item there was already, and an item made usable is none.
+ */
+function madeOf(s: LoreState, item: string): Making[] {
+  const entry = ownOf(s.catalogue, item);
+  const forwarded = [
+    ...(ownOf(s.names.made, item) ?? []),
+    ...(entry?.via === 'forwarded' ? [entry.first] : []),
+  ].map((at): Making => ({ at, chat: null, message: null, again: true }));
+  return [...(madeIn(s.creations).get(item) ?? []), ...forwarded];
+}
+
+/** Whether the state knows of the creation of `item` made at `at`, told to the minute at worst. */
+export const isMadeKnown = (s: LoreState, item: string, at: string): boolean =>
+  madeOf(s, item).some((m) => Math.abs(Date.parse(m.at) - Date.parse(at)) <= SAME_WITHIN_MS);
+
+/** The items an event tells the making of, by the exact name each was given. */
+function makingIn(state: LoreState, e: BusEvent): (Made & { item: string })[] {
+  if (e.type === GENERATED_EVENT) {
+    const g = creationEventSchema.safeParse(e).data;
+    const at = asIso(e.t);
+    if (g === undefined || !inSeason(state, at)) return [];
+    const item =
+      g.kind === 'item' || g.kind === 'equipment'
+        ? g.name
+        : g.kind === 'recipe'
+          ? g.gained?.item
+          : null;
+    return item == null ? [] : [{ item, at, chat: g.chat ?? null, message: g.answer ?? null }];
+  }
+  if (e.type === FORWARDED_EVENT) {
+    const f = forwardedSchema.safeParse(e).data;
+    if (f === undefined) return [];
+    return [{ item: f.item, at: asIso(Date.parse(f.at)), chat: null, message: null }];
+  }
+  if (e.type !== CREATIONS_EVENT) return [];
+  const seed = creationsSeedEventSchema.safeParse(e).data?.creations ?? [];
+  return seed.flatMap(({ kind, name, gives, at, chat, message }) => {
+    const item = kind === 'item' || kind === 'equipment' ? name : kind === 'recipe' ? gives : null;
+    return item == null || !inSeason(state, at) ? [] : [{ item, at, chat, message }];
+  });
+}
+
+/**
+ * The state ready for an event that tells the making of an item under a name another item had, and
+ * was linked by the owner to its current one (§6.10): what the name had becomes the current one's for
+ * good, before the event is applied, and the name is free for the new item.
+ */
+function withNamesFreed(state: LoreState, e: BusEvent): LoreState {
+  if (!state.names.pairs.some((p) => p.status === 'same' && p.joined === null)) return state;
+  let s = state;
+  for (const { item, ...made } of makingIn(state, e)) {
+    const pair = brokenBy(s.names, item, made.at);
+    if (pair === undefined) continue;
+    const { [pair.old]: seen, ...rest } = s.last_seen;
+    const last = ownOf(rest, pair.new);
+    s = {
+      ...joinedForGood(s, pair.old, pair.new),
+      names: withJoined(s.names, pair, made, asIso(e.t)),
+      last_seen:
+        seen === undefined || (last !== undefined && last >= seen)
+          ? rest
+          : withKey(rest, pair.new, seen),
+    };
+  }
+  return s;
+}
+
+const refusedItemsSchema = z.looseObject({
+  reason: z.string(),
+  items: z.array(z.object({ item: z.string(), rarity: z.string() })).optional(),
+});
+
+/** The events whose message is the bot's own word on the items it names, as they are now. */
+const STATING = new Set([
+  PLAYER_TURN_EVENT,
+  LEVEL_UP_EVENT,
+  INVENTORY_EVENT,
+  GIFT_EVENT,
+  TRAVEL_EVENT,
+  REQUIREMENTS_EVENT,
+  SHOP_EVENT,
+  PURCHASE_EVENT,
+  RECIPE_EVENT,
+  RECIPE_MADE_EVENT,
+  INGREDIENTS_EVENT,
+]);
+
+/** The types of the log's events that tell something of the item names (`namesInLog`). */
+export const STATING_TYPES: readonly string[] = [...STATING, FLOW_REFUSED_EVENT];
+
+/**
+ * The items a message of the bot's own states as they are now (§6.10), and when it was first sent:
+ * none for one that names items as they were or as a player typed them (a creation's own message, a
+ * `/usa`'s answer, what a profile says is worn), nor for an edit whose message's time is not told.
+ * The owner's turn is told by `loregame.playerTurn`, which names its message.
+ */
+function statedIn(e: BusEvent): Stated | undefined {
+  let named: readonly { item: string; rarity: string }[] = [];
+  if (STATING.has(e.type)) named = namedIn(e);
+  else if (e.type === FLOW_REFUSED_EVENT) {
+    // The items a name typed matches, each listed whole.
+    const r = refusedItemsSchema.safeParse(e).data;
+    if (r?.reason === 'several') named = r.items ?? [];
+  }
+  if (named.length === 0) return undefined;
+  // A purchase is told by an edit of the shop's listing alone.
+  const edited = e['edited'] === true || e.type === PURCHASE_EVENT;
+  const sent = typeof e['sent'] === 'number' ? e['sent'] : edited ? undefined : e.t;
+  if (sent === undefined) return undefined;
+  const message = e['answer'] ?? e['message'];
+  return {
+    items: new Map(named.map((n) => [n.item, n.rarity])),
+    sent,
+    event: e.type,
+    chat: typeof e['chat'] === 'string' && e['chat'] !== '' ? e['chat'] : null,
+    message: typeof message === 'string' ? message : null,
+  };
+}
+
+/** `last` with when `s` named each item it does that `catalogue` lists. */
+function withLast(
+  last: LoreState['last_seen'],
+  s: Stated,
+  catalogue: LoreState['catalogue']
+): LoreState['last_seen'] {
+  const at = asIso(s.sent);
+  let next = last;
+  for (const item of s.items.keys()) {
+    const was = ownOf(next, item);
+    if (Object.hasOwn(catalogue, item) && (was === undefined || was < at))
+      next = withKey(next, item, at);
+  }
+  return next;
+}
+
+const namesLogSchema = z.looseObject({
+  last: z.record(z.string(), z.string()),
+  pairs: z.array(itemNamesSchema.shape.pairs.element),
+});
+
+/**
+ * What the log's `entries` tell of the item names of `s`, in any order (once, for the names kept
+ * before the state asked about them): when each was last named, and the pairs told apart.
+ */
+export function namesInLog(
+  s: LoreState,
+  entries: readonly BusEvent[]
+): { last: LoreState['last_seen']; pairs: ItemPair[] } {
+  let last: LoreState['last_seen'] = {};
+  let { names } = s;
+  for (const e of [...entries].sort((a, b) => a.t - b.t)) {
+    const stated = statedIn(e);
+    if (stated === undefined) continue;
+    last = withLast(last, stated, s.catalogue);
+    names = withStated(names, stated, asIso(e.t));
+  }
+  return { last, pairs: names.pairs.filter((p, i) => p !== s.names.pairs[i]) };
+}
+
+/**
+ * What an event tells of the item names (§6.10), once it is applied: when the bot last named each,
+ * what tells those of a pair apart, and the owner's answer.
+ */
+function reduceNames(state: LoreState, e: BusEvent): LoreState {
+  const at = asIso(e.t);
+  let { names, last_seen } = state;
+  if (e.type === NAMES_EVENT) {
+    const a = nameAnswerSchema.safeParse(e).data;
+    if (a !== undefined)
+      names = withAnswer(names, a, at, {
+        rarity: ownOf(state.catalogue, a.new)?.rarity ?? '',
+        first: (name) => ownOf(state.catalogue, name)?.first ?? at,
+      });
+  }
+  if (e.type === NAMES_LOG_EVENT) {
+    const told = namesLogSchema.safeParse(e).data;
+    for (const [item, t] of Object.entries(told?.last ?? {})) {
+      const was = ownOf(last_seen, item);
+      if (was === undefined || was < t) last_seen = withKey(last_seen, item, t);
+    }
+    const pairs = names.pairs.map(
+      (p) =>
+        (p.evidence === null
+          ? told?.pairs.find((q) => q.old === p.old && q.new === p.new && q.raised === p.raised)
+          : undefined) ?? p
+    );
+    names = { ...names, pairs };
+  }
+  if (names.pairs.length > 0) names = withMade(names, (item) => madeOf(state, item), at);
+  const stated = statedIn(e);
+  if (stated !== undefined) {
+    last_seen = withLast(last_seen, stated, state.catalogue);
+    names = withStated(names, stated, at);
+  }
+  return names === state.names && last_seen === state.last_seen
+    ? state
+    : { ...state, names, last_seen };
+}
+
+/**
+ * The names a state kept without any asked about (the migration to 0.87.0): each pair of its
+ * catalogue raised at `at`, with what its creations tell; none linked.
+ */
+export function namesOf(s: LoreState, at: string): ItemNames {
+  const names = withRaised(initialItemNames(), s.catalogue, Object.keys(s.catalogue), at);
+  return withMade(names, (item) => madeOf(s, item), at);
 }
 
 /**
@@ -2351,7 +2715,13 @@ function reduceCreations(state: LoreState, e: BusEvent): LoreState {
     if (player === '') return state;
     // Its author, as the state keeps them (`keyed`): their id, else their username.
     const author = refOfKey(player);
-    const ref = { id, kind, name, text };
+    // An item called otherwise now: the creation of its earliest name (§6.10).
+    const links = nameLinksOf(state.names);
+    const now =
+      id === undefined && kind !== undefined && ITEM_KINDS.has(kind) && name !== undefined
+        ? findCreation(linked(state).creations, { kind, name: nameNow(links, name) })
+        : undefined;
+    const ref = now === undefined ? { id, kind, name, text } : { id: now };
     const done = amended(state.creations, ref, author, asIso(e.t), reason, made);
     return done === undefined ? state : keep(done.creations);
   }
@@ -2625,6 +2995,8 @@ function discoveredIn(e: BusEvent): { item: string; via: DiscoveryVia }[] {
 /** The reducer's steps, in order: each a part of the state, after an event. */
 const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
   reduceBots,
+  // Before the inventories': what they keep aside is of the names it asks about.
+  reduceCatalogue,
   reduceBans,
   reduceAccumulo,
   reducePlayers,
@@ -2641,7 +3013,6 @@ const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
   // Before the recipes': this craft may teach them its recipe, which `recipeMadeOf` reads.
   reduceDiscoveries,
   reduceRecipes,
-  reduceCatalogue,
   reduceUses,
   reduceMedia,
   reduceHealth,
@@ -2650,6 +3021,8 @@ const STEPS: readonly ((s: LoreState, e: BusEvent) => LoreState)[] = [
   reduceFlowRefused,
   reduceCreatedFacts,
   reduceSaved,
+  // After the catalogue and the creations: it reads what the event made of both.
+  reduceNames,
 ];
 
 const flowRefusedSchema = z.looseObject({
@@ -3059,8 +3432,8 @@ function reduceHealth(state: LoreState, e: BusEvent): LoreState {
  * names (`withoutBotsNamed`).
  */
 export function reduce(state: LoreState, event: BusEvent): LoreState {
-  const [linked, e] = keyed(state, event);
-  const stepped = STEPS.reduce((s, step) => step(s, e), linked);
+  const [known, e] = keyed(state, event);
+  const stepped = STEPS.reduce((s, step) => step(s, e), withNamesFreed(known, e));
   return withoutBotsNamed(withGains(stepped, e), e);
 }
 
@@ -3412,6 +3785,44 @@ function withItem(
   return next;
 }
 
+/**
+ * The inventory with `qty` of `item` less, at `at`: none below none, and exact while it was and so
+ * many were held. Those lost beyond what it had under that name are kept aside, if the name may be
+ * another's too (§6.10): they came out of what that one had.
+ */
+function without(
+  names: ItemNames,
+  inv: Inventory,
+  item: string,
+  qty: number,
+  at: string
+): Inventory {
+  const h = own(inv.items, item);
+  const short = Math.max(0, qty - (h?.qty ?? 0));
+  const next =
+    h === undefined
+      ? inv
+      : {
+          ...inv,
+          items: withItem(inv.items, item, {
+            ...h,
+            qty: Math.max(0, h.qty - qty),
+            exact: h.exact && h.qty >= qty,
+            date: at,
+          }),
+        };
+  if (short === 0 || !isPaired(names, item)) return next;
+  const was = ownOf(next.aside ?? {}, item);
+  const owed = (was?.owed ?? 0) + short;
+  return { ...next, aside: withKey(next.aside ?? {}, item, { told: was?.told ?? null, owed }) };
+}
+
+/** The inventory once the bot said, at `at`, how many of `item` are held (§6.10). */
+const toldOf = (names: ItemNames, inv: Inventory, item: string, at: string): Inventory =>
+  isPaired(names, item)
+    ? { ...inv, aside: withKey(inv.aside ?? {}, item, { told: at, owed: 0 }) }
+    : inv;
+
 /** A player's inventory: the owner's, the state's own; another's, theirs, if the state knows them. */
 function inventoryOf(s: LoreState, whose: Whose): Inventory | undefined {
   return whose.owner ? s.inventory : playerOf(s, whose.player)?.inventory;
@@ -3592,21 +4003,11 @@ function reducePlaces(state: LoreState, e: BusEvent): LoreState {
   const consumed = d.consumed ?? [];
   if (consumed.length === 0) return s;
   const whose: Whose = d.owner ? { owner: true } : { owner: false, player: d.player };
-  const inv = inventoryOf(s, whose);
+  let inv = inventoryOf(s, whose);
   if (inv === undefined) return s;
-  let items = inv.items;
-  for (const c of consumed) {
-    const h = own(items, c.item);
-    // One taken; an item the state held none of leaves its count at none, and not exact.
-    if (h === undefined) continue;
-    items = withItem(items, c.item, {
-      ...h,
-      qty: Math.max(0, h.qty - 1),
-      exact: h.exact && h.qty > 0,
-      date: at,
-    });
-  }
-  return withInventory(s, whose, { ...inv, items, held: heldOf(items) }, at);
+  // One taken of each; an item the state held none of leaves its count at none, and not exact.
+  for (const c of consumed) inv = without(s.names, inv, c.item, 1, at);
+  return withInventory(s, whose, { ...inv, held: heldOf(inv.items) }, at);
 }
 
 /** What a gift event says (the parser's `loregame.gift`). */
@@ -3665,17 +4066,7 @@ function reduceGift(state: LoreState, e: BusEvent): LoreState {
   const item = d.item;
   const n = d.qty;
   if (giver !== undefined) {
-    const inv = inventoryOf(s, giver);
-    const h = inv === undefined ? undefined : own(inv.items, item);
-    if (inv !== undefined && h !== undefined) {
-      const items = withItem(inv.items, item, {
-        ...h,
-        qty: Math.max(0, h.qty - n),
-        exact: h.exact && h.qty >= n,
-        date: at,
-      });
-      s = withInventory(s, giver, { ...inv, items, held: heldOf(items) }, at);
-    }
+    s = used(s, giver, item, at, n);
   }
   const inv = inventoryOf(s, receiver);
   if (inv === undefined) return s;
@@ -3984,7 +4375,8 @@ function reduceNeutral(state: LoreState, e: BusEvent): LoreState {
 
 /** A `/usa` answered with a picture (#33, src/item-pictures.ts): its item's entry, to fetch. */
 function reduceUses(state: LoreState, e: BusEvent): LoreState {
-  const item_pictures = withUse(state.item_pictures, e, state.catalogue);
+  const links = nameLinksOf(state.names);
+  const item_pictures = withUse(state.item_pictures, e, state.catalogue, (n) => nameNow(links, n));
   return item_pictures === state.item_pictures ? state : { ...state, item_pictures };
 }
 
@@ -4220,8 +4612,11 @@ function reduceListing(state: LoreState, e: BusEvent): LoreState {
       tags: i.tags,
       level: i.level,
     });
-  let items = inv.items;
-  for (const [name, h] of Object.entries(page)) items = withItem(items, name, h);
+  let { items, aside } = inv;
+  for (const [name, h] of Object.entries(page)) {
+    items = withItem(items, name, h);
+    if (isPaired(s.names, name)) aside = withKey(aside ?? {}, name, { told: at, owed: 0 });
+  }
   // The pages of a whole listing, from its first.
   let listing = p.listing;
   const paged = d.filter === null && d.page !== null && d.message !== null;
@@ -4241,12 +4636,18 @@ function reduceListing(state: LoreState, e: BusEvent): LoreState {
   let found: StatDrift[] = [];
   let listed = inv.listed;
   if (whole !== undefined) {
-    found = inventoryDrift(inv, whole, at);
+    // An item renamed since it was last held is no mismatch (§6.10).
+    const links = nameLinksOf(s.names);
+    const said = joinedInventory(links, { held: 0, listed: at, items: whole }).items;
+    found = inventoryDrift(joinedInventory(links, inv), said, at);
     items = whole;
+    // It names every item there is, by the name it has now.
+    aside = undefined;
     listed = at;
     listing = null;
   }
-  const next = withInventory(s, whose, { held: heldOf(items), items, listed }, at);
+  const kept = { held: heldOf(items), items, listed, ...(aside === undefined ? {} : { aside }) };
+  const next = withInventory(s, whose, kept, at);
   const after = playerOf(next, d.player) as Player;
   return {
     ...next,
@@ -4334,8 +4735,12 @@ export function holdersOf(s: LoreState, item: string): Holder[] {
 
 /** A player's inventory, the owner's unless named; null for a player the state does not know. */
 export function inventoryOfPlayer(s: LoreState, player?: string): Inventory | null {
-  if (player === undefined || isOwner(s, player)) return s.inventory;
-  return playerOf(s, player)?.inventory ?? null;
+  const inv =
+    player === undefined || isOwner(s, player) ? s.inventory : playerOf(s, player)?.inventory;
+  if (inv?.aside === undefined) return inv ?? null;
+  // What is kept aside is the joining's, no answer.
+  const { aside: _, ...held } = inv;
+  return held;
 }
 
 const shopListingSchema = z.looseObject({
@@ -4395,15 +4800,9 @@ function whoseOf(e: BusEvent): Whose | undefined {
 /** `qty` of `item` less in `whose`'s inventory, at `at`, if they hold it: exact while it was, so many held. */
 function used(s: LoreState, whose: Whose, item: string, at: string, qty = 1): LoreState {
   const inv = inventoryOf(s, whose);
-  const h = inv === undefined ? undefined : own(inv.items, item);
-  if (inv === undefined || h === undefined) return s;
-  const items = withItem(inv.items, item, {
-    ...h,
-    qty: Math.max(0, h.qty - qty),
-    exact: h.exact && h.qty >= qty,
-    date: at,
-  });
-  return withInventory(s, whose, { ...inv, items, held: heldOf(items) }, at);
+  const next = inv === undefined ? undefined : without(s.names, inv, item, qty, at);
+  if (next === undefined || next === inv) return s;
+  return withInventory(s, whose, { ...next, held: heldOf(next.items) }, at);
 }
 
 /**
@@ -4508,14 +4907,19 @@ export function recipeMadeOf(
   made: { item: string },
   story: string | null = null
 ): string | undefined {
+  // By the names the items have now: a recipe's may have been told by older ones.
+  const links = nameLinksOf(s.names);
   const key = (items: readonly { item: string }[]) =>
-    JSON.stringify(items.map((i) => i.item).sort());
+    JSON.stringify(items.map((i) => nameNow(links, i.item)).sort());
   const takes = key(used);
   const created = recipesCreated(s.creations);
   const fits = [...new Set([...Object.keys(s.recipes), ...created.keys()])].filter((name) => {
     const r = ownOf(s.recipes, name);
     const takesThem = r !== undefined && r.ingredients.length > 0 && key(r.ingredients) === takes;
-    return takesThem || (r?.made ?? created.get(name)?.gives)?.item === made.item;
+    const gives = (r?.made ?? created.get(name)?.gives)?.item;
+    return (
+      takesThem || (gives !== undefined && nameNow(links, gives) === nameNow(links, made.item))
+    );
   });
   return fits.length === 1 ? (fits[0] as string) : recipeByStory(s, story);
 }
@@ -4647,9 +5051,12 @@ function reduceRecipes(state: LoreState, e: BusEvent): LoreState {
         as_of: at,
       });
     });
-    const inv = inventoryOf(s, whose);
-    if (inv === undefined) return s;
+    const was = inventoryOf(s, whose);
+    if (was === undefined) return s;
+    let inv = was;
     let items = inv.items;
+    // It says how many of each are held: of those lacking, none.
+    for (const i of [...d.data.held, ...d.data.lacking]) inv = toldOf(s.names, inv, i.item, at);
     for (const h of d.data.held) {
       const before = own(items, h.item);
       items = withItem(items, h.item, {
@@ -4671,7 +5078,7 @@ function reduceRecipes(state: LoreState, e: BusEvent): LoreState {
       if (before !== undefined && (before.qty !== 0 || !before.exact))
         items = withItem(items, l.item, { ...before, qty: 0, exact: true, date: at });
     }
-    return items === inv.items
+    return items === was.items && inv === was
       ? s
       : withInventory(s, whose, { ...inv, items, held: heldOf(items) }, at);
   }
@@ -4942,8 +5349,16 @@ export function shopOf(s: LoreState, now: number, player?: string): ShopNow {
   };
 }
 
-/** What a state tells of a change in its bans, as `loregame-state` announces it. */
-export function announce(before: LoreState, after: LoreState, e: BusEvent): Announcement[] {
+/**
+ * What a change of the state tells, as `loregame-state` announces it: read with the links between
+ * item names applied (§6.10), so that a new name of an item known is news of nothing; and an answer
+ * on two names is news of that answer alone.
+ */
+export function announce(was: LoreState, now: LoreState, e: BusEvent): Announcement[] {
+  const names = announceNames(was, now, e);
+  if (e.type === NAMES_EVENT) return names;
+  const before = linked(was);
+  const after = linked(now);
   const owner = (key: string): boolean => key === ownerKey(after);
   /** Who a ban's key is, by reference (game-bots 0.67.0); none for the owner not known. */
   const who = (key: string) => ({ player: key === '' ? null : refOfKey(key) });
@@ -4989,11 +5404,99 @@ export function announce(before: LoreState, after: LoreState, e: BusEvent): Anno
     ...announceAccumulo(before.accumulo, after.accumulo, e),
     ...announceStats(before, after, e),
     ...announceMarket(before, after, e),
-    ...announceShop(before, after),
+    ...announceShop(before, after, e),
     ...announceCatalogued(before, after),
     ...announceCreations(before, after, e),
     ...announceDiscoveries(before, after),
+    ...names,
   ];
+}
+
+/** A pair of item names as its reader sees it: with when each was first and last seen. */
+function pairView(s: LoreState, p: ItemPair): ItemPairView {
+  const { since, ...pair } = p;
+  // A name kept from before the state recorded when it was last named: when the game first did.
+  const last = (name: string): string | null =>
+    ownOf(s.last_seen, name) ?? ownOf(s.catalogue, name)?.seen ?? null;
+  return {
+    ...pair,
+    seen: {
+      old: { first: since.old, last: last(p.old) },
+      new: { first: since.new, last: last(p.new) },
+    },
+  };
+}
+
+/** What `itemNamesOf` filters by: each optional. */
+export interface ItemNamesFilter {
+  status?: ItemPair['status'] | undefined;
+  name?: string | undefined;
+}
+
+/** The pairs of item names that look alike (§6.10), in the order raised: of a status, of a name. */
+export function itemNamesOf(s: LoreState, filter: ItemNamesFilter = {}): ItemPairView[] {
+  return s.names.pairs
+    .filter(
+      (p) =>
+        (filter.status === undefined || p.status === filter.status) &&
+        (filter.name === undefined || p.old === filter.name || p.new === filter.name)
+    )
+    .map((p) => pairView(s, p));
+}
+
+/**
+ * Why the owner's answer `a` on two item names is not taken (§6.10); none if it is: a name the
+ * catalogue does not list, the older given as the newer, or what `answerRefused` tells.
+ */
+export function namesRefused(s: LoreState, a: NamesAnswered): string | undefined {
+  const refused = answerRefused(s.names, a);
+  if (refused !== undefined) return refused;
+  const unknown = [a.old, a.new].find((name) => !Object.hasOwn(s.catalogue, name));
+  if (unknown !== undefined) return `“${unknown}” is no catalogued item’s name`;
+  const pair = pairOf(s.names, a.old, a.new);
+  const first = (name: string): number => Date.parse(ownOf(s.catalogue, name)?.first ?? '');
+  const reversed = pair === undefined ? first(a.old) > first(a.new) : pair.old !== a.old;
+  return reversed ? `“${a.new}” is the older name: it was first seen before “${a.old}”` : undefined;
+}
+
+/**
+ * What a creation forwarded to another bot, of `item` made at `at` (ISO), would tell the state: the
+ * item (`item`: the catalogue does not list it, or its name was an older item's, §6.10), when it was
+ * made alone (`made`), or nothing (`known`).
+ */
+export function forwardedTells(s: LoreState, item: string, at: string): 'item' | 'made' | 'known' {
+  if (!Object.hasOwn(s.catalogue, item) || brokenBy(s.names, item, at) !== undefined) return 'item';
+  return isMadeKnown(s, item, at) ? 'known' : 'made';
+}
+
+/** The pairs of item names raised, told apart by the game's words, or answered by the owner. */
+function announceNames(before: LoreState, after: LoreState, e: BusEvent): Announcement[] {
+  if (before.names.pairs === after.names.pairs) return [];
+  return after.names.pairs.flatMap((p): Announcement[] => {
+    if (before.names.pairs.includes(p) || p.joined !== null) return [];
+    const was = before.names.pairs.find(
+      (q) => q.joined === null && q.old === p.old && q.new === p.new
+    );
+    if (e.type === NAMES_EVENT)
+      return [
+        {
+          type: 'itemNamesAnswered',
+          payload: { ...pairView(after, p), before: was?.status ?? null },
+        },
+      ];
+    if (was?.status === p.status) return [];
+    if (p.status === 'open') return [{ type: 'itemNamesRaised', payload: pairView(after, p) }];
+    return p.by === 'evidence' ? [{ type: 'itemNamesSettled', payload: pairView(after, p) }] : [];
+  });
+}
+
+/** The older names an item of the current name `name` may be known by, by the pairs open. */
+function mayBe(s: LoreState, name: string): string[] {
+  const links = nameLinksOf(s.names);
+  const older = s.names.pairs.flatMap((p) =>
+    p.status === 'open' && nameNow(links, p.new) === name ? [nameNow(links, p.old)] : []
+  );
+  return [...new Set(older)].filter((n) => n !== name);
 }
 
 /**
@@ -5027,7 +5530,8 @@ export function discoveryOf(
 
 /**
  * Each discovery new (`discovery`), from live news alone: an item's first ownership in a group,
- * after one in a private chat, is no new discovery.
+ * after one in a private chat, is no new discovery. One of a name that may be another item's,
+ * renamed, says which (`maybe`).
  */
 function announceDiscoveries(before: LoreState, after: LoreState): Announcement[] {
   if (before.discoveries === after.discoveries) return [];
@@ -5040,7 +5544,9 @@ function announceDiscoveries(before: LoreState, after: LoreState): Announcement[
   return (['item', 'recipe'] as const).flatMap((kind) =>
     fresh(kind).flatMap((name) => {
       const v = views.find((d) => d.kind === kind && d.name === name);
-      return v === undefined ? [] : [{ type: 'discovery', payload: { ...v } }];
+      if (v === undefined) return [];
+      const maybe = kind === 'item' ? mayBe(after, name) : [];
+      return [{ type: 'discovery', payload: { ...v, ...(maybe.length === 0 ? {} : { maybe }) } }];
     })
   );
 }
@@ -5074,13 +5580,15 @@ export interface CreationsFilter {
 export function creationsOf(s: LoreState, filter: CreationsFilter = {}): CreationView[] {
   const who = filter.player === undefined ? undefined : (keyOfQuery(s, filter.player) ?? '');
   const from = filter.since === undefined ? undefined : Date.parse(filter.since);
+  // An item's name may be one it had (§6.10); anything else's is its own.
+  const now = filter.name === undefined ? undefined : nameNow(nameLinksOf(s.names), filter.name);
   return ordered(s.creations)
     .map(([id, c]) => creationView(s, id, c))
     .filter(
       (c) =>
         (who === undefined || c.author.player?.id === who || isUsername(c.author.player, who)) &&
         (filter.kind === undefined || c.kind === filter.kind) &&
-        (filter.name === undefined || c.name === filter.name) &&
+        (filter.name === undefined || c.name === (ITEM_KINDS.has(c.kind) ? now : filter.name)) &&
         (filter.text === undefined || c.text === filter.text) &&
         (from === undefined || Date.parse(c.at) >= from)
     );
@@ -5171,8 +5679,10 @@ function announceCatalogued(before: LoreState, after: LoreState): Announcement[]
  * The shop's items changed (a new day, or the same day's list told otherwise): its day, its sagra,
  * its items, and those never seen on sale before (`new`).
  */
-function announceShop(before: LoreState, after: LoreState): Announcement[] {
-  if (before.shop.items === after.shop.items && before.shop.day === after.shop.day) return [];
+function announceShop(before: LoreState, after: LoreState, e: BusEvent): Announcement[] {
+  if (e.type !== SHOP_EVENT) return [];
+  if (sameItems(before.shop.items, after.shop.items) && before.shop.day === after.shop.day)
+    return [];
   return [
     {
       type: 'shopChanged',
