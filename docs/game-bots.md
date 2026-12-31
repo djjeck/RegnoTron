@@ -832,8 +832,8 @@ waited for input (`src/flows.ts`), from any chat, `{ chat, message, media, kind,
 for anything else); `kind` what it is (`text`, one of the pictures', `audio` for a voice note too,
 `script` for a `.ts` file, `other`); `text` a text's words, only where the confirmation says the bot
 took a message (`il messaggio`), up to 4,096 characters, Telegram's own limit; `file` its file's
-name, media type and size, never read. None if not heard. **`loregame.used`** carries each box
-opened: `player`, `owner`, `item` and `found` (each `item`, `rarity`, `tags`, `level`).
+name, media type and size, its bytes not kept. None if not heard. **`loregame.used`** carries each
+box opened: `player`, `owner`, `item` and `found` (each `item`, `rarity`, `tags`, `level`).
 
 **A `/usa` answered with a picture**: an item made usable that holds a picture answers the player's
 `/usa[@LoreGameBot] <text>` with a photo and no caption, in reply to the command, in the group as in

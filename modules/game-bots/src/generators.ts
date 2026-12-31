@@ -301,9 +301,8 @@ const TEXT_WHAT = 'il messaggio';
 
 /**
  * What an item made usable holds (#33): its player's message the bot took as its content, the
- * latest they sent while its flow waited for input (src/flows.ts), and what it carries. Its text is
- * kept, when the bot says it took a text; a file is named, never read: a script's code is its
- * player's, who may have sent it in private.
+ * latest they sent while its flow waited for input (src/flows.ts), and what it carries: a text's
+ * words, when the bot says it took a text; a file's name, media type and size, its bytes not kept.
  */
 export interface UtilityContent {
   chat: string;
@@ -346,7 +345,9 @@ export const contentSchema = z.object({
     })
     .nullable()
     .optional()
-    .describe('The file it carries, named, never read; none without one'),
+    .describe(
+      'The file it carries: its name, media type and size, its bytes not kept; none without one'
+    ),
 });
 
 /** A player's message as the content of an item made usable, `id` its message's. */
