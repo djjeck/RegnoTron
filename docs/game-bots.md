@@ -1077,13 +1077,15 @@ account reads, by time:
   the `query` many items match and those listed, `items`, each `item` and `rarity`), `command`,
   whether it answers the `/genera…` itself, and `cost`, the coins their confirmation said it costs.
   One several flows could be refused by names no `player`, and each it could be of in `among`. **An
-  answer in a flow in no format known** is published too, its `step` `unread`: one replying to a
-  player's `/genera…`, or to their input while their flow is open, theirs; one replying to nothing,
-  of a format the parser reads nowhere (`isKnownFormat`, `src/formats.ts`), while a flow confirmed
-  in that chat may be refused or the player of an open one has just written there (in private, the
-  owner's), of no `player`, each it could be of in `among`: nothing says that it is a refusal, only
-  that it may be. The parser keeps the flows across a restart (its store's `flows`), as it keeps the
-  bans; `loregame-state` keeps them and holds the owner's commands while theirs is open (§6).
+  answer in a flow in no format known** is published too, its `step` `unread`, and, its player
+  known, its text without what they typed since their command nor anything in quotes, a story's cut
+  where the bot recites it (`shown`): one replying to a player's `/genera…`, or to their input while
+  their flow is open, theirs; one replying to nothing, of a format the parser reads nowhere
+  (`isKnownFormat`, `src/formats.ts`), while a flow confirmed in that chat may be refused or the
+  player of an open one has just written there (in private, the owner's), of no `player`, each it
+  could be of in `among`: nothing says that it is a refusal, only that it may be. The parser keeps
+  the flows across a restart (its store's `flows`), as it keeps the bans; `loregame-state` keeps
+  them and holds the owner's commands while theirs is open (§6).
 
 Over the exports (`npm run lore-check`, every season, measured on 4 Dec 2026), the **Flows** check
 reads every message of the bot's in a `/genera…` conversation: 1,207 `/genera…` commands, 4,594
@@ -1936,6 +1938,21 @@ who made it.
   nothing is counted again nor announced. No migration: the node looks at each start, reads the log
   only if it holds such a creation it has not looked for, and keeps the ids of those not found
   (`authors-sought`).
+- **A creation at risk is told the owner** (`ctx.notify`, `src/at-risk.ts`), from live news alone:
+  never from history, a catch-up, a rebuild or a backfill. What was told is kept in the node's store
+  (`risks`), so that a restart repeats none.
+  - **A creation kept with no known author**, once: what was made (its kind and name; a story has
+    none), where, when and its id, and that its author can be set with `amendCreation`, or claimed
+    by its creator. The parser has waited its 2 seconds by then (§5.13).
+  - **An answer in a player's flow that no template reads** (`unread`, §5.13), once for each
+    wording: names before a code, codes, numbers, players and emoji are left out of the comparison,
+    and two texts that share most of their words (60%) are one wording. At most 3 are told in a day;
+    the others are counted in the next notice, and told if they come again. It names the flow and
+    quotes the answer, at most 200 characters, without its player's words (the event's `shown`). The
+    bot's known answers, refusals and retries included, are none, nor is one replying to nothing,
+    which may be no answer in a flow.
+  - **One notice for both:** an answer not read waits for its flow's outcome in that chat, 15
+    minutes at most, a restart included; one with no author tells of both.
 - **Corrected as the messages tell it:** a creation kept with another's outcome, or another content,
   is put right by a seed's `corrections` (tools/creations-seed/README.md), each the id it is kept by
   (`was`), its kind and name, its outcome's `chat`, `message` and `at`, and its `content`. They are

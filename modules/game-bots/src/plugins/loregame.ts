@@ -1217,6 +1217,12 @@ const flowRefusedEvent = z
         'It ends the flow (refusal), keeps it open (retry), or is an answer in the flow in no format known (unread)'
       ),
     text: z.string().describe("The bot's message, whole"),
+    shown: z
+      .string()
+      .optional()
+      .describe(
+        "One no template reads, of a player known: its text without what they typed, a story's cut where the bot recites it"
+      ),
     among: z
       .array(z.object({ player: playerRefSchema.nullable(), owner: z.boolean() }))
       .optional()

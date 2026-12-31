@@ -157,6 +157,8 @@ export interface FlowRefused extends Refusal {
   command: boolean;
   /** The coins their confirmation said it costs; none if it comes after no confirmation. */
   cost: number | null;
+  /** One no template reads at all: its text without what its player typed (`shownOf`). */
+  shown?: string;
 }
 
 /** How a message of the bot's was given to its player. */
@@ -250,6 +252,24 @@ const fits = (s: GeneratorStep, f: Flow): boolean =>
 /** Whether `f` awaits its outcome: confirmed, or its last answer in its command's reply not read. */
 const awaits = (f: Flow): boolean =>
   f.step === 'confirmation' || (f.step !== 'ended' && f.unread?.reply === true);
+
+/**
+ * The bot's `text` in a flow without its player's own words: what they `typed` since their command,
+ * and anything in quotes. A story's, or one whose player's words were not heard, stops at its first
+ * colon, after which the bot recites.
+ */
+export function shownOf(text: string, typed: readonly string[], flow: FlowKind | null): string {
+  let shown = text.normalize('NFC');
+  const words = typed.map((t) => t.normalize('NFC').trim()).filter((t) => t.length > 2);
+  for (const w of words.sort((a, b) => b.length - a.length)) {
+    const literal = w.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&').replace(/\s+/gu, '\\s+');
+    shown = shown.replace(new RegExp(`(?<![\\p{L}\\p{N}])${literal}(?![\\p{L}\\p{N}])`, 'gu'), '…');
+  }
+  shown = shown.replace(/"[\s\S]*"|“[\s\S]*”|«[\s\S]*»/gu, '“…”');
+  const colon = shown.indexOf(':');
+  const recites = colon >= 0 && (flow === 'story' || words.length === 0);
+  return recites ? `${shown.slice(0, colon + 1)} …` : shown;
+}
 
 /** What an outcome's text says was made, a recipe too. */
 function madeOf(text: string): { kind: FlowKind; name: string | null } | undefined {
@@ -556,24 +576,32 @@ export class FlowWatch {
         }
         if (target === undefined || f?.open !== true) return heard;
         // The bot's words to their input, in no format known.
-        const marked = isKnownFormat(m) ? {} : this.unreadIn(target.key, f, m);
+        const known = isKnownFormat(m);
+        const told = refused(m.text, { step: 'unread' }, false, f).refused;
+        const shown = shownOf(m.text, this.typedIn(target.key, f, m), f.flow);
+        const marked = known ? {} : this.unreadIn(target.key, f, m);
         const of = { player: name(target.key, target.player), owner: target.owner, flow: f.flow };
         return {
           ...heard,
           ...marked,
           of: { ...of, how: 'reply' },
-          ...refused(m.text, { step: 'unread' }, false, f),
+          ...(told === undefined ? {} : { refused: known ? told : { ...told, shown } }),
         };
       }
       const who = { player: name(target.key, target.player), owner: target.owner };
       const unread =
         target.kind === undefined ? {} : refused(m.text, { step: 'unread' }, true, undefined);
       if (target.kind !== undefined) heard.of = { ...who, flow: target.kind, how: 'reply' };
-      const after =
-        target.kind === undefined || isKnownFormat(m)
-          ? this.close(target.key, m.time, self)
-          : this.unreadTo(target, m, self);
-      return { ...heard, ...unread, answered: who, ...after };
+      if (target.kind === undefined || isKnownFormat(m))
+        return { ...heard, ...unread, answered: who, ...this.close(target.key, m.time, self) };
+      const from = { command: `${target.chat}\n${target.id}`, since: target.t };
+      const shown = shownOf(m.text, this.typedIn(target.key, from, m), target.kind);
+      return {
+        ...heard,
+        ...(unread.refused === undefined ? {} : { refused: { ...unread.refused, shown } }),
+        answered: who,
+        ...this.unreadTo(target, m, self),
+      };
     }
     if (m.text.normalize('NFC').trim() === FLOOD_GUARD) {
       // It never read the command: no flow starts, none ends.
@@ -626,6 +654,17 @@ export class FlowWatch {
     if (f?.message === undefined || m.id === undefined) return false;
     const last = { chat: f.where, id: f.message, t: f.at };
     return compare({ chat: m.chat, t: m.time, id: m.id }, last) < 0;
+  }
+
+  /** What the player `key` sent in their flow `f`, since its command and before `m`, in order. */
+  private typedIn(key: string, f: Pick<Flow, 'command' | 'since'>, m: Heard | Placed): string[] {
+    const command = f.command === null ? undefined : this.said.get(f.command);
+    const at = { chat: m.chat, id: m.id, t: 'time' in m ? m.time : m.t };
+    return this.players()
+      .filter((s) => s.key === key && compare(s, at) < 0)
+      .filter((s) => (command === undefined ? s.t >= f.since : compare(s, command) > 0))
+      .sort(compare)
+      .map((s) => s.content?.text ?? '');
   }
 
   /** `m`, an answer in no format known in the open flow `f`: kept with it, the flow as it was. */
@@ -700,12 +739,7 @@ export class FlowWatch {
         if (compare({ chat: f.where, id: f.message, t: f.at }, m) > 0) return [];
       }
       if (m.t - (f.unread?.t ?? f.at) > GENERATION_WAIT_MS) return [];
-      const command = f.command === null ? undefined : this.said.get(f.command);
-      const sent = this.players()
-        .filter((s) => s.key === key && compare(s, m) < 0)
-        .filter((s) => (command === undefined ? s.t >= f.since : compare(s, command) > 0))
-        .sort(compare)
-        .map((s) => s.content?.text ?? '');
+      const sent = this.typedIn(key, f, m);
       if (sent.some((s) => CANCEL.test(s.trim()))) return [];
       const confirmed = f.step === 'confirmation' ? { confirmed: f.name } : {};
       const busy = sent.length > 0 || f.step === 'picker' || f.step === 'progress';

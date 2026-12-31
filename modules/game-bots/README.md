@@ -11,8 +11,9 @@ The turns of the group's game bots, read on the turn plugins of `@megabottron199
 - `src/order.ts`: which of two messages came first, by their ids; `src/utility-content.ts`: what an
   item made usable holds, told from the messages of its flow;
 - `src/refusals.ts`: why the bot refuses a step of a flow, with its amounts; `src/claims.ts`: whose
-  an outcome is when its confirmation was not read; `src/backfill.ts`: what the event log tells of
-  the creations that the state lacks;
+  an outcome is when its confirmation was not read; `src/at-risk.ts`: what the owner is told of a
+  creation at risk; `src/backfill.ts`: what the event log tells of the creations that the state
+  lacks;
 - `src/media.ts`: the pictures the state keeps: an entry's schema, its id (`sha256:<hex>`) and file,
   and which event shows which place;
 - `src/bans.ts`: @LoreGameBot's bans, as the parser watches them (`BanWatch`);
@@ -244,7 +245,9 @@ Each refusal in a flow is `loregame.flowRefused`, with the bot's words whole, wh
 (`src/refusals.ts`), after the confirmation too; one several players' could be of names each
 (`among`), and an answer in a flow in words never seen is one too (`step` `unread`): its player's
 creation stays theirs where the name they typed, the button pressed or the lack of any other tells
-it (docs/game-bots.md §5.13), and is of no one where two could be its author. The group's edge must
+it (docs/game-bots.md §5.13), and is of no one where two could be its author. The owner is told,
+through the graph's `owner-notice`, of each creation kept with no author and of each new wording not
+read in a player's flow, 3 of those a day at most (docs/game-bots.md §6.4). The group's edge must
 deliver every sender, as for the bans. A command the owner sends while their flow waits for input
 (open at a prompt, a picker or a retry) is the flow's input, not a turn: no `loregame.sent` is
 published for it, and no watch waits for its answer; a player's send then is treated the same, with

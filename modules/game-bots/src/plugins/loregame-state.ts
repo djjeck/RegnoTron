@@ -77,6 +77,9 @@
  *   whose state holds one not looked for before, or a recipe without what it gives, the log's unread
  *   answers are read once for the confirmation that names it. No migration: the store keeps the ids
  *   looked for in vain (`authors-sought`).
+ * - **A creation at risk** (docs/game-bots.md §6.4, src/at-risk.ts): the owner is told
+ *   (`ctx.notify`) of each creation kept with no author, and of each new wording of the bot's in a
+ *   player's flow that no template reads, live alone; what was told is kept (`risks`).
  * - **The pictures** (docs/game-bots.md §6.2, src/media.ts): each place's `media`, newest last,
  *   fetched once, at its first sight heard live (its creation card, else an arrival or a `/v`),
  *   through `photo`, an optional input bound to the account's `telegram-user` node (members
@@ -221,6 +224,7 @@ import {
 import { isPrivate } from '@megabottron1999/turns/turn-parser.ts';
 import { z } from 'zod';
 import { ACCUMULO } from '#src/accumulo.ts';
+import { type NotRead, type RisksKept, RiskWatch } from '#src/at-risk.ts';
 import { createdFactsIn, lackingIn, recoveredIn } from '#src/backfill.ts';
 import {
   type Bestiary,
@@ -2085,6 +2089,8 @@ export const BESTIARY_BACKFILL = 'bestiary-backfill';
  * for what the creations in it tell that the state lacks (src/backfill.ts), then removes it.
  */
 export const CREATIONS_BACKFILL = 'creations-backfill';
+/** What the owner was told of the creations at risk (src/at-risk.ts), and what waits to be. */
+export const RISKS = 'risks';
 /**
  * The creations without an author, or the recipes without what they give, looked for in the event log
  * and not found (`<chat>/<message>`), by the templates of `TEMPLATES`: not looked for again.
@@ -2395,6 +2401,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
           handler(e, at);
           if (!live) return;
           tellNames();
+          atRisk(e);
           sight(e);
           // A reset seen live, not played back, that left the state stale: stopped (#28).
           if (e.type === RESET_EVENT && e['playback'] !== true) staleStop();
@@ -2511,6 +2518,47 @@ async function create(ctx: PluginContext): Promise<Instance> {
     ctx.store.write(NAMES_TOLD, [...before, ...fresh.map(keyOfPair)]);
     ctx.log.info(`${fresh.length} pair(s) of item names that look alike: the owner is asked`);
     ctx.notify(raisedText(fresh));
+  };
+  /** The creations at risk (docs/game-bots.md §6.4): what the owner is told of them. */
+  const risks = new RiskWatch(ctx.store.read<Partial<RisksKept>>(RISKS));
+  let riskDue: TimerHandle | undefined;
+  /** Sends `notices`, what was told kept first, and waits for the next answer due. */
+  const tellRisks = (notices: readonly string[]): void => {
+    ctx.store.write(RISKS, risks.kept());
+    for (const text of notices) told(text);
+    ctx.clock.clearTimeout(riskDue);
+    const due = risks.due();
+    riskDue =
+      due === undefined
+        ? undefined
+        : ctx.clock.setTimeout(
+            () => tellRisks(risks.tick(ctx.clock.now())),
+            Math.max(0, due - ctx.clock.now())
+          );
+  };
+  /**
+   * A live event that tells of a creation at risk: an answer in a player's flow no template reads,
+   * or an outcome, its creation kept with no author or not. History is neither.
+   */
+  const atRisk = (e: BusEvent): void => {
+    if (e['playback'] === true) return;
+    if (e.type === FLOW_REFUSED_EVENT && typeof e['shown'] === 'string') {
+      const { chat, flow, shown } = e as unknown as NotRead;
+      if (risks.notRead({ chat, flow, shown, t: e.t })) tellRisks([]);
+      return;
+    }
+    if (e.type !== GENERATED_EVENT) return;
+    const { chat, kind, answer, name } = e as unknown as Pick<
+      Creation,
+      'kind' | 'name' | 'text'
+    > & { chat: string; answer: string | null };
+    const id = `${chat}/${answer ?? ''}`;
+    const kept = creationKept(id);
+    const lost =
+      e['owner'] !== true && kept?.author.player === null ? { id, kind, name } : undefined;
+    const waited = risks.due() !== undefined;
+    const notices = risks.outcome({ chat, kind, t: e.t }, lost, ctx.clock.now());
+    if (waited || notices.length > 0) tellRisks(notices);
   };
   const places = (): LoreState['places'] =>
     (reads['get']?.({ path: 'places' }) ?? {}) as LoreState['places'];
@@ -3590,6 +3638,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
       backfillNames();
       tellNames();
       askAgain();
+      if (risks.due() !== undefined) tellRisks(risks.tick(ctx.clock.now()));
       // No history to take, and the state holds the season before a reset: stopped again.
       if (history === undefined) staleStop();
     },
@@ -3597,6 +3646,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
       live = false;
       for (const timer of retries.values()) ctx.clock.clearTimeout(timer);
       retries.clear();
+      ctx.clock.clearTimeout(riskDue);
       await queue;
       await inner.stop?.();
     },

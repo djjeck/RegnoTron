@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HOLD_MS } from '#src/answer-watch.ts';
+import { RISK_WAIT_MS } from '#src/at-risk.ts';
 import { bootState, GROUP, MIN, T0 } from '#test/state-run.ts';
 
 let dir: string;
@@ -442,5 +443,113 @@ describe('the creations kept without an author', () => {
       author: { player: { username: 'dave' }, via: 'amended' },
     });
     await back.core.stop();
+  });
+});
+
+describe('a creation at risk', () => {
+  /** What the owner was told of one. */
+  const notices = (run: Run): string[] =>
+    run
+      .of('core.notice')
+      .filter((n) => n['kind'] === 'told' && n['node'] === 'loregame-state')
+      .map((n) => String(n['text']));
+  const wait = async (run: Run): Promise<void> => {
+    run.clock.advance(RISK_WAIT_MS);
+    await run.settle();
+  };
+
+  it('is told once where no author is known, none where one is', async () => {
+    const run = await boot('risk');
+    await item(run, 'bob', 'una pigna', "Stai per generare l'oggetto una pigna. Sei sicuro?");
+    await outcome(run, `${MADE}una pigna [B1]!`);
+    expect(notices(run)).toEqual([]);
+    await outcome(run, `${MADE}un sasso [B1]!`);
+    await outcome(
+      run,
+      'La tua idea si materializza... hai creato la ricetta La torta! Hai consumato 100₭.'
+    );
+    expect(notices(run)).toMatchObject([
+      expect.stringMatching(/the item “un sasso”, made in -1001 at .*amendCreation/u),
+      expect.stringMatching(/the recipe “La torta”/u),
+    ]);
+    await run.core.stop();
+    const back = await boot('risk', T0 + 60 * MIN);
+    expect(notices(back)).toEqual([]);
+    await back.core.stop();
+  });
+
+  it('is told with the answer not read, never its player’s words, in one notice', async () => {
+    const run = await boot('risk-both');
+    const asks = 'Raccontiamo "Piove da tre giorni." a tutti?';
+    await story(run, 'bob', asks);
+    await story(run, 'carol', asks);
+    expect(notices(run)).toEqual([]);
+    await outcome(run, `${MADE}una nuova storia [B1]!`);
+    expect(notices(run)).toHaveLength(1);
+    expect(notices(run)[0]).toContain('No author is known for a story');
+    expect(notices(run)[0]).toContain('Raccontiamo “…” a tutti?');
+    await wait(run);
+    expect(notices(run)).toHaveLength(1);
+    await run.core.stop();
+  });
+
+  it('an answer not read is told once, across a restart, its creation attributed or none', async () => {
+    const run = await boot('risk-unread');
+    await item(run, 'bob', 'la torta', 'Vuoi la torta?');
+    await outcome(run, `${MADE}la torta [B1]!`);
+    expect(generated(run)).toMatchObject([by('bob')]);
+    expect(notices(run)).toEqual([expect.stringContaining('“Vuoi …?”')]);
+    await item(run, 'carol', 'un ramo', 'Oggi non mi va!');
+    await run.core.stop();
+    // Its wait goes on.
+    const back = await boot('risk-unread', T0 + 5 * MIN);
+    await item(back, 'dave', 'un sasso', 'Vuoi un sasso?');
+    expect(notices(back)).toEqual([]);
+    await wait(back);
+    expect(notices(back)).toEqual([expect.stringContaining('“Oggi non mi va!”')]);
+    await item(back, 'erin', 'un ramo', 'Oggi non mi va!');
+    await wait(back);
+    expect(notices(back)).toHaveLength(1);
+    await back.core.stop();
+  });
+
+  it('is told of no history, no ordinary refusal, nor what may be another matter', async () => {
+    const run = await boot('risk-none');
+    const old = (id: string, senderUsername: string, text: string, replyTo?: string) =>
+      run.account.hear({
+        chat: GROUP,
+        id,
+        senderUsername,
+        text,
+        time: T0 - MIN,
+        playback: true,
+        ...(replyTo === undefined ? {} : { replyTo }),
+      });
+    old('1', 'bob', '/generaoggetto');
+    old('2', BOT, QUESTION, '1');
+    old('3', BOT, `${MADE}la torta [B1]!`);
+    old('4', BOT, `${MADE}un sasso [B1]!`);
+    await run.settle();
+    expect(run.read('creations')).toHaveLength(2);
+    for (const refusal of [
+      "L'oggetto esiste già!",
+      'Devi avere almeno 50 ₭!',
+      "Non possiedi l'oggetto!",
+      'Stai calmo maschio...',
+      "La lunghezza del nome dev'essere superiore a 3 caratteri e inferiore a 40! Riprova.",
+      "Manda il nome dell'oggetto!",
+      'Accumulo non ancora sufficiente!\n\nIl tuo accumulo: 3/20',
+    ]) {
+      const asked = await run.group('carol', '/generaoggetto');
+      await run.group(BOT, refusal, { replyTo: asked });
+      await begins(run, 'carol', '/generaoggetto', ASK_ITEM, 'un ramo');
+      await run.group(BOT, refusal);
+    }
+    // Replying to nothing: it may be no answer in a flow.
+    await begins(run, 'dave', '/generastoria', ASK_STORY, 'Piove.');
+    await run.group(BOT, 'Un testo di un oggetto usato');
+    await wait(run);
+    expect(notices(run)).toEqual([]);
+    await run.core.stop();
   });
 });
