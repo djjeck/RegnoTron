@@ -1198,7 +1198,12 @@ of.
 - **None of the items of its player's own faction.**
 - **None of `L2` and above** while its text says `⚠️ Limite massimo di oggetti [L2] raggiunto`; and
   once some are selected, others may be hidden.
-- **Everything else of a rarity it lists any of.**
+- **None of the game's own items of rarity `X`**, though it lists players' items that happen to be
+  `X` (2 in a whole menu of 22 pages): no `un generatore di …`, `uno scatolone da trasloco 📦`,
+  `un biglietto neutralizzante 🎫`, `un sacco di Kiocoins 💰` nor `una pietra kiosofale 🧿`. Whether
+  it lists every item of the other special rarities (`R+`, a letter alone, §6.6) is not measured
+  [?].
+- **Everything else of a ladder's or a craft's rarity it lists any of.**
 - A label longer than about 57 characters is cut, its rarity with it at times.
 
 - **From a selected item's line:** its name, rarity and tags, all told. A line that does not end in
@@ -2439,7 +2444,9 @@ answers. Nothing is linked, merged or marked otherwise, and no name is normalise
   eight latest looks. It is dated by when the menu was `sent`, as every edit is (§6.10), and by when
   its last page was seen (`at`).
 - **It speaks of a rarity** only if it lists an item of it; with a filter, of the filter's alone, if
-  it lists any (a name cut short counts there). `state.menuLooks()` gives the latest at each rarity
+  it lists any (a name cut short counts there). **Never of a special rarity** (`isSpecialRarity`,
+  §6.6): the menu leaves out the game's own `X` items beside players' (§5.14), and whether it does
+  those of the others is not known. `state.menuLooks()` gives the latest at each rarity
   (`coverage`), with how many items it listed.
 - **An item is missing** if it is of such a rarity and the menu lists none of its names (§6.10). It
   is not where anything else may explain it:
@@ -2477,8 +2484,8 @@ answers. Nothing is linked, merged or marked otherwise, and no name is normalise
   - `label`: a later look lists a label that may be its own. Only one still open.
 - **Announced**, live: `loregame-state.menuLookFound` (what a look found new: `items`, `unknown`,
   `pairs`), `missingItemAnswered` (with the status `before`) and `missingItemFound` (with the status
-  it had). **The owner is told** (`ctx.notify`) in one notice per look, and only of what they were
-  not told: never of a look that history completes, whose findings the next live look tells if it
-  finds them still.
+  it had). **The owner is told** (`ctx.notify`) in one short notice per look (how many by rarity,
+  five names at most), and only of what they were not told: never of a look that history completes,
+  whose findings the next live look tells if it finds them still.
 - **An event that says no page is of no look,** and none is worked out from it: nothing is read back
   from the log.

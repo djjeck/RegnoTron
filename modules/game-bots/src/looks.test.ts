@@ -224,6 +224,83 @@ describe('a complete look at the ingredient menu', () => {
     expect(missing(run(all, page(1, [1, 1], ['un vaso []'])))).toEqual(['un sasso']);
   });
 
+  it('never speaks of a special rarity: the menu lists players’ items of it, not the game’s', () => {
+    const own = names(
+      0,
+      'un vaso [B1]',
+      'un sasso [B1]',
+      'un cappello [X]',
+      'un generatore finto [X]',
+      'un uovo [R]'
+    );
+    for (const filter of ['Nessuno', 'Una cosa [B1]']) {
+      const s = run(
+        own,
+        page(1, [1, 1], ['un vaso', 'un cappello [X]', 'un piatto [R]'], { filter })
+      );
+      expect(missing(s)).toEqual(['un sasso']);
+      expect(menuLooksOf(s).coverage).toMatchObject([{ rarity: 'B1', listed: 1 }]);
+      expect(Object.keys(s.looks?.coverage ?? {})).toEqual(['B1']);
+    }
+    const pair = run(
+      names(0, 'la Torta [X]'),
+      names(2, 'la torta [X]'),
+      page(3, [1, 1], ['la torta [X]'])
+    );
+    expect(itemNamesOf(pair)).toMatchObject([{ status: 'open' }]);
+    expect(pair.names.pairs[0]).not.toHaveProperty('look');
+  });
+
+  it('reads none of those a state kept by 0.87.4 holds, but what the owner answered', () => {
+    const s = run(
+      names(
+        0,
+        'un vaso [B1]',
+        'un sasso [B1]',
+        'un finto [X]',
+        'un falso [X]',
+        'un dono [X]',
+        'la Torta [X]'
+      ),
+      names(0.5, 'la torta [X]'),
+      page(1, [1, 1], ['un vaso'])
+    );
+    const question = s.looks?.missing['un sasso'];
+    const look = s.looks?.latest;
+    if (s.looks === undefined || question === undefined || look == null) throw new Error('no look');
+    const at = iso(2);
+    const held: LoreState = {
+      ...s,
+      names: { ...s.names, pairs: s.names.pairs.map((p) => ({ ...p, look })) },
+      looks: {
+        ...s.looks,
+        coverage: { ...s.looks.coverage, X: { look, listed: 2 } },
+        missing: {
+          ...s.looks.missing,
+          'un finto': { ...question, item: 'un finto', rarity: 'X' },
+          'un falso': { ...question, item: 'un falso', rarity: 'X', status: 'removed', at },
+          'un dono': { ...question, item: 'un dono', rarity: 'X', status: 'exists', at },
+        },
+      },
+    };
+    expect(stateSchema.safeParse(held).success).toBe(true);
+    expect(missing(held)).toEqual(['un sasso', 'un falso']);
+    expect(missing(held, 'exists')).toEqual(['un dono']);
+    expect(menuLooksOf(held).coverage.map((c) => c.rarity)).toEqual(['B1']);
+    expect(itemNamesOf(held)[0]).not.toHaveProperty('look');
+    expect(latestFound(held)).toMatchObject({ items: [{ item: 'un sasso' }] });
+    expect(missingRefused(held, { item: 'un finto', answer: 'removed' })).toContain(
+      'no complete look'
+    );
+    // Named again, it is no news; and the owner may undo an answer.
+    expect(told(held, names(3, 'un finto [X]'))).toEqual([]);
+    const undone = answers(3, 'un falso', 'open', held);
+    expect(told(held, undone)).toMatchObject([
+      { payload: { item: 'un falso', before: 'removed' } },
+    ]);
+    expect(missing(from(held, undone), 'open')).toEqual(['un sasso', 'un falso']);
+  });
+
   it('misses no equipment, nor an item only forwarded, which may be some', () => {
     const s = run(
       KNOWN,
@@ -566,44 +643,34 @@ describe('what is told of a complete look', () => {
   it('is one notice: an item of a pair told once, what is new alone', () => {
     const found = latestFound(from(before(), look(5)));
     if (found === null) throw new Error('no look');
-    const text = lookText(found);
-    expect(text).toContain('An item is not in it');
-    expect(text).toContain('“una lampada” [B1], last named 2026-11-06; now “la torta di alice”?');
-    expect(text.split(OLD)).toHaveLength(2);
-    expect(text).toContain('“una lunga sc…”');
+    expect(lookText(found).split('\n')).toEqual([
+      `The ingredient menu was seen whole (${iso(5)}).`,
+      'Not in it, 1 (B1: 1): “una lampada”.',
+      expect.stringContaining('answerMissingItem') as string,
+      `Names that look alike, only the newer in it, 1 (B1: 1): “${OLD}” and “${NEW}”.`,
+      expect.stringContaining('answerItemNames') as string,
+      'Names cut short that no known item explains, 1 (rarity not told: 1): “una lunga sc…”.',
+      expect.stringContaining('Select each') as string,
+    ]);
     const [item] = found.items;
-    if (item === undefined) throw new Error('no item');
-    const many = lookText({
-      look: { ...found.look, rarity: 'B1' },
-      items: Array.from({ length: 23 }, (_, i) => ({
-        ...item,
-        item: `la cosa ${i}`,
-        seen: { ...item.seen, last: null },
-        candidates: [],
-      })),
-      unknown: [{ label: 'un tale', rarity: 'B1', look: found.look }],
-      pairs: [],
-    });
-    expect(many).toContain('whole for [B1]');
-    expect(many).toContain('23 items are not in it');
-    expect(many).toContain('“la cosa 7” [B1], never named by the game\n- and 15 more');
-    expect(many).toContain('“un tale…” [B1]');
-    // Names however long: within a Telegram message.
-    const long = { ...item, item: 'x'.repeat(200) };
-    const [candidate] = item.candidates;
     const [pair] = found.pairs;
-    if (candidate === undefined || pair === undefined) throw new Error('not found');
-    const names = { ...candidate, item: 'y'.repeat(200) };
-    const most = lookText({
-      look: found.look,
-      items: Array.from({ length: 99 }, () => ({ ...long, candidates: [names, names, names] })),
-      unknown: Array.from({ length: 99 }, () => ({
-        label: 'z'.repeat(54),
-        rarity: 'B10',
-        look: found.look,
-      })),
-      pairs: Array.from({ length: 99 }, () => ({ ...pair, old: 'o'.repeat(200), new: long.item })),
+    if (item === undefined || pair === undefined) throw new Error('not found');
+    const of = (n: number) => Array.from({ length: n }, (_, i) => i);
+    const rarities = ['B10', 'B2', 'B2'];
+    const rarity = (i: number): string => rarities[i % 3] as string;
+    const long = 'x'.repeat(200);
+    const many = lookText({
+      look: { ...found.look, rarity: 'B2' },
+      items: of(70).map((i) => ({ ...item, item: `la cosa ${i}`, rarity: rarity(i) })),
+      unknown: of(70).map((i) => ({ label: `un tale ${i}`, rarity: rarity(i), look: found.look })),
+      pairs: of(70).map((i) => ({ ...pair, old: `${long}${i}`, new: long, rarity: rarity(i) })),
     });
-    expect(most.length).toBeLessThan(4096);
+    expect(many).toContain('whole for [B2]');
+    expect(many).toContain(
+      'Not in it, 70 (B2: 46, B10: 24): “la cosa 0”, “la cosa 1”, “la cosa 2”, “la cosa 3”, “la cosa 4”, and 65 more.'
+    );
+    expect(many).toContain('“un tale 4…”, and 65 more.');
+    expect(many.split('\n')).toHaveLength(7);
+    expect(many.length).toBeLessThan(1500);
   });
 });

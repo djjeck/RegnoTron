@@ -6,7 +6,8 @@
  * - **An absence decides nothing.** It raises a question (`missing`), or adds a note to one
  *   (`ItemPair.look`): the owner decides, and nothing is linked, merged or marked but by their answer.
  * - **A complete look** is one message whose every page was seen with one filter, one count of pages
- *   and nothing selected (`withPage`). It speaks only of the rarities it lists (`coverageOf`).
+ *   and nothing selected (`withPage`). It speaks only of the rarities it lists (`coverageOf`), and never
+ *   of a special one (src/rarity.ts): the menu lists players' items of `X`, and none of the game's own.
  * - **In doubt, an item is not missing:** a label cut short that could be its own (`couldBe`), the bot
  *   naming it since, or not known to be of those the menu lists.
  * - **The bot's own word on an item, or a new item of its name, ends what was said of it** (`foundAs`).
@@ -22,6 +23,7 @@ import {
   itemPairViewSchema,
   lookSchema,
 } from '#src/item-names.ts';
+import { isSpecialRarity } from '#src/rarity.ts';
 
 /** A complete look: when and where. */
 export type Look = z.infer<typeof lookSchema>;
@@ -175,19 +177,28 @@ export interface Asked {
 
 /**
  * How many items of each rarity the look `done` listed, for those it speaks of: its filter's, if it
- * lists any; without a filter, each rarity an item listed whole has (`rarityOf`, where not told).
+ * lists any; without a filter, each rarity an item listed whole has (`rarityOf`, where not told). Never
+ * a special one.
  */
 function coverageOf(done: Listed, rarityOf: (name: string) => string): Map<string, number> {
   const out = new Map<string, number>();
   const only = done.look.rarity;
   for (const [name, told] of done.items) {
     const rarity = told === '' ? rarityOf(name) : told;
-    if (rarity !== '' && (only === null || rarity === only))
+    if (!isSpecialRarity(rarity) && (only === null || rarity === only))
       out.set(rarity, (out.get(rarity) ?? 0) + 1);
   }
-  if (only !== null && done.cut.size > 0) out.set(only, (out.get(only) ?? 0) + done.cut.size);
+  if (!isSpecialRarity(only) && only !== null && done.cut.size > 0)
+    out.set(only, (out.get(only) ?? 0) + done.cut.size);
   return out;
 }
+
+/**
+ * Whether `m` is a question no look can raise, its rarity special: one a state kept by game-bots 0.87.4
+ * may hold, left out of every read. What the owner answered stays.
+ */
+export const isUnasked = (m: Missing): boolean =>
+  m.status === 'open' && m.at === m.raised && isSpecialRarity(m.rarity);
 
 /** Whether the two are one look. */
 export const sameLook = (a: Look, b: Look): boolean =>
@@ -421,57 +432,51 @@ export interface LookFound {
   pairs: ItemPairView[];
 }
 
-/**
- * How many of each kind a notice lists, how many candidates of each item, and how much of a name:
- * together, within a Telegram message. The reads give all of it.
- */
-const LISTED = 8;
-const SUGGESTED = 2;
+/** How many names of each kind a notice gives, and how much of each: the reads give all of it. */
+const LISTED = 5;
 const SHOWN = 50;
 
-/** What the owner is told of a complete look: what it found new, in one notice. */
+/** What the owner is told of a complete look: what it found new, in one short notice. */
 export function lookText({ look, items, unknown, pairs }: LookFound): string {
-  const day = (at: string): string => at.slice(0, 10);
   const named = (name: string): string => {
     const all = [...name];
     return `“${all.length > SHOWN ? `${all.slice(0, SHOWN).join('')}…` : name}”`;
   };
-  const last = (at: string | null): string =>
-    at === null ? 'never named by the game' : `last named ${day(at)}`;
-  const some = <T>(all: readonly T[], line: (x: T) => string): string[] => [
-    ...all.slice(0, LISTED).map((x) => `- ${line(x)}`),
-    ...(all.length > LISTED ? [`- and ${all.length - LISTED} more`] : []),
-  ];
+  /** How many of each rarity, in parentheses, then the first few, and how many more. */
+  const some = <T extends { rarity: string }>(
+    all: readonly T[],
+    name: (x: T) => string
+  ): string => {
+    const counts = new Map<string, number>();
+    for (const { rarity } of all) counts.set(rarity, (counts.get(rarity) ?? 0) + 1);
+    const by = [...counts]
+      .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))
+      .map(([rarity, n]) => `${rarity === '' ? 'rarity not told' : rarity}: ${n}`);
+    const more = all.length > LISTED ? `, and ${all.length - LISTED} more` : '';
+    return `(${by.join(', ')}): ${all.slice(0, LISTED).map(name).join(', ')}${more}.`;
+  };
   // One that is the older name of a pair told of below is told of there.
   const alone = items.filter((m) => !pairs.some((p) => p.old === m.item));
-  const maybe = (m: MissingItem): string => {
-    const of = m.candidates.filter((c) => !c.made).slice(0, SUGGESTED);
-    return of.length === 0 ? '' : `; now ${of.map((c) => named(c.item)).join(', ')}?`;
-  };
   const filter = look.rarity === null ? '' : ` for [${look.rarity}]`;
   return [
     `The ingredient menu was seen whole${filter} (${look.at}).`,
     ...(alone.length === 0
       ? []
       : [
-          alone.length === 1
-            ? 'An item is not in it: removed, renamed, or there all the same?'
-            : `${alone.length} items are not in it: was each removed, renamed, or is it there all the same?`,
-          ...some(alone, (m) => `${named(m.item)} [${m.rarity}], ${last(m.seen.last)}${maybe(m)}`),
-          'Nothing changes until you answer (answerMissingItem: removed, or exists; answerItemNames, if renamed).',
+          `Not in it, ${alone.length} ${some(alone, (m) => named(m.item))}`,
+          'Was each removed, renamed, or is it there all the same? (answerMissingItem; answerItemNames, if renamed)',
         ]),
     ...(pairs.length === 0
       ? []
       : [
-          'Of two names that look alike, it lists the newer and not the older:',
-          ...some(pairs, (p) => `${named(p.old)} and ${named(p.new)} [${p.rarity}]`),
-          'They count as different items until you answer (answerItemNames: same, or different).',
+          `Names that look alike, only the newer in it, ${pairs.length} ${some(pairs, (p) => `${named(p.old)} and ${named(p.new)}`)}`,
+          'Is each one item, or two? (answerItemNames)',
         ]),
     ...(unknown.length === 0
       ? []
       : [
-          'Names cut short that no known item explains: select each in the menu, to have it read whole.',
-          ...some(unknown, (u) => `“${u.label}…”${u.rarity === '' ? '' : ` [${u.rarity}]`}`),
+          `Names cut short that no known item explains, ${unknown.length} ${some(unknown, (u) => `“${u.label}…”`)}`,
+          'Select each in the menu, to have it read whole.',
         ]),
   ].join('\n');
 }

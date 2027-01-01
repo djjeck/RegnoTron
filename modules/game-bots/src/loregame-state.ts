@@ -196,6 +196,7 @@ import {
   foundAs,
   initialLooks,
   isExplained,
+  isUnasked,
   likeness,
   type LookFound,
   looksSchema,
@@ -284,6 +285,7 @@ import {
   withProfileMedia,
   withProfileSeen,
 } from '#src/profile-picture.ts';
+import { isSpecialRarity } from '#src/rarity.ts';
 import { loreRestMs, type Outcome } from '#src/replies.ts';
 import { SHOP, SHOP_MECHANICS, shopDayOf } from '#src/shop.ts';
 import { skillLevels } from '#src/skills.ts';
@@ -5594,12 +5596,14 @@ export function announce(was: LoreState, now: LoreState, e: BusEvent): Announcem
 
 /** A pair of item names as its reader sees it: with when each was first and last seen. */
 function pairView(s: LoreState, p: ItemPair): ItemPairView {
-  const { since, ...pair } = p;
+  const { since, look, ...pair } = p;
   // A name kept from before the state recorded when it was last named: when the game first did.
   const last = (name: string): string | null =>
     ownOf(s.last_seen, name) ?? ownOf(s.catalogue, name)?.seen ?? null;
   return {
     ...pair,
+    // No look speaks of a special rarity: a state kept by game-bots 0.87.4 may hold one that did.
+    ...(look === undefined || isSpecialRarity(p.rarity) ? {} : { look }),
     seen: {
       old: { first: since.old, last: last(p.old) },
       new: { first: since.new, last: last(p.new) },
@@ -5716,9 +5720,11 @@ function missingView(s: LoreState, m: Missing): MissingItem {
   };
 }
 
-/** The items missing the owner may be told of: none of a name linked to another since. */
+/** The items missing the owner may be told of: none of a name linked to another since, nor unasked. */
 const missingIn = (s: LoreState): Missing[] =>
-  Object.values(s.looks?.missing ?? {}).filter((m) => !nameLinksOf(s.names).now.has(m.item));
+  Object.values(s.looks?.missing ?? {}).filter(
+    (m) => !nameLinksOf(s.names).now.has(m.item) && !isUnasked(m)
+  );
 
 /** What `missingItemsOf` filters by: each optional. */
 export interface MissingFilter {
@@ -5751,6 +5757,8 @@ const unknownIn = (s: LoreState): UnknownLabel[] => {
 /** The latest complete look at each rarity, and the names cut short not known. */
 export const menuLooksOf = (s: LoreState): MenuLooks => ({
   coverage: Object.entries(s.looks?.coverage ?? {})
+    // A state kept by game-bots 0.87.4 may hold one.
+    .filter(([rarity]) => !isSpecialRarity(rarity))
     .map(([rarity, c]) => ({ rarity, ...c }))
     .sort((a, b) => Date.parse(b.look.sent) - Date.parse(a.look.sent)),
   unknown: unknownIn(s),
@@ -5773,7 +5781,7 @@ export function missingRefused(s: LoreState, { item }: MissingAnswered): string 
   if (!Object.hasOwn(s.catalogue, item)) return `“${item}” is no catalogued item’s name`;
   const now = nameNow(nameLinksOf(s.names), item);
   if (now !== item) return `“${item}” is “${now}” now, by your answer: it is not missing`;
-  return ownOf(s.looks?.missing ?? {}, item) === undefined
+  return !missingIn(s).some((m) => m.item === item)
     ? `no complete look at the ingredient menu misses “${item}”`
     : undefined;
 }
