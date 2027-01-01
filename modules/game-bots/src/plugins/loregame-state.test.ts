@@ -121,6 +121,9 @@ describe('the loregame-state node', () => {
       'loregame-state.itemNamesRaised',
       'loregame-state.itemNamesSettled',
       'loregame-state.itemNamesAnswered',
+      'loregame-state.menuLookFound',
+      'loregame-state.missingItemAnswered',
+      'loregame-state.missingItemFound',
     ]);
     expect(Object.keys(m.interface.state ?? {})).toEqual([
       'get',
@@ -160,6 +163,8 @@ describe('the loregame-state node', () => {
       'itemNames',
       'itemName',
       'itemLinks',
+      'missingItems',
+      'menuLooks',
       // The owner's readiness, for a shell player (D141).
       'ready',
       'commands',
@@ -173,6 +178,7 @@ describe('the loregame-state node', () => {
       'catalogueForwarded',
       'bestiaryForwarded',
       'answerItemNames',
+      'answerMissingItem',
     ]);
     expect(m.config?.parse({})).toEqual({ pin: ['inventory.held', 'owner.as_of'] });
     const run = await bootState(dir);
@@ -3330,6 +3336,7 @@ describe('the catalogue, every item seen in the game (§6)', () => {
   it('adds the items an ingredient picker names, page by page, discovered by their first owner', async () => {
     const d = path.join(dir, 'picker');
     const run = await bootState(d, { group: true });
+    let n = 1;
     const text = (filter: string, ...selected: string[]) =>
       [
         'Seleziona ingredienti per la ricetta',
@@ -3337,7 +3344,7 @@ describe('the catalogue, every item seen in the game (§6)', () => {
         `Selezionati: ${selected.length}/7 (minimo 3)`,
         ...(selected.length === 0 ? [] : ['', 'Ingredienti selezionati (per tier):', ...selected]),
         '',
-        'Pagina 1/2',
+        `Pagina ${n}/2`,
       ].join('\n');
     const CONTROLS = [['◀️', '▶️'], ['Filtra livello 🔍']];
     const said = run.clock.now();
@@ -3348,7 +3355,9 @@ describe('the catalogue, every item seen in the game (§6)', () => {
     // The second page, then the first again: nothing new; then the filter's menu, no item's.
     run.clock.advance(MIN);
     const at = { chat: '@LoreGameBot', time: said };
+    n = 2;
     await run.edit('900', text('Nessuno'), { ...at, buttons: [['▫️ un sasso'], ...CONTROLS] });
+    n = 1;
     await run.edit('900', text('Nessuno'), { ...at, buttons: first });
     await run.edit('900', 'Il Male 👿\n\nScegli un filtro:', {
       ...at,

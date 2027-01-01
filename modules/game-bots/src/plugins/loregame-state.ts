@@ -179,6 +179,14 @@
  *   next start reads the log once for what it tells of them. Each start raises any the catalogue
  *   holds and never asked about (a module whose comparison finds more), and only then reads the log
  *   for those.
+ * - **The items the ingredient menu misses** (docs/game-bots.md §6.11, src/looks.ts): a complete look
+ *   at the menu of `/generaricetta` raises a question for each catalogued item it should list and does
+ *   not. The owner is told of what each finds new in one notice (`ctx.notify`), live alone, each once
+ *   (`looks-told`). `actions.answerMissingItem` is the owner's answer, a dated fact of the node's own
+ *   log (`loregame-state.missing`), read back as `loregame.missing`; `state.missingItems` and
+ *   `state.menuLooks` read them, and a catalogue's entry says `removed`. `loregame-state.menuLookFound`,
+ *   `missingItemAnswered` and `missingItemFound` announce them. The section is absent until a page of
+ *   the menu is heard: no migration.
  * - **Its events:** `loregame-state.banned` (a player's ban set or changed, with its end and
  *   whether they are the owner) and `loregame-state.unbanned` (ended: `lifted`, as the bot served
  *   them again, or `expired`), each for any player, from live news alone (not history).
@@ -282,6 +290,20 @@ import {
 import { keptByState } from '#src/kept.ts';
 import { linked, nameLinksOf, nameNow } from '#src/linked.ts';
 import {
+  FOUND,
+  type Look,
+  type LookFound,
+  lookFoundSchema,
+  lookText,
+  menuLooksSchema,
+  MISSING_STATUSES,
+  type MissingAnswered,
+  missingAnswerSchema,
+  type MissingItem,
+  missingItemSchema,
+  sameLook,
+} from '#src/looks.ts';
+import {
   type Accumulo,
   accumuloOf,
   AMEND_EVENT,
@@ -290,6 +312,7 @@ import {
   bestiaryOf,
   BOT_EVENT,
   BOT_RECORD,
+  catalogueNow,
   catalogueOf,
   catalogueSeen,
   CONSUMES,
@@ -331,6 +354,7 @@ import {
   itemNamesOf,
   itemPicturesView,
   keyIn,
+  latestFound,
   LORE_READINESS,
   LOREGAME_STATE,
   type LoreState,
@@ -338,6 +362,12 @@ import {
   marketHistory,
   marketNow,
   mediaEntryOf,
+  menuLooksOf,
+  MISSING_EVENT,
+  MISSING_RECORD,
+  type MissingFilter,
+  missingItemsOf,
+  missingRefused,
   NAMES_EVENT,
   NAMES_LOG_EVENT,
   NAMES_RECORD,
@@ -384,6 +414,7 @@ import {
   CONTENT_EVENT,
   FLOW_REFUSED_EVENT,
   GENERATED_EVENT,
+  INGREDIENTS_EVENT,
   LOREGAME_PARSER,
   PLAYER_TURN_EVENT,
   PROFILE_EVENT,
@@ -656,12 +687,20 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     run: (s) => s.shop.seen,
   },
   catalogue: {
-    help: 'Every item seen in the game, by name: its rarity (empty if not told yet) and tags as last told, when and how it was first seen (drop, level-up, inventory, gift, place, shop, generated, recipe, forwarded), and when the game itself first saw it (seen: by any sighting but a forwarded creation; null for a forwarded one not seen since)',
+    help: 'Every item seen in the game, by name: its rarity (empty if not told yet) and tags as last told, when and how it was first seen (drop, level-up, inventory, gift, place, shop, generated, recipe, forwarded), and when the game itself first saw it (seen: by any sighting but a forwarded creation; null for a forwarded one not seen since); and, of one the owner said is no longer in the game (answerMissingItem), when they did (removed: offer it no more)',
     output: z.record(
       z.string(),
-      z.looseObject({ rarity: z.string(), first: z.string(), seen: z.string().nullable() })
+      z.looseObject({
+        rarity: z.string(),
+        first: z.string(),
+        seen: z.string().nullable(),
+        removed: z
+          .string()
+          .optional()
+          .describe('When the owner said it is no longer in the game; absent if they did not'),
+      })
     ),
-    run: (s) => s.catalogue,
+    run: keptByState((s: LoreState, _: unknown) => catalogueNow(s)),
   },
   recipes: {
     help: "The game's recipes, by name: each one's level, what it takes (one of each item, with its rarity and tags) and what it gives (made, once seen made), as its creation, then any player's list and answers last told; then those known by their creation alone; each with its description (description: its creation's text, else its first craft's story; null if neither) and where that is recorded (described: creation, discovery, both word for word, or mismatch when the two differ; null without one), and what its creation said it makes (gives: the game's secret, never shown to players)",
@@ -775,6 +814,20 @@ const QUERIES: Record<string, StateQuery<Kept>> = {
     output: z.array(itemLinkSchema),
     run: (s) => itemLinksOf(s.names),
   },
+  missingItems: {
+    help: "The items a complete look at the ingredient menu (/generaricetta) did not list, where it should have: each one's rarity, its `status` (open: not told; removed or exists: the owner's answer, answerMissingItem) and since when (`at`), the `first` and the `last` look that missed it, when it was first and last `seen`, and what it may be called now (`candidates`, the most alike first; if one is, answerItemNames says so). An absence proves nothing by itself. Without a status or an item, those said to exist are left out",
+    input: z.object({
+      status: z.enum(MISSING_STATUSES).optional(),
+      item: z.string().optional().describe('An item, by any name it had, whatever its status'),
+    }),
+    output: z.array(missingItemSchema),
+    run: keptByState((s: LoreState, input: MissingFilter) => missingItemsOf(s, input)),
+  },
+  menuLooks: {
+    help: 'The latest complete look at each rarity of the ingredient menu (`coverage`: when, where, and how many items of it were listed), and the names it cuts short that no catalogued item explains (`unknown`: select each in the menu to have it read whole)',
+    output: menuLooksSchema,
+    run: keptByState((s: LoreState, _: unknown) => menuLooksOf(s)),
+  },
 };
 
 /** The queries that name an item, by the field of their input that does. */
@@ -783,6 +836,7 @@ const BY_ITEM: Readonly<Record<string, string>> = {
   discovery: 'name',
   holders: 'item',
   itemPictures: 'item',
+  missingItems: 'item',
 };
 
 /**
@@ -821,6 +875,13 @@ const OWN_QUERIES = {
     run: (s: Kept, input: NamesAnswered) => namesRefused(s, input) ?? null,
   },
   holdsUnraised: { help: '', output: z.boolean(), run: (s: Kept) => holdsUnraised(s) },
+  missingRefused: {
+    help: '',
+    output: z.string().nullable(),
+    run: (s: Kept, input: MissingAnswered) => missingRefused(s, input) ?? null,
+  },
+  latestLook: { help: '', output: z.unknown(), run: (s: Kept) => s.looks?.latest ?? null },
+  latestFound: { help: '', output: z.unknown(), run: (s: Kept) => latestFound(s) },
 } satisfies Record<string, StateQuery<Kept>>;
 
 /** The state, as `statePlugin` keeps it: an object of sections. */
@@ -1203,6 +1264,29 @@ function specOf(
         })
         .describe(
           "The owner's answer on two item names: `same`, every query answers the item under the new name from now on; `different` or `open`, each under its own"
+        ),
+      menuLookFound: lookFoundSchema.describe(
+        "A complete look at the ingredient menu found something new: items it misses, names cut short that no item explains, pairs of names whose newer alone it lists. The owner's to answer (answerMissingItem, answerItemNames); nothing else changes"
+      ),
+      missingItemAnswered: missingItemSchema
+        .extend({
+          before: missingItemSchema.shape.status
+            .nullable()
+            .describe('Its status until then; none for one read back from the log alone'),
+        })
+        .describe(
+          "The owner's answer on an item the ingredient menu misses: `removed`, offer it no more; `exists` or `open`, it may be offered"
+        ),
+      missingItemFound: missingItemSchema
+        .extend({
+          found: z
+            .enum(FOUND)
+            .describe(
+              'How: named, the bot states it; taken, its name is another item’s now (one made since, or stated of another rarity); label, a later look lists a name cut short that may be its own'
+            ),
+        })
+        .describe(
+          'An item missing is so no more, its `status` the one it had: if removed, it is no longer'
         ),
     },
     announce,
@@ -2105,6 +2189,10 @@ const TEMPLATES = 1;
 export const NAMES_BACKFILL = 'names-backfill';
 /** The pairs of item names the owner was told of, each its two names: none is told again. */
 export const NAMES_TOLD = 'names-told';
+/** What the owner was told of the complete looks at the ingredient menu: none of it told again. */
+export const LOOKS_TOLD = 'looks-told';
+/** How many of those are remembered, the oldest forgotten first. */
+const LOOKS_TOLD_MAX = 2000;
 /**
  * The document a seed of the exports is put in (tools/media-seed): the places' pictures and their
  * requirements, taken at the next start.
@@ -2191,6 +2279,12 @@ const namesAnsweredOutput = z.union([
   z.object({ ok: z.literal(false), error: z.string() }),
 ]);
 
+/** What `actions.answerMissingItem` answers: the item as it is now, or why the answer is refused. */
+const missingAnsweredOutput = z.union([
+  z.object({ ok: z.literal(true), item: missingItemSchema }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
+
 /**
  * What `actions.bestiaryForwarded` takes: a guardian a creation message forwarded to a bot names,
  * and that message's photo, the core's `Media` (D153): its bytes and type, an image.
@@ -2230,6 +2324,7 @@ const OWN_FACTS: Readonly<Record<string, string>> = {
   [BOT_RECORD]: BOT_EVENT,
   [CORRECTED_RECORD]: CORRECTED_EVENT,
   [NAMES_RECORD]: NAMES_EVENT,
+  [MISSING_RECORD]: MISSING_EVENT,
 };
 
 /**
@@ -2401,6 +2496,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
           handler(e, at);
           if (!live) return;
           tellNames();
+          tellLook(e);
           atRisk(e);
           sight(e);
           // A reset seen live, not played back, that left the state stale: stopped (#28).
@@ -2518,6 +2614,42 @@ async function create(ctx: PluginContext): Promise<Instance> {
     ctx.store.write(NAMES_TOLD, [...before, ...fresh.map(keyOfPair)]);
     ctx.log.info(`${fresh.length} pair(s) of item names that look alike: the owner is asked`);
     ctx.notify(raisedText(fresh));
+  };
+  const latestLook = (): Look | null => (reads['latestLook']?.() ?? null) as Look | null;
+  /** The look completed last, when last looked at. */
+  let lookSeen: Look | null = null;
+  /**
+   * A complete look at the ingredient menu an event heard live completes: what it found that the
+   * owner was not told of, in one notice. One that history completes is told of by none, and what
+   * it found by the next live one that finds it still.
+   */
+  const tellLook = (e: BusEvent): void => {
+    if (e.type !== INGREDIENTS_EVENT) return;
+    const look = latestLook();
+    if (look === null || (lookSeen !== null && sameLook(look, lookSeen))) return;
+    lookSeen = look;
+    const all = e['playback'] === true ? null : (reads['latestFound']?.() as LookFound | null);
+    if (all == null) return;
+    const kept = ctx.store.read<unknown>(LOOKS_TOLD);
+    const before = Array.isArray(kept) ? (kept as string[]) : [];
+    const done = new Set(before);
+    const fresh: string[] = [];
+    const isNew = (...of: string[]): boolean => {
+      const key = JSON.stringify(of);
+      if (done.has(key)) return false;
+      fresh.push(key);
+      return true;
+    };
+    const found: LookFound = {
+      look,
+      items: all.items.filter((m) => isNew('item', m.item, m.raised)),
+      unknown: all.unknown.filter((u) => isNew('label', u.label)),
+      pairs: all.pairs.filter((p) => isNew('pair', p.old, p.new)),
+    };
+    if (fresh.length === 0) return;
+    ctx.store.write(LOOKS_TOLD, [...before, ...fresh].slice(-LOOKS_TOLD_MAX));
+    ctx.log.info(`a complete look at the ingredient menu: ${fresh.length} finding(s) told`);
+    ctx.notify(lookText(found));
   };
   /** The creations at risk (docs/game-bots.md §6.4): what the owner is told of them. */
   const risks = new RiskWatch(ctx.store.read<Partial<RisksKept>>(RISKS));
@@ -3451,6 +3583,31 @@ async function create(ctx: PluginContext): Promise<Instance> {
   };
 
   /**
+   * The owner's answer on an item the ingredient menu misses (docs/game-bots.md §6.11): written to
+   * the node's own log as a dated fact, with the looks that missed it, and handed to the reducer,
+   * unless refused, or theirs already (nothing written).
+   */
+  const answerMissingItem = (input: unknown): z.infer<typeof missingAnsweredOutput> => {
+    const r = missingAnswerSchema.safeParse(input);
+    if (!r.success) return { ok: false, error: r.error.issues[0]?.message ?? 'not an answer' };
+    if (!live) return { ok: false, error: 'not running' };
+    const why = reads['missingRefused']?.(r.data) as string | null;
+    if (why !== null) return { ok: false, error: why };
+    const { item, answer } = r.data;
+    const missing = (): MissingItem | undefined =>
+      ((reads['missingItems']?.({ item }) ?? []) as MissingItem[])[0];
+    const was = missing();
+    if (was === undefined) return { ok: false, error: 'not missing' };
+    if (was.status === answer) return { ok: true, item: was };
+    const { rarity, first, last } = was;
+    const fact = { item, answer, rarity, first, last };
+    ctx.record(MISSING_RECORD, fact);
+    deliver?.({ type: MISSING_EVENT, t: ctx.clock.now(), ...fact }, undefined);
+    const now = missing();
+    return now === undefined ? { ok: false, error: 'not taken' } : { ok: true, item: now };
+  };
+
+  /**
    * A guardian a creation message forwarded to another bot names, with that message's photo:
    * written to the node's own log as a dated fact and handed to the reducer, unless it changes
    * nothing (nothing written): one the bestiary knows, with a level, and a picture already or none
@@ -3637,6 +3794,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
       recoverCreations();
       backfillNames();
       tellNames();
+      lookSeen = latestLook();
       askAgain();
       if (risks.due() !== undefined) tellRisks(risks.tick(ctx.clock.now()));
       // No history to take, and the state holds the season before a reset: stopped again.
@@ -3659,6 +3817,7 @@ async function create(ctx: PluginContext): Promise<Instance> {
         catalogueForwarded,
         bestiaryForwarded,
         answerItemNames,
+        answerMissingItem,
       },
     },
   };
@@ -3709,6 +3868,11 @@ export const loregameStatePlugin: Plugin = {
           help: "The owner's answer on two item names that look alike (itemNames): `same`, one item renamed by hand, which every query then answers under the new name, its history and its creator the old one's; `different`, two items; `open`, not told. For the owner alone to give, never to be worked out: the game has distinct items whose names differ only by a capital, a space or an @. Any answer may be changed, one the game's words gave included, and nothing kept is lost by it: undone, each name has exactly what it had. Refused, with why: a name the catalogue does not list, the older name given as the newer, a name linked to another already or in a circle, two names other answers tell different, and one whose older name was given to a new item since. Kept as a dated fact of the node's own log, so a rebuild keeps it; nothing is announced but the answer",
           input: nameAnswerSchema,
           output: namesAnsweredOutput,
+        },
+        answerMissingItem: {
+          help: "The owner's answer on an item a complete look at the ingredient menu misses (missingItems): `removed`, no longer in the game: its catalogue entry says so, and everything kept of it stays; `exists`, still in it: not asked about until a later look misses it again; `open`, not told. For the owner alone to give: an absence proves nothing by itself. Any answer may be changed, and the bot naming the item again undoes it. An item renamed is answered with answerItemNames instead, and is missing no more. Refused, with why: a name the catalogue does not list, one linked to another, and an item no look misses. Kept as a dated fact of the node's own log, so a rebuild keeps it",
+          input: missingAnswerSchema,
+          output: missingAnsweredOutput,
         },
       },
     },

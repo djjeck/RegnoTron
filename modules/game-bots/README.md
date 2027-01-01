@@ -466,6 +466,22 @@ consumer:
   `state.itemLinks()`, `at` the original time of a creation's message: an old name may be given to a
   new item.
 
+It asks **what became of the items the ingredient menu misses** (docs/game-bots.md §6.11): a menu of
+`/generaricetta` turned through whole, with nothing selected, shows the items the game has, so one
+it should list and does not was removed, or renamed, or is there all the same. The owner, told once
+of what each such look finds, answers. To have a look, open the menu in any chat the account reads
+and turn every page, under one filter, or none. A consumer:
+
+- shows the questions to the owner from `state.missingItems()` (each with its `candidates`, what it
+  may be called now), and the names to be read whole, by selecting them in the menu, from
+  `state.menuLooks()`'s `unknown`;
+- answers with `actions.answerMissingItem({ item, answer })` (`removed`, `exists` or `open`), or, of
+  an item renamed, `actions.answerItemNames({ old: item, new, answer: 'same' })`;
+- hears `loregame-state.menuLookFound`, `missingItemAnswered` and `missingItemFound`;
+- offers no item whose entry in `state.catalogue()` says `removed`;
+- finds the schemas in `@regnotron/game-bots/looks.ts` (`missingItemSchema`, `missingAnswerSchema`,
+  `menuLooksSchema`, `lookFoundSchema`).
+
 It keeps **who discovered what** this season (the section `discoveries`, docs/game-bots.md §6.6):
 **an item is discovered by its first owner**, whatever its rarity: its first drop for anyone, first
 sighting in an inventory listing, first craft, first purchase (the buyer, `via` `purchase`) or first
@@ -603,7 +619,7 @@ the time asked, are worked out at each call.
 | `state.investments({ player? })`                                                 | A player's open investments (the owner's unless named), by company id, each worth now                                                                                                                                                                                                                                                                                                                                                 |
 | `state.shop({ player?, at? })`                                                   | The shop's items for its day, each bought or not by the player (the owner unless named), and whether its day is today's                                                                                                                                                                                                                                                                                                               |
 | `state.shopSeen()`                                                               | Every item seen on sale: its rarity, tags, first and latest day, and on how many days                                                                                                                                                                                                                                                                                                                                                 |
-| `state.catalogue()`                                                              | Every item seen in the game: its rarity and tags, when and how it was first seen, and when the game itself first saw it (`seen`, `null` for a forwarded one not seen since)                                                                                                                                                                                                                                                           |
+| `state.catalogue()`                                                              | Every item seen in the game: its rarity and tags, when and how it was first seen, and when the game itself first saw it (`seen`, `null` for a forwarded one not seen since), and when the owner said it is no longer in the game (`removed`, absent otherwise)                                                                                                                                                                        |
 | `state.creations({ player?, kind?, name?, text?, since? })`                      | Who created what this season, the earliest first: by a player (username or id), a kind, an exact name or story text, made since a time                                                                                                                                                                                                                                                                                                |
 | `state.creation({ id?, kind?, name?, text? })`                                   | One creation: by its id, or the season's earliest of a kind by its exact name or a story's text; none if not known                                                                                                                                                                                                                                                                                                                    |
 | `state.bestiary({ name?, author? })`                                             | The guardians this season, the earliest first: each one's name, level, author (its creation's), creation id and latest picture (`picture`); one by its exact name, or an author's (username or id)                                                                                                                                                                                                                                    |

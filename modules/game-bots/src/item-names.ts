@@ -37,6 +37,14 @@ const evidenceSchema = z.object({
 /** What the game said that tells the two names of a pair apart. */
 export type NameEvidence = z.infer<typeof evidenceSchema>;
 
+export const lookSchema = z.object({
+  sent: z.string().describe('When the menu was first sent: what it says is as of then'),
+  at: z.string().describe('When the last of its pages was seen'),
+  chat: z.string().describe('Where'),
+  message: z.string().describe("The menu's message"),
+  rarity: z.string().nullable().describe('The one rarity its filter names; none without a filter'),
+});
+
 const madeSchema = z.object({
   at: z.string().describe('When it was made'),
   chat: z.string().nullable(),
@@ -86,6 +94,11 @@ export const itemPairSchema = z.object({
     .nullable()
     .describe(
       'When what the older name had was given to the newer for good, a new item having taken the older name: the answer can no longer change, and the older name is the new item’s'
+    ),
+  look: lookSchema
+    .optional()
+    .describe(
+      'The latest complete look at the ingredient menu (src/looks.ts) that listed the newer name and not the older: for the owner to see, it changes no status; absent if none did'
     ),
 });
 export type ItemPair = z.infer<typeof itemPairSchema>;

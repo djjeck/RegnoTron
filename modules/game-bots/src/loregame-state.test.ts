@@ -121,6 +121,7 @@ describe('the loregame state', () => {
       'loregame.corrected',
       'loregame.names',
       'loregame.namesSeen',
+      'loregame.missing',
     ]);
   });
 

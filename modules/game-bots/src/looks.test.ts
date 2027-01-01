@@ -1,0 +1,609 @@
+/** The complete looks at the ingredient menu, over the reducer: what each tells of the catalogue. */
+import { type BusEvent } from '@megabottron1999/core';
+import { describe, expect, it } from 'vitest';
+import { announce, reduce as reduceOne } from '#test/refs.ts';
+import { likeness, lookText, type MissingStatus } from './looks.ts';
+import {
+  catalogueNow,
+  initialState,
+  itemNamesOf,
+  latestFound,
+  type LoreState,
+  menuLooksOf,
+  missingItemsOf,
+  missingRefused,
+  namesRefused,
+  stateSchema,
+} from './loregame-state.ts';
+
+/** The reducer, its states frozen: a change in place throws. */
+function deepFreeze<T>(v: T): T {
+  if (typeof v === 'object' && v !== null && !Object.isFrozen(v)) {
+    Object.freeze(v);
+    for (const x of Object.values(v)) deepFreeze(x);
+  }
+  return v;
+}
+const reduce = (s: LoreState, e: BusEvent): LoreState => deepFreeze(reduceOne(deepFreeze(s), e));
+
+const T = Date.parse('2026-11-06T12:00:00Z');
+const HOUR = 3_600_000;
+const GROUP = '-1001';
+const iso = (h: number): string => new Date(T + h * HOUR).toISOString();
+let ids = 0;
+const event = (type: string, h: number, fields: Record<string, unknown>): BusEvent =>
+  ({ type: `loregame.${type}`, t: T + h * HOUR, chat: GROUP, ...fields }) as unknown as BusEvent;
+
+/** Each of `items` named by the bot at `h`, in an inventory: `<item> [<rarity>][ [<tag>]]`. */
+const names = (h: number, ...items: string[]): BusEvent =>
+  event('inventory', h, {
+    player: 'bob',
+    owner: false,
+    filter: 'x',
+    items: items.map((i) => {
+      const [, item, rarity, tag] = /^(.+?) \[(\w+)\](?: \[(.+)\])?$/su.exec(i) as string[];
+      return { item, rarity, tags: tag === undefined ? [] : [tag], level: null, qty: 1 };
+    }),
+    cut: false,
+    page: null,
+    message: `${(ids += 1)}`,
+  });
+interface Menu {
+  message?: string;
+  chat?: string;
+  /** When it was first sent, if not at the page. */
+  sent?: number;
+  filter?: string;
+  selected?: number;
+  cut?: string[];
+  playback?: true;
+}
+/** Page `n` of `of` of a menu, seen at `h`: its items, each with its rarity, `B1` if not told. */
+const page = (h: number, [n, of]: [number, number], items: string[], m: Menu = {}): BusEvent =>
+  event('ingredients', h, {
+    chat: m.chat ?? GROUP,
+    message: m.message ?? '900',
+    items: items.map((i) => {
+      const [, item, rarity] = /^(.+?)(?: \[(\w*)\])?$/su.exec(i) as string[];
+      return { item, rarity: rarity ?? 'B1', tags: null };
+    }),
+    page: {
+      number: n,
+      of,
+      filter: m.filter ?? 'Nessuno',
+      selected: m.selected ?? 0,
+      cut: m.cut ?? [],
+    },
+    ...(m.sent === undefined ? {} : { edited: true, sent: T + m.sent * HOUR }),
+    ...(m.playback === undefined ? {} : { playback: true }),
+  });
+const answers = (h: number, item: string, answer: MissingStatus, s: LoreState): BusEvent => {
+  const m = missingItemsOf(s, { item })[0];
+  if (m === undefined) throw new Error(`${item} is not missing`);
+  return event('missing', h, { item, answer, rarity: m.rarity, first: m.first, last: m.last });
+};
+const links = (h: number, old: string, name: string, answer = 'same') =>
+  event('names', h, { old, new: name, answer });
+const made = (h: number, fields: Record<string, unknown>) =>
+  event('generated', h, {
+    player: 'bob',
+    owner: false,
+    kind: 'item',
+    name: null,
+    code: 'B1',
+    gained: null,
+    reward: 0,
+    cost: 0,
+    removed: null,
+    text: null,
+    answer: `${(ids += 1)}`,
+    ...fields,
+  });
+
+const from = (s: LoreState, ...events: BusEvent[]): LoreState => events.reduce(reduce, s);
+const run = (...events: BusEvent[]): LoreState => from(initialState(), ...events);
+const missing = (s: LoreState, status?: MissingStatus): string[] =>
+  missingItemsOf(s, status === undefined ? {} : { status }).map((m) => m.item);
+const told = (before: LoreState, e: BusEvent) => announce(before, reduce(before, e), e);
+const unknown = (s: LoreState): string[] => menuLooksOf(s).unknown.map((u) => u.label);
+
+const KNOWN = names(0, 'un vaso [B1]', 'un sasso [B1]', 'una lampada [B1]');
+
+describe('a complete look at the ingredient menu', () => {
+  it('finds missing what it should list and does not, whatever order its pages came in', () => {
+    const before = run(
+      KNOWN,
+      page(1, [3, 3], ['un fiore']),
+      page(1.1, [1, 3], ['un vaso'], { sent: 1 })
+    );
+    expect(missing(before)).toEqual([]);
+    expect(menuLooksOf(before)).toEqual({ coverage: [], unknown: [] });
+    const s = from(before, page(1.2, [2, 3], ['un sasso'], { sent: 1 }));
+    const look = { sent: iso(1), at: iso(1.2), chat: GROUP, message: '900', rarity: null };
+    expect(missingItemsOf(s)).toEqual([
+      {
+        item: 'una lampada',
+        rarity: 'B1',
+        status: 'open',
+        at: iso(1.2),
+        raised: iso(1.2),
+        first: look,
+        last: look,
+        seen: { first: iso(0), last: iso(0) },
+        candidates: [
+          { item: 'un fiore', first: iso(1), likeness: expect.any(Number) as number, made: false },
+        ],
+      },
+    ]);
+    expect(menuLooksOf(s).coverage).toEqual([{ rarity: 'B1', look, listed: 3 }]);
+    expect(stateSchema.safeParse(s).success).toBe(true);
+    // Nothing else of the item changed.
+    expect(s.catalogue).toEqual(before.catalogue);
+    expect(s.names).toEqual(before.names);
+  });
+
+  it('is of one message, one filter and one count of pages, with nothing selected', () => {
+    const half = run(KNOWN, page(1, [1, 2], ['un vaso']));
+    for (const other of [
+      page(1, [2, 2], ['un sasso'], { message: '901' }),
+      page(1, [2, 2], ['un sasso'], { chat: '-1002' }),
+      page(1, [2, 2], ['un sasso'], { filter: 'Il Bosco Inventato [B1]' }),
+      page(1, [2, 3], ['un sasso']),
+      page(1, [2, 2], ['un sasso'], { selected: 1 }),
+      page(1, [1, 2], ['un vaso']),
+    ])
+      expect(menuLooksOf(from(half, other)).coverage).toEqual([]);
+    // Something selected, then no more: its pages seen before stand.
+    const back = from(
+      half,
+      page(1.1, [1, 2], ['un vaso'], { selected: 1, sent: 1 }),
+      page(1.2, [2, 2], ['un sasso'], { sent: 1 })
+    );
+    expect(missing(back)).toEqual(['una lampada']);
+    // Its filter names no one rarity: of none.
+    expect(
+      run(KNOWN, page(1, [1, 1], ['un vaso'], { filter: 'Il Male 👿' })).looks
+    ).toBeUndefined();
+  });
+
+  it('starts again where a page changed meanwhile', () => {
+    const s = run(
+      KNOWN,
+      page(1, [1, 2], ['un vaso', 'un sasso']),
+      page(1.1, [1, 2], ['un sasso', 'una lampada'], { sent: 1 }),
+      page(1.2, [2, 2], ['un fiore'], { sent: 1 })
+    );
+    // The one it listed once is not missing: the menu itself named it.
+    expect(missing(s)).toEqual([]);
+    expect(menuLooksOf(s).coverage).toMatchObject([{ listed: 3 }]);
+    const moved = run(
+      KNOWN,
+      page(1, [1, 3], ['un vaso']),
+      page(1, [2, 3], ['un sasso']),
+      page(1.1, [1, 3], ['un fiore'], { sent: 1 }),
+      page(1.2, [3, 3], ['una rapa'], { sent: 1 })
+    );
+    expect(menuLooksOf(moved).coverage).toEqual([]);
+  });
+
+  it('follows two players’ menus at once, each its own, and forgets those left long ago', () => {
+    const s = run(
+      KNOWN,
+      page(1, [1, 2], ['un vaso']),
+      page(1.1, [1, 2], ['un vaso'], { message: '901', chat: '-1002' }),
+      page(1.2, [2, 2], ['un sasso'], { sent: 1 }),
+      page(1.3, [2, 2], ['una lampada'], { message: '901', chat: '-1002', sent: 1.1 })
+    );
+    // The first missed the lamp, which the second, sent after it, lists; it missed the stone.
+    expect(missing(s)).toEqual(['un sasso']);
+    expect(s.looks?.open).toEqual([]);
+    const many = Array.from({ length: 12 }, (_, i) =>
+      page(1, [1, 2], ['un vaso'], { message: `${i}` })
+    );
+    const kept = run(KNOWN, ...many);
+    expect(kept.looks?.open).toHaveLength(8);
+    expect(
+      menuLooksOf(from(kept, page(2, [2, 2], [], { message: '0', sent: 1 }))).coverage
+    ).toEqual([]);
+  });
+
+  it('speaks only of the rarities it lists, or of its filter’s if it lists any', () => {
+    const all = names(0, 'un vaso [B1]', 'un pesce [M2]', 'una torta [L2]', 'un sasso [B1]');
+    const plain = run(all, page(1, [1, 1], ['un vaso']));
+    expect(missing(plain)).toEqual(['un sasso']);
+    const filter = 'Il Lago Inventato ⛅️ [M2]';
+    expect(missing(run(all, page(1, [1, 1], ['una carpa [M2]'], { filter })))).toEqual([
+      'un pesce',
+    ]);
+    expect(missing(run(all, page(1, [1, 1], [], { filter })))).toEqual([]);
+    // Names cut short are of the filter's rarity: it lists some.
+    const cut = run(all, page(1, [1, 1], [], { filter, cut: ['una lunga carpa che'] }));
+    expect(missing(cut)).toEqual(['un pesce']);
+    expect(menuLooksOf(cut).coverage).toMatchObject([{ rarity: 'M2', listed: 1 }]);
+    // A label that tells no rarity is of its catalogued one.
+    expect(missing(run(all, page(1, [1, 1], ['un vaso []'])))).toEqual(['un sasso']);
+  });
+
+  it('misses no equipment, nor an item only forwarded, which may be some', () => {
+    const s = run(
+      KNOWN,
+      names(0, 'una spada [B1] [equipaggiabile 🗡]', 'uno scudo [B1]'),
+      made(0, { kind: 'equipment', name: 'uno scudo' }),
+      event('forwarded', 0, { item: 'un flauto', rarity: 'B1', at: iso(-5) }),
+      page(1, [1, 1], ['un vaso', 'un sasso'])
+    );
+    expect(missing(s)).toEqual(['una lampada']);
+  });
+
+  it('misses nothing the bot named, or that was made, since its menu was sent', () => {
+    const half = run(KNOWN, page(1, [1, 2], ['un vaso']));
+    const rest = page(2, [2, 2], ['un sasso'], { sent: 1 });
+    expect(missing(from(half, rest))).toEqual(['una lampada']);
+    expect(missing(from(half, names(1.5, 'una lampada [B1]'), rest))).toEqual([]);
+    const anew = from(half, made(1.5, { name: 'un flauto' }), rest);
+    expect(missing(anew)).toEqual(['una lampada']);
+  });
+
+  it('misses no item a label cut short could be, and tells of one no item explains', () => {
+    const long = 'una scala che sale e poi scende e poi risale fino al tetto';
+    const other = 'una scala che sale e poi scende e poi risale fino in cima';
+    const all = names(
+      0,
+      `${long} [B1]`,
+      `${other} [B1]`,
+      'un vaso [B1]',
+      'un sasso [B1] [usabile]'
+    );
+    // Either of the two: neither is missing.
+    const either = run(
+      all,
+      page(1, [1, 1], ['un vaso'], { cut: [long.slice(0, 50), 'un sasso [B1] [us'] })
+    );
+    expect(missing(either)).toEqual([]);
+    expect(unknown(either)).toEqual([]);
+    const one = run(all, page(1, [1, 1], ['un vaso', 'un sasso'], { cut: [long.slice(0, 56)] }));
+    expect(missing(one)).toEqual([other]);
+    // A name that only begins another's is not it.
+    const short = run(
+      names(0, 'una scala [B1]'),
+      KNOWN,
+      page(1, [1, 1], ['un vaso', 'un sasso', 'una lampada'], { cut: [long.slice(0, 50)] })
+    );
+    expect(missing(short)).toEqual(['una scala']);
+    expect(menuLooksOf(short).unknown).toEqual([
+      { label: long.slice(0, 50), rarity: '', look: short.looks?.latest },
+    ]);
+    // Selected, it is read whole: explained.
+    expect(unknown(from(short, page(1.1, [1, 1], [long], { selected: 1, sent: 1 })))).toEqual([]);
+    // A later look that lists it no more forgets it; one of another filter does not.
+    const filter = '[L1] ⚒️';
+    expect(
+      unknown(from(short, page(2, [1, 1], ['un chiodo [L1]'], { message: '901', filter })))
+    ).toHaveLength(1);
+    expect(unknown(from(short, page(2, [1, 1], ['un vaso'], { message: '901' })))).toEqual([]);
+  });
+
+  it('is found under any name an item had, by the owner’s links', () => {
+    const s = run(KNOWN, names(1, 'un vasetto [B1]'), links(2, 'un vaso', 'un vasetto'));
+    // The older name alone listed: the item is there.
+    expect(missing(from(s, page(3, [1, 1], ['un vaso'])))).toEqual(['un sasso', 'una lampada']);
+    const gone = from(s, page(3, [1, 1], ['un sasso', 'una lampada']));
+    expect(missing(gone)).toEqual(['un vasetto']);
+    expect(missingItemsOf(gone)[0]?.seen).toEqual({ first: iso(0), last: iso(1) });
+    expect(missing(from(gone, names(4, 'un vaso [B1]')))).toEqual([]);
+  });
+
+  it('reads names a player made of anything', () => {
+    const s = run(
+      KNOWN,
+      names(0, '__proto__ [B1]'),
+      page(1, [1, 1], ['un vaso', 'un sasso', 'una lampada'])
+    );
+    expect(missing(s)).toEqual(['__proto__']);
+    const gone = from(s, answers(2, '__proto__', 'removed', s));
+    expect(Object.entries(catalogueNow(gone)).find(([k]) => k === '__proto__')?.[1].removed).toBe(
+      iso(2)
+    );
+    expect(missing(from(gone, names(3, '__proto__ [B1]')))).toEqual([]);
+  });
+});
+
+describe('a pair of names a complete look tells apart no more', () => {
+  const OLD = 'la torta di @alice';
+  const NEW = 'la torta di alice';
+  const pair = (s: LoreState) => itemNamesOf(s)[0];
+  const raised = () => run(names(0, `${OLD} [B1]`), names(24, `${NEW} [B1]`));
+
+  it('is noted where it lists the newer name and not the older, and stays open', () => {
+    const before = raised();
+    const s = from(before, page(30, [1, 1], [NEW]));
+    expect(pair(s)).toMatchObject({ status: 'open', look: { at: iso(30), chat: GROUP } });
+    expect(pair(before)).not.toHaveProperty('look');
+    expect(missingItemsOf(s)).toMatchObject([{ item: OLD, candidates: [{ item: NEW }] }]);
+    // The owner says so: missing no more.
+    const same = from(s, links(31, OLD, NEW));
+    expect(missing(same)).toEqual([]);
+    expect(pair(same)).toMatchObject({ status: 'same', look: { at: iso(30) } });
+    // Undone, it is again.
+    expect(missing(from(same, links(32, OLD, NEW, 'open')))).toEqual([OLD]);
+    // A later look: the note is its.
+    expect(pair(from(s, page(40, [1, 1], [NEW], { message: '901' })))?.look?.at).toBe(iso(40));
+  });
+
+  it('is not where the older is listed, may be, was named since, or is settled', () => {
+    for (const p of [
+      page(30, [1, 1], [NEW, OLD]),
+      page(30, [1, 1], [NEW], { cut: ['la torta di @al'] }),
+      page(30, [1, 1], ['un vaso']),
+      page(30, [1, 1], [NEW], { sent: -1 }),
+      page(30, [1, 1], [`${NEW} [M1]`]),
+    ])
+      expect(pair(from(raised(), p))).not.toHaveProperty('look');
+    const apart = from(raised(), links(25, OLD, NEW, 'different'), page(30, [1, 1], [NEW]));
+    expect(pair(apart)).not.toHaveProperty('look');
+  });
+});
+
+describe('the owner’s answer on an item missing', () => {
+  const MENU = ['un vaso', 'un sasso'];
+  const LAMP = 'una lampada';
+  const open = () => run(KNOWN, page(1, [1, 1], MENU));
+  const answered = (answer: MissingStatus) => {
+    const s = open();
+    return from(s, answers(2, LAMP, answer, s));
+  };
+
+  it('removes it: its entry says so, everything else stays', () => {
+    const s = answered('removed');
+    expect(missingItemsOf(s)).toMatchObject([{ item: LAMP, status: 'removed', at: iso(2) }]);
+    expect(catalogueNow(s)[LAMP]).toEqual({ ...s.catalogue[LAMP], removed: iso(2) });
+    expect(catalogueNow(s)['un vaso']).not.toHaveProperty('removed');
+    expect(s.players).toEqual(open().players);
+    // Later looks that miss it ask nothing.
+    const again = from(s, page(5, [1, 1], MENU, { message: '901' }));
+    expect(missingItemsOf(again)).toMatchObject([
+      { status: 'removed', at: iso(2), first: { at: iso(1) }, last: { at: iso(5) } },
+    ]);
+    // The owner undoes it.
+    const back = from(s, answers(3, LAMP, 'open', s));
+    expect(catalogueNow(back)).toBe(back.catalogue);
+    expect(missing(back, 'open')).toEqual([LAMP]);
+  });
+
+  it('that it exists hides it until a look begun since misses it again', () => {
+    const s = answered('exists');
+    expect(missing(s)).toEqual([]);
+    expect(missing(s, 'exists')).toEqual([LAMP]);
+    const late = page(5, [1, 1], MENU, { message: '901', sent: 1.5 });
+    expect(missing(from(s, late))).toEqual([]);
+    const again = from(s, page(5, [1, 1], MENU, { message: '901' }));
+    expect(missingItemsOf(again)).toMatchObject([
+      { status: 'open', raised: iso(5), first: { at: iso(1) }, last: { at: iso(5) } },
+    ]);
+  });
+
+  it('is undone by the bot’s own word on it since, and by nothing less', () => {
+    const s = answered('removed');
+    const found = (e: BusEvent, was = s) =>
+      told(was, e).filter((a) => a.type === 'missingItemFound');
+    for (const e of [
+      names(3, `${LAMP} [B1]`),
+      page(3, [1, 4], [LAMP], { message: '901' }),
+      event('flowRefused', 3, { reason: 'several', items: [{ item: LAMP, rarity: 'B1' }] }),
+    ]) {
+      expect(missing(from(s, e))).toEqual([]);
+      expect(catalogueNow(from(s, e))[LAMP]).not.toHaveProperty('removed');
+      expect(found(e)).toMatchObject([
+        { payload: { item: LAMP, status: 'removed', found: 'named' } },
+      ]);
+    }
+    const old = { ...names(3, `${LAMP} [B1]`), edited: true };
+    for (const e of [
+      // An edit of a message sent before the answer, or that does not say when.
+      { ...old, sent: T + 1.5 * HOUR } as unknown as BusEvent,
+      old as unknown as BusEvent,
+      event('used', 3, {
+        player: 'bob',
+        owner: false,
+        item: 'x',
+        found: [{ item: LAMP, rarity: 'B1', tags: [], qty: 1, level: null }],
+      }),
+      event('forwarded', 3, { item: LAMP, rarity: 'B1', at: iso(-3) }),
+      made(3, { kind: 'utility', name: LAMP }),
+      event('profile', 3, { player: 'bob', owner: false, equipment: { weapon: { item: LAMP } } }),
+    ]) {
+      expect(missing(from(s, e))).toEqual([LAMP]);
+      expect(found(e)).toEqual([]);
+    }
+    // Open still, one sent since the look finds it.
+    expect(missing(from(open(), { ...old, sent: T + 1.5 * HOUR } as unknown as BusEvent))).toEqual(
+      []
+    );
+  });
+
+  it('is undone by a new item of its name, which is another', () => {
+    const s = answered('removed');
+    for (const e of [
+      made(3, { name: LAMP }),
+      made(3, {
+        kind: 'recipe',
+        name: 'La luce',
+        gained: { item: LAMP, rarity: 'L1', tags: [], qty: 1, level: null },
+      }),
+      event('forwarded', 3, { item: LAMP, rarity: 'B1', at: iso(2.5) }),
+      names(3, `${LAMP} [M1]`),
+    ]) {
+      expect(told(s, e)).toContainEqual({
+        type: 'missingItemFound',
+        payload: expect.objectContaining({ item: LAMP, found: 'taken' }) as object,
+      });
+      const anew = from(s, e);
+      expect(catalogueNow(anew)[LAMP]).not.toHaveProperty('removed');
+      // The new one, missed by a look since, is a question of its own.
+      if (e.type === 'loregame.generated' && e['kind'] === 'item')
+        expect(missingItemsOf(from(anew, page(9, [1, 1], MENU, { message: '9' })))).toMatchObject([
+          { status: 'open', first: { at: iso(9) } },
+        ]);
+    }
+  });
+
+  it('is missing no more where a later look lists a label that may be its own', () => {
+    const e = page(5, [1, 1], MENU, { message: '901', cut: ['una lampa'] });
+    expect(missing(from(open(), e))).toEqual([]);
+    expect(told(open(), e)).toMatchObject([
+      { type: 'missingItemFound', payload: { found: 'label' } },
+    ]);
+    // The owner's answer stands: the bot did not name it.
+    expect(missing(from(answered('removed'), e))).toEqual([LAMP]);
+  });
+
+  it('is refused, with why', () => {
+    const s = from(open(), names(3, 'un lume [B1]'));
+    const why = (item: string, of = s) => missingRefused(of, { item, answer: 'removed' });
+    expect(why(LAMP)).toBeUndefined();
+    expect(why('un orso')).toContain('no catalogued item');
+    expect(why('un vaso')).toContain('no complete look');
+    expect(why(LAMP, from(s, links(4, LAMP, 'un lume')))).toContain('“un lume” now');
+  });
+
+  it('is kept by a rebuild that finds no look', () => {
+    const s = open();
+    const fact = answers(2, LAMP, 'removed', s);
+    const rebuilt = run(KNOWN, fact);
+    expect(catalogueNow(rebuilt)[LAMP]?.removed).toBe(iso(2));
+    expect(run(KNOWN, event('missing', 2, { item: LAMP })).looks).toBeUndefined();
+  });
+});
+
+describe('what a missing item may be called now', () => {
+  it('is an item of its rarity first seen since it was last named, the most alike first', () => {
+    const s = run(
+      KNOWN,
+      names(1, 'una candela [B1]'),
+      names(2, 'una lampada [B1]'),
+      names(3, 'un orso [B1]', 'una lampadina [M1]', 'una lancia [B1] [equipaggiabile 🗡]'),
+      made(4, { name: 'una lampara' }),
+      names(5, 'una lampadina blu [B1]'),
+      page(
+        6,
+        [1, 1],
+        ['un vaso', 'un sasso', 'una candela', 'un orso', 'una lampara', 'una lampadina blu']
+      )
+    );
+    expect(missingItemsOf(s)).toMatchObject([
+      {
+        item: 'una lampada',
+        candidates: [
+          { item: 'una lampara', made: true },
+          { item: 'una lampadina blu', made: false, first: iso(5) },
+          { item: 'un orso', made: false },
+        ],
+      },
+    ]);
+  });
+
+  it('is measured by the characters two names share', () => {
+    expect(likeness('Un vaso', 'un vaso')).toBe(1);
+    expect(likeness('un vaso', 'xyz')).toBe(0);
+    expect(likeness('aaa', 'aa')).toBe(0.67);
+    expect(likeness('a', 'a')).toBe(1);
+    expect(likeness('', '')).toBe(0);
+  });
+
+  it('is refused for one whose name a new item took, never asked about before', () => {
+    const s = run(
+      names(0, 'un vaso [B1]'),
+      names(5, 'una giara [B1]'),
+      made(6, { name: 'un vaso' })
+    );
+    expect(namesRefused(s, { old: 'un vaso', new: 'una giara', answer: 'same' })).toContain(
+      'new item'
+    );
+    expect(
+      namesRefused(s, { old: 'un vaso', new: 'una giara', answer: 'different' })
+    ).toBeUndefined();
+  });
+});
+
+describe('what is told of a complete look', () => {
+  const OLD = 'la torta di @alice';
+  const NEW = 'la torta di alice';
+  const before = () => run(KNOWN, names(0, `${OLD} [B1]`), names(3, `${NEW} [B1]`));
+  const look = (h: number, o: Menu = {}) =>
+    page(h, [1, 1], ['un vaso', 'un sasso', NEW], {
+      message: `m${h}`,
+      cut: ['una lunga sc'],
+      ...o,
+    });
+
+  it('is announced once: what it found new', () => {
+    const s = before();
+    expect(told(s, look(5))).toMatchObject([
+      {
+        type: 'menuLookFound',
+        payload: {
+          look: { at: iso(5) },
+          items: [{ item: 'una lampada' }, { item: OLD }],
+          unknown: [{ label: 'una lunga sc' }],
+          pairs: [{ old: OLD, new: NEW }],
+        },
+      },
+    ]);
+    const seen = from(s, look(5));
+    expect(told(seen, look(6))).toEqual([]);
+    // Every finding of the latest is there still for the notice, which knows what was told.
+    expect(latestFound(from(seen, look(6)))?.items).toHaveLength(2);
+    expect(latestFound(s)).toBeNull();
+    const answer = answers(6, 'una lampada', 'exists', seen);
+    expect(told(seen, answer)).toMatchObject([
+      { type: 'missingItemAnswered', payload: { status: 'exists', before: 'open' } },
+    ]);
+    expect(told(from(seen, answer), look(7))).toMatchObject([
+      { payload: { items: [{ item: 'una lampada' }], unknown: [], pairs: [] } },
+    ]);
+  });
+
+  it('is one notice: an item of a pair told once, what is new alone', () => {
+    const found = latestFound(from(before(), look(5)));
+    if (found === null) throw new Error('no look');
+    const text = lookText(found);
+    expect(text).toContain('An item is not in it');
+    expect(text).toContain('“una lampada” [B1], last named 2026-11-06; now “la torta di alice”?');
+    expect(text.split(OLD)).toHaveLength(2);
+    expect(text).toContain('“una lunga sc…”');
+    const [item] = found.items;
+    if (item === undefined) throw new Error('no item');
+    const many = lookText({
+      look: { ...found.look, rarity: 'B1' },
+      items: Array.from({ length: 23 }, (_, i) => ({
+        ...item,
+        item: `la cosa ${i}`,
+        seen: { ...item.seen, last: null },
+        candidates: [],
+      })),
+      unknown: [{ label: 'un tale', rarity: 'B1', look: found.look }],
+      pairs: [],
+    });
+    expect(many).toContain('whole for [B1]');
+    expect(many).toContain('23 items are not in it');
+    expect(many).toContain('“la cosa 7” [B1], never named by the game\n- and 15 more');
+    expect(many).toContain('“un tale…” [B1]');
+    // Names however long: within a Telegram message.
+    const long = { ...item, item: 'x'.repeat(200) };
+    const [candidate] = item.candidates;
+    const [pair] = found.pairs;
+    if (candidate === undefined || pair === undefined) throw new Error('not found');
+    const names = { ...candidate, item: 'y'.repeat(200) };
+    const most = lookText({
+      look: found.look,
+      items: Array.from({ length: 99 }, () => ({ ...long, candidates: [names, names, names] })),
+      unknown: Array.from({ length: 99 }, () => ({
+        label: 'z'.repeat(54),
+        rarity: 'B10',
+        look: found.look,
+      })),
+      pairs: Array.from({ length: 99 }, () => ({ ...pair, old: 'o'.repeat(200), new: long.item })),
+    });
+    expect(most.length).toBeLessThan(4096);
+  });
+});

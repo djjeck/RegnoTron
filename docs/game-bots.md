@@ -1185,7 +1185,21 @@ is (it replies to nothing, and names no player), at its first message and at eac
 `items` (each `item`, `rarity`, empty where not told, and `tags`, none where not told), `message`,
 `edited`, for an edit `sent` (when the menu was first sent), and `playback`. An item its message has
 told already is left out, and an edit with no other publishes nothing, so pages turned back and
-forth cost no event.
+forth cost no event. **Its `page`** says which it shows: `number` and `of` (`Pagina <n>/<N>`), its
+`filter` as written, how many items are `selected`, and the names its buttons `cut`, without their
+dots; none where any of it is not told (an export, which has no buttons). A page with nothing
+selected, under no filter or one rarity's, is published the first time it is shown, every item of it
+told again, and once more if it changed, its look starting anew (§6.11).
+
+**What the picker lists** [M, live menus, Dec 2026]: the game's items, but for some it never tells
+of.
+
+- **No equipment** (`[equipaggiabile …]`: 0 of 112).
+- **None of the items of its player's own faction.**
+- **None of `L2` and above** while its text says `⚠️ Limite massimo di oggetti [L2] raggiunto`; and
+  once some are selected, others may be hidden.
+- **Everything else of a rarity it lists any of.**
+- A label longer than about 57 characters is cut, its rarity with it at times.
 
 - **From a selected item's line:** its name, rarity and tags, all told. A line that does not end in
   them is not read.
@@ -1568,6 +1582,9 @@ It is a floor, not the truth, while the turns are all it reads:
   the next start with the log, the amendments and pictures kept.
 - **Item names** (§6.10): the names that look alike and may be one item's, renamed by hand, as the
   owner answers them; every query answers an item under the name it has now.
+- **What the ingredient menu misses** (§6.11): the items a complete look at it did not list, each
+  removed, renamed or there all the same, as the owner answers; one removed says so in the
+  catalogue.
 - **Who discovered what** (§6.6): each item's and recipe's first turning up in the game this season,
   with who found it, and each item's first ownership in a group chat.
 - **Their profile** (§5.5), and who they are (`owner.player`: the account's id once told, else their
@@ -2039,8 +2056,8 @@ reaches the past too.
 - **The node's own facts** in its log, the forwarded creations (an item's, §6,
   `loregame-state.forwarded`; a guardian's, §6.7, `loregame-state.guardianForwarded`), the creations
   corrected (§6.4, `loregame-state.corrected`) and the owner's answers on item names (§6.10,
-  `loregame-state.names`), are read with the log's events, each at its place in it: a rebuild keeps
-  them as the live state did.
+  `loregame-state.names`) and on the items missing (§6.11, `loregame-state.missing`), are read with
+  the log's events, each at its place in it: a rebuild keeps them as the live state did.
 - **The same exports give the same state:** a rebuild is a function of the history, the log and the
   amendments. A history that does not fit (another format) is left in the store, logged, and the
   state is as it was. To undo one, put `state-before-history` back as `state` with the instance
@@ -2364,7 +2381,8 @@ normalised, and **no two names are made one but by the owner's answer for that v
   the node's own log (`loregame-state.names`), so a rebuild keeps it. Refused, with why: a name the
   catalogue does not list, the older name given as the newer, a name linked to another already or in
   a circle, two names that other answers tell different, or one whose old name was given to a new
-  item since. Names may chain (renamed twice).
+  item since. Names may chain (renamed twice). Any two catalogued names may be answered of, alike or
+  not.
 - **A link joins nothing kept.** Each record stays under the name it was seen with, and is joined
   when read (`src/linked.ts`), so a link undone gives each name exactly what it had. Every query
   answers so, every item under the name it has now, and takes any name it had: its creation is the
@@ -2405,3 +2423,62 @@ normalised, and **no two names are made one but by the owner's answer for that v
   for what tells the others apart, and when each name was last seen. What was lost under a new name
   before it is not known: a count joined from both may be over until the inventory is listed whole.
   A migration, not a rebuild, for the reason of 0.68.0's (§6.7).
+
+### 6.11 What a complete look at the ingredient menu misses
+
+The game's author may also remove an item, merge two, or give one a name that looks nothing like the
+old, and the bot says nothing of it [owner]. But `/generaricetta`'s menu lists the game's items,
+page by page (§5.14), so one turned through whole shows what exists (`src/looks.ts`, the section
+`looks`). **An absence decides nothing:** it raises a question, or adds a note to one, and the owner
+answers. Nothing is linked, merged or marked otherwise, and no name is normalised.
+
+- **A complete look** is one message of the menu, anyone's, in any chat heard, whose every page was
+  seen with the same filter, the same count of pages and nothing selected, in any order, each page
+  an edit. Pages seen with something selected count for none. A page that changed meanwhile, or
+  another count of pages, starts it again. The pages seen so far are kept across a restart, of the
+  eight latest looks. It is dated by when the menu was `sent`, as every edit is (§6.10), and by when
+  its last page was seen (`at`).
+- **It speaks of a rarity** only if it lists an item of it; with a filter, of the filter's alone, if
+  it lists any (a name cut short counts there). `state.menuLooks()` gives the latest at each rarity
+  (`coverage`), with how many items it listed.
+- **An item is missing** if it is of such a rarity and the menu lists none of its names (§6.10). It
+  is not where anything else may explain it:
+  - it is equipment, by its tags or its creation; or an item only forwarded, whose tags are not
+    known;
+  - a label cut short could be its own, even if it could be another's too;
+  - the bot named it, or it was made, no earlier than the menu was sent.
+- **A name cut short that no catalogued item explains** is `unknown`: selected in the menu, it is
+  read whole, and so catalogued. One that a later look with the same filter does not list is
+  dropped.
+- **A pair of names still open** (§6.10) whose newer name the look lists, and not the older, is
+  noted so (`look`: when, and where). Its status does not change.
+- **Each item missing** (`state.missingItems({ status?, item? })`) has its `status` and since when
+  (`at`), the `first` look that missed it and the `last`, when it was first and last `seen`, and its
+  `candidates`: the items of its rarity first seen after it was last named, equipment left out, ten
+  at most, those whose names share the most pairs of characters first (`likeness`, which orders them
+  and serves nothing else), each with whether a creation of its own is known (`made`), which an item
+  renamed has not.
+- **The owner's answer** is `actions.answerMissingItem({ item, answer })`, changed at will:
+  `removed`; `exists`, which hides it until a look begun after the answer misses it again, and asks
+  again; or `open`. **One renamed is answered with `answerItemNames`** (§6.10), and leaves the list
+  while the two are linked. Refused, with why: a name the catalogue does not list, one linked to
+  another, and an item no look misses. It is a dated fact of the node's own log, with the looks that
+  missed the item, so a rebuild keeps it, whatever looks it finds.
+- **A removed item stays** in the catalogue, the holdings, the history and the creations. Its entry
+  in `state.catalogue()` says when the owner answered (`removed`), for a consumer to offer it no
+  more.
+- **An item is missing no more**, whatever its status (`found`, how):
+  - `named`: the bot states it, by §6.10's rules, in a message sent after the last look that missed
+    it; for a removed one, after the owner's answer too.
+  - `taken`: a creation of its name dated after that look, or the bot's word on one of that name and
+    another rarity. The name is then another item's, which the catalogue keeps under the one entry a
+    name has: the entry is the new item's, and says `removed` no more. Should a later look miss that
+    one, it is a new question.
+  - `label`: a later look lists a label that may be its own. Only one still open.
+- **Announced**, live: `loregame-state.menuLookFound` (what a look found new: `items`, `unknown`,
+  `pairs`), `missingItemAnswered` (with the status `before`) and `missingItemFound` (with the status
+  it had). **The owner is told** (`ctx.notify`) in one notice per look, and only of what they were
+  not told: never of a look that history completes, whose findings the next live look tells if it
+  finds them still.
+- **An event that says no page is of no look,** and none is worked out from it: nothing is read back
+  from the log.

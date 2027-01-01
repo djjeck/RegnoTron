@@ -70,7 +70,8 @@
  *
  * **The ingredient picker** (docs/game-bots.md §5.14): the items `/generaricetta`'s menu names, on
  * its buttons and in its text, whoever's it is, as `loregame.ingredients`, at its first message and
- * at each edit that names one it had not (`src/ingredients.ts`).
+ * at each edit that names one it had not, or shows a page it had not with nothing selected
+ * (`src/ingredients.ts`), with the page it is: what a complete look at the menu is made of (§6.11).
  *
  * **A reset of the game** (docs/game-bots.md §5.9, #28): the bot's `Reset completato!`, in any
  * chat, is published as `loregame.reset` (`chat`, `message`), live or replayed; the question before
@@ -163,7 +164,7 @@ import {
 } from '#src/generators.ts';
 import { GiftWatch, type PlayerGift } from '#src/gifts.ts';
 import { type Health, HEALTH_STATES, type HealthKept, HealthWatch } from '#src/health.ts';
-import { parsePicker, PickerWatch } from '#src/ingredients.ts';
+import { parsePicker, parsePickerPage, PickerWatch } from '#src/ingredients.ts';
 import { pageOf, parseInventory } from '#src/inventory.ts';
 import {
   CASHOUT_COMMANDS,
@@ -1140,7 +1141,21 @@ const ingredientsEvent = z
           tags: z.array(z.string()).nullable().describe('None where the picker does not tell them'),
         })
       )
-      .describe('The items it names that this message had not told so yet, its cut names left out'),
+      .describe(
+        'The items it names that this message had not told so yet, its cut names left out; every one of its page where that page, nothing selected, was not told yet under its filter'
+      ),
+    page: z
+      .object({
+        number: z.number(),
+        of: z.number().describe('How many pages there are'),
+        filter: z.string().describe('Its filter, as written (`Nessuno`: none)'),
+        selected: z.number().describe('How many items are selected'),
+        cut: z
+          .array(z.string())
+          .describe('The names its buttons cut, as far as they show them, without the dots'),
+      })
+      .optional()
+      .describe('Which page of the picker it is; absent where not told (an export has no buttons)'),
     message: z.string().nullable().describe("The picker's message id in its chat, if known"),
     edited: z.literal(true).optional().describe('A page its buttons turned, or an item pressed'),
     sent: sentField,
@@ -1680,15 +1695,23 @@ export const loregamePlugin: Plugin = {
       );
     };
     const pickers = new PickerWatch();
-    /** The ingredient picker's items (§5.14), those its message had not told yet. */
+    /**
+     * The ingredient picker's items (§5.14), those its message had not told yet; all of a page a
+     * complete look at it needs (§6.11), the first time it is shown.
+     */
     const picker = (m: Inbound): void => {
-      const items = pickers.fresh(m.chat, m.id, parsePicker(m.text, m.buttons) ?? []);
-      if (items.length === 0) return;
+      const all = parsePicker(m.text, m.buttons) ?? [];
+      const page = parsePickerPage(m.text, m.buttons);
+      const fresh = pickers.fresh(m.chat, m.id, all);
+      const turned = pickers.turned(m.chat, m.id, page, all);
+      if (fresh.length === 0 && !turned) return;
+      const items = turned ? all : fresh;
       publish(
         INGREDIENTS_EVENT,
         {
           chat: m.chat,
           items,
+          ...(page === undefined ? {} : { page }),
           message: m.id ?? null,
           ...(m.edited === undefined ? {} : { edited: true as const }),
           ...sentOf(m),
