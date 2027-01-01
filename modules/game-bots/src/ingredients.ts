@@ -15,8 +15,9 @@
  *
  * A name typed in place of a button has the picker shown anew, under what the bot says of it.
  *
- * **A page of it** (`parsePickerPage`) says which it is (`Pagina <n>/<m>`), its filter, how many items
- * are selected, and the labels it cuts: what a complete look at the menu is made of (src/looks.ts).
+ * **A page of it** (`parsePickerPage`) says which it is (`Pagina <n>/<m>`; the only one where nothing
+ * says so nor turns it), its filter, how many items are selected, and the labels it cuts: what a
+ * complete look at the menu is made of (src/looks.ts).
  *
  * The other buttons (the pages', the filters', the confirmation's) start with neither mark, and the
  * filter menus are other texts: none of them names an item. Without buttons (an export), the text
@@ -119,6 +120,8 @@ export interface PickerPage {
 
 const HEAD = 'Seleziona ingredienti per la ricetta\n';
 const PAGE = /^Pagina (\d+)\/(\d+)$/mu;
+/** A button that turns the page, or its lock at an end: a picker of one page has none. */
+const TURNER = /^(?:◀|▶|🔒)\uFE0F?$/u;
 const COUNT = /^Selezionati: (\d+)\/\d+/mu;
 /** A cut's end: its dots, and what is left of a character it went through. */
 const CUT = /[\uD800-\uDFFF\uFFFD]*\.\.\.$/u;
@@ -132,7 +135,8 @@ export function filteredBy(filter: string): string | null | undefined {
 
 /**
  * The page a message of the bot's shows as the ingredient picker; none if it is not the picker, or
- * if its page, its filter, its count or its buttons are not told (an export's).
+ * if its page, its filter, its count or its buttons are not told (an export's). One that names no
+ * page is the first of one, if it lists an item and no button of it turns the page.
  */
 export function parsePickerPage(
   raw: string,
@@ -141,14 +145,17 @@ export function parsePickerPage(
   const all = raw.normalize('NFC').trim();
   if (buttons === undefined || !PICKER.test(all)) return undefined;
   const text = all.slice(all.lastIndexOf(HEAD));
-  const page = PAGE.exec(text);
+  const labels = buttons.flat().map((l) => l.normalize('NFC').trim());
+  const only =
+    labels.some((l) => MARK.test(l) && l.replace(MARK, '').trim() !== '') &&
+    !labels.some((l) => TURNER.test(l));
+  const page = PAGE.exec(text) ?? (only ? ['', '1', '1'] : null);
   const filter = FILTER.exec(text)?.[1]?.trim();
   const count = COUNT.exec(text);
   if (page === null || filter === undefined || count === null) return undefined;
   const [number, of] = [Number(page[1]), Number(page[2])];
   if (number < 1 || number > of) return undefined;
-  const cut = buttons.flat().flatMap((l) => {
-    const label = l.normalize('NFC').trim();
+  const cut = labels.flatMap((label) => {
     if (!MARK.test(label) || itemOn(label, '') !== undefined) return [];
     const name = label.replace(MARK, '').replace(CUT, '');
     return name.trim() === '' ? [] : [name];

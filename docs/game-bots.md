@@ -1185,11 +1185,12 @@ is (it replies to nothing, and names no player), at its first message and at eac
 `items` (each `item`, `rarity`, empty where not told, and `tags`, none where not told), `message`,
 `edited`, for an edit `sent` (when the menu was first sent), and `playback`. An item its message has
 told already is left out, and an edit with no other publishes nothing, so pages turned back and
-forth cost no event. **Its `page`** says which it shows: `number` and `of` (`Pagina <n>/<N>`), its
-`filter` as written, how many items are `selected`, and the names its buttons `cut`, without their
-dots; none where any of it is not told (an export, which has no buttons). A page with nothing
-selected, under no filter or one rarity's, is published the first time it is shown, every item of it
-told again, and once more if it changed, its look starting anew (§6.11).
+forth cost no event. **Its `page`** says which it shows: `number` and `of` (`Pagina <n>/<N>`; 1 of 1
+where there is no such line, if it lists an item and no button turns the page), its `filter` as
+written, how many items are `selected`, and the names its buttons `cut`, without their dots; none
+where any of it is not told (an export, which has no buttons). A page with nothing selected, under
+no filter or one rarity's, is published the first time it is shown, every item of it told again, and
+once more if it changed, its look starting anew (§6.11).
 
 **What the picker lists** [M, live menus, Dec 2026]: the game's items, but for some it never tells
 of.
@@ -1204,7 +1205,9 @@ of.
   it lists every item of the other special rarities (`R+`, a letter alone, §6.6) is not measured
   [?].
 - **Everything else of a ladder's or a craft's rarity it lists any of.**
-- A label longer than about 57 characters is cut, its rarity with it at times.
+- A label longer than about 57 characters is cut, its rarity with it at times. A name's line break
+  is one on its button too.
+- **A menu of one page** (a filter's, at times) has no `Pagina` line, and no `◀️`, `▶️` nor `🔒`.
 
 - **From a selected item's line:** its name, rarity and tags, all told. A line that does not end in
   them is not read.

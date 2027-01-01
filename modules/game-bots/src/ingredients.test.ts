@@ -169,6 +169,32 @@ describe('a page of the ingredient picker', () => {
     expect(parsePickerPage(again, [])).toMatchObject({ number: 1, of: 1, selected: 1, cut: [] });
   });
 
+  it('is the only one where no line says which, and no button turns it', () => {
+    const limbo = text(
+      'Usa i bottoni o scrivi il nome di un oggetto per selezionarlo.',
+      'Filtro attivo: Il Limbo Prova 1.0.1 🕚 [N3]',
+      'Selezionati: 0/7 (minimo 3)',
+      '⚠️ Limite massimo di oggetti [L2] raggiunto'
+    );
+    const rest = [['Filtra livello 🔍', 'Resetta filtri 🔄'], ['Annulla ❌']];
+    const cake = ['▫️ la torta rossa [N3]'];
+    expect(parsePickerPage(limbo, [cake, ...rest])).toEqual({
+      number: 1,
+      of: 1,
+      filter: 'Il Limbo Prova 1.0.1 🕚 [N3]',
+      selected: 0,
+      cut: [],
+    });
+    // A lock in an item's name turns nothing.
+    expect(parsePickerPage(limbo, [['▫️ 🔒 [N3]'], ...rest])).toMatchObject({ of: 1 });
+    for (const turner of ['◀️', '▶️', '🔒', '▶'])
+      expect(parsePickerPage(limbo, [cake, [turner], ...rest])).toBeUndefined();
+    // No item, or its buttons not known.
+    expect(parsePickerPage(limbo, rest)).toBeUndefined();
+    expect(parsePickerPage(limbo, [['▫️ '], ...rest])).toBeUndefined();
+    expect(parsePickerPage(limbo)).toBeUndefined();
+  });
+
   it('is none where any of it is not told', () => {
     expect(parsePickerPage(text(...FULL))).toBeUndefined();
     expect(parsePickerPage('Ciao', [])).toBeUndefined();

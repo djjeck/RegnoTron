@@ -1155,7 +1155,9 @@ const ingredientsEvent = z
           .describe('The names its buttons cut, as far as they show them, without the dots'),
       })
       .optional()
-      .describe('Which page of the picker it is; absent where not told (an export has no buttons)'),
+      .describe(
+        'Which page of the picker it is, 1 of 1 where it has one alone; absent where not told (an export has no buttons)'
+      ),
     message: z.string().nullable().describe("The picker's message id in its chat, if known"),
     edited: z.literal(true).optional().describe('A page its buttons turned, or an item pressed'),
     sent: sentField,

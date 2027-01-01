@@ -205,6 +205,26 @@ describe('a complete look at the ingredient menu, on the running node', () => {
     await run.core.stop();
   });
 
+  it('is complete at once for a menu of one page, which says none', async () => {
+    const run = await boot();
+    const filter = 'Il Bosco Inventato ⛅️ [B1]';
+    const text = (o: { selected?: string } = {}): string =>
+      menu(1, 1, { filter, ...o }).replace('\n\nPagina 1/1', '');
+    const time = run.clock.now();
+    const rest = [['Filtra livello 🔍', 'Resetta filtri 🔄'], ['Annulla ❌']];
+    const item = ['▫️ un vaso [B1]'];
+    // Empty, turned by a button, something selected: no look.
+    const id = await run.group(BOT, text(), { buttons: rest });
+    await run.edit(id, text(), { time, buttons: [item, ['🔒', '▶️'], ...rest] });
+    await run.edit(id, text({ selected: 'un vaso [B1]' }), { time, buttons: [item, ...rest] });
+    expect(run.read('menuLooks')).toEqual({ coverage: [], unknown: [] });
+    await run.edit(id, text(), { time, buttons: [item, ...rest] });
+    expect(run.read('menuLooks')).toMatchObject({ coverage: [{ rarity: 'B1', listed: 1 }] });
+    expect(names(missing(run))).toEqual(['un sasso', 'una lampada', 'una candela']);
+    expect(told(run)).toHaveLength(1);
+    await run.core.stop();
+  });
+
   it('needs no migration: a state without it is one before any look', async () => {
     const run = await boot();
     await run.settle();
