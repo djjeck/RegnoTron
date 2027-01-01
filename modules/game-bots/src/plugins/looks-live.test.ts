@@ -156,6 +156,81 @@ describe('a complete look at the ingredient menu, on the running node', () => {
     await rebuilt.core.stop();
   });
 
+  it('takes several answers as one fact and one change, kept by a rebuild', async () => {
+    const run = await boot();
+    await run.group(BOT, menu(1, 1), { buttons: buttons('un vaso [B1]') });
+    await run.settle();
+    const changes = run.of('loregame-state.changed').length;
+    const answers = [
+      { item: 'un sasso', answer: 'removed' },
+      { item: 'una lampada', answer: 'removed' },
+      { item: 'un vaso', answer: 'removed' },
+    ];
+    const taken = {
+      ok: true,
+      answered: ['un sasso', 'una lampada'],
+      refused: [{ item: 'un vaso', error: expect.stringContaining('no complete look') as string }],
+    };
+    expect(run.act('answerMissingItems', { answers })).toEqual(taken);
+    await run.settle();
+    // Given again: nothing written, nothing told.
+    expect(run.act('answerMissingItems', { answers })).toEqual(taken);
+    expect(run.act('answerMissingItems', { answers: [] })).toMatchObject({ ok: false });
+    await run.settle();
+    expect(run.of('loregame-state.changed')).toHaveLength(changes + 1);
+    expect(run.of('loregame-state.missing')).toMatchObject([{ answers: [{}, {}] }]);
+    expect(run.of('loregame-state.missingItemAnswered')).toEqual([]);
+    expect(run.of('loregame-state.missingItemsAnswered')).toMatchObject([
+      { items: [{ item: 'un sasso', before: 'open' }, { item: 'una lampada' }] },
+    ]);
+    await run.core.stop();
+    expect(run.act('answerMissingItems', { answers })).toEqual({ ok: false, error: 'not running' });
+    const since = '2026-10-01T00:00:00.000Z';
+    fs.writeFileSync(
+      path.join(docs(dir), 'history.json'),
+      JSON.stringify({ format: 1, version: '0.87.7', made: since, since, chats: {}, events: [] })
+    );
+    const rebuilt = await bootState(dir, { group: true, at: T0 + 2 * DAY });
+    expect(names(missing(rebuilt, { status: 'removed' }))).toEqual(['un sasso', 'una lampada']);
+    await rebuilt.core.stop();
+  });
+
+  it('reads what a look kept by 0.87.6 listed in the log, once', async () => {
+    const run = await boot();
+    await drops(run, 'bob', 'Un vaso [B1]');
+    const time = run.clock.now();
+    const id = await run.group(BOT, menu(1, 2), { buttons: buttons('Un vaso [B1]') });
+    await run.edit(id, menu(2, 2), { time, buttons: buttons('un sasso [B1]') });
+    await run.settle();
+    const pairs = (r: Run) => r.read('itemNames', {}) as { says?: { what: string } }[];
+    const before = pairs(run);
+    expect(before).toMatchObject([{ menu: { old: { is: 'missing' }, new: { is: 'listed' } } }]);
+    await run.core.stop();
+    /** The state as 0.87.6 kept it: how many were listed alone. */
+    const older = (): void => {
+      const file = path.join(docs(dir), 'state.json');
+      const kept = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+        state: { looks: { coverage: Record<string, object> } };
+      };
+      for (const c of Object.values(kept.state.looks.coverage)) {
+        Reflect.deleteProperty(c, 'names');
+        Reflect.deleteProperty(c, 'cut');
+      }
+      fs.writeFileSync(file, JSON.stringify(kept));
+    };
+    older();
+    const again = await bootState(dir, { group: true, at: T0 + 2 * DAY });
+    expect(pairs(again)).toEqual(before);
+    expect(told(again)).toEqual([]);
+    expect(fs.existsSync(path.join(docs(dir), 'menus-read.json'))).toBe(true);
+    await again.core.stop();
+    // Read once: a log that did not tell is not read at every start.
+    older();
+    const third = await bootState(dir, { group: true, at: T0 + 3 * DAY });
+    expect(pairs(third)).toMatchObject([{ says: { what: 'unknown' } }]);
+    await third.core.stop();
+  });
+
   it('tells nothing of history, and the next live look does', async () => {
     const run = await boot();
     await run.bot(menu(1, 1), { buttons: buttons('un vaso [B1]'), playback: true });

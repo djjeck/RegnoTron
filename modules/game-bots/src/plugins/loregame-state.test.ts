@@ -123,6 +123,7 @@ describe('the loregame-state node', () => {
       'loregame-state.itemNamesAnswered',
       'loregame-state.menuLookFound',
       'loregame-state.missingItemAnswered',
+      'loregame-state.missingItemsAnswered',
       'loregame-state.missingItemFound',
     ]);
     expect(Object.keys(m.interface.state ?? {})).toEqual([
@@ -179,6 +180,7 @@ describe('the loregame-state node', () => {
       'bestiaryForwarded',
       'answerItemNames',
       'answerMissingItem',
+      'answerMissingItems',
     ]);
     expect(m.config?.parse({})).toEqual({ pin: ['inventory.held', 'owner.as_of'] });
     const run = await bootState(dir);

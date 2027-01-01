@@ -10,6 +10,8 @@
  *   of a special one (src/rarity.ts): the menu lists players' items of `X`, and none of the game's own.
  * - **In doubt, an item is not missing:** a label cut short that could be its own (`couldBe`), the bot
  *   naming it since, or not known to be of those the menu lists.
+ * - **What the latest look at each rarity listed is kept** (`coverage`), so that any name can be asked
+ *   about since, by the same rules (`presenceOf`).
  * - **The bot's own word on an item, or a new item of its name, ends what was said of it** (`foundAs`).
  *
  * Names are compared as written, never normalised. Players write them, `__proto__` included: kept in
@@ -22,6 +24,7 @@ import {
   type ItemPairView,
   itemPairViewSchema,
   lookSchema,
+  type Presence,
 } from '#src/item-names.ts';
 import { isSpecialRarity } from '#src/rarity.ts';
 
@@ -75,8 +78,24 @@ export const looksSchema = z.object({
     .describe('The looks not complete yet, each with the pages seen, the latest last'),
   latest: lookSchema.nullable().describe('The look completed last'),
   coverage: z
-    .record(z.string(), z.object({ look: lookSchema, listed: z.number() }))
-    .describe('The latest complete look at each rarity, and how many items of it were listed'),
+    .record(
+      z.string(),
+      z.object({
+        look: lookSchema,
+        listed: z.number(),
+        names: z
+          .array(z.string())
+          .optional()
+          .describe(
+            'The items of it listed whole; absent from a state kept by game-bots 0.87.6 or earlier, until a start reads them in the log, or another look is seen'
+          ),
+        cut: z
+          .array(z.string())
+          .optional()
+          .describe('The labels the look cut short; absent as `names`'),
+      })
+    )
+    .describe('The latest complete look at each rarity, and what it listed of it'),
   missing: z
     .record(z.string(), missingSchema)
     .describe('The items a complete look did not list, by name, and what the owner said of each'),
@@ -176,21 +195,43 @@ export interface Asked {
 }
 
 /**
- * How many items of each rarity the look `done` listed, for those it speaks of: its filter's, if it
+ * The items of each rarity the look `done` listed whole, for those it speaks of: its filter's, if it
  * lists any; without a filter, each rarity an item listed whole has (`rarityOf`, where not told). Never
  * a special one.
  */
-function coverageOf(done: Listed, rarityOf: (name: string) => string): Map<string, number> {
-  const out = new Map<string, number>();
+export function coverageOf(
+  done: Listed,
+  rarityOf: (name: string) => string
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
   const only = done.look.rarity;
   for (const [name, told] of done.items) {
     const rarity = told === '' ? rarityOf(name) : told;
     if (!isSpecialRarity(rarity) && (only === null || rarity === only))
-      out.set(rarity, (out.get(rarity) ?? 0) + 1);
+      out.set(rarity, [...(out.get(rarity) ?? []), name]);
   }
-  if (!isSpecialRarity(only) && only !== null && done.cut.size > 0)
-    out.set(only, (out.get(only) ?? 0) + done.cut.size);
+  if (!isSpecialRarity(only) && only !== null && done.cut.size > 0 && !out.has(only))
+    out.set(only, []);
   return out;
+}
+
+/**
+ * Whether the latest complete look at its rarity lists the name `asked.names` gives, by the rules a
+ * look finds an item missing by (`withLook`): in doubt, not known.
+ */
+export function presenceOf(looks: Looks | undefined, asked: Asked): Presence {
+  const name = asked.names[0];
+  if (isSpecialRarity(asked.rarity)) return { is: 'unknown', at: null, why: 'special' };
+  const covered = own(looks?.coverage ?? {}, asked.rarity);
+  if (covered?.names === undefined) return { is: 'unknown', at: null, why: 'uncovered' };
+  const { at, sent } = covered.look;
+  if (covered.names.includes(name)) return { is: 'listed', at };
+  if (asked.kind === 'equipment') return { is: 'unknown', at, why: 'equipment' };
+  if (asked.kind === 'unknown') return { is: 'unknown', at, why: 'forwarded' };
+  if (asked.named >= ms(sent))
+    return { is: 'unknown', at: new Date(asked.named).toISOString(), why: 'named' };
+  if (covered.cut?.some((c) => couldBe(c, name)) === true) return { is: 'unknown', at, why: 'cut' };
+  return { is: 'missing', at, since: own(looks?.missing ?? {}, name)?.first.at ?? at };
 }
 
 /**
@@ -233,9 +274,14 @@ export function withLook(
   const covered = coverageOf(done, catalogue.rarityOf);
   const sent = ms(look.sent);
   let { missing, coverage } = looks;
-  for (const [rarity, n] of covered)
+  for (const [rarity, its] of covered)
     if (!isLater(own(coverage, rarity)?.look ?? look, look))
-      coverage = withKey(coverage, rarity, { look, listed: n });
+      coverage = withKey(coverage, rarity, {
+        look,
+        listed: its.length + (rarity === look.rarity ? cut.size : 0),
+        names: its,
+        cut: cuts,
+      });
   const isCut = (names: readonly string[]): boolean =>
     cuts.some((c) => names.some((n) => couldBe(c, n)));
   for (const { names, rarity, kind, named } of catalogue.items) {
@@ -334,12 +380,15 @@ export const missingFactSchema = missingAnswerSchema.extend(
   missingSchema.pick({ rarity: true, first: true, last: true }).shape
 );
 
+export type MissingFact = z.infer<typeof missingFactSchema>;
+
+/** Several answers given at once. */
+export const missingAnswersSchema = z.object({
+  answers: z.array(missingAnswerSchema).min(1).max(1000).describe('The answers, each on one item'),
+});
+
 /** `looks` with the owner's answer `f`, at `at`. */
-export function withMissingAnswer(
-  looks: Looks,
-  f: z.infer<typeof missingFactSchema>,
-  at: string
-): Looks {
+export function withMissingAnswer(looks: Looks, f: MissingFact, at: string): Looks {
   const { item, answer, rarity, first, last } = f;
   const was = own(looks.missing, item) ?? { item, rarity, raised: last.at, first, last };
   return { ...looks, missing: withKey(looks.missing, item, { ...was, status: answer, at }) };

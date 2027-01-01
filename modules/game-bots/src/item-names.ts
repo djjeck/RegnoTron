@@ -12,6 +12,8 @@
  * - **Evidence only ever tells two items apart** (`withMade`, `withStated`), and settles an open pair
  *   alone; on one the owner answered it is kept for them to see. That there is none proves nothing.
  *   Where a rule is in doubt, it proves nothing.
+ * - **What the data says is a suggestion** (`saysOf`): read from what the ingredient menu lists of the
+ *   two and when each was named, with its reasons, beside a pair still open. It settles nothing.
  * - **A link joins nothing kept:** what was seen stays under the name it was seen with, and is read
  *   under the current one (src/linked.ts), so that undoing it separates the two exactly. The one
  *   exception is an old name given to a new item, which its records must leave (`withJoined`).
@@ -495,8 +497,136 @@ export function withForwardedMade(names: ItemNames, item: string, at: string): I
     : { ...names, made: withKey(names.made, item, [...was, at].sort()) };
 }
 
+export const presenceSchema = z.object({
+  is: z
+    .enum(['listed', 'missing', 'unknown'])
+    .describe(
+      'listed, or missing: in the latest complete look at the ingredient menu that covers its rarity, or not in it where it should be; unknown: no look tells (`why`)'
+    ),
+  at: z
+    .string()
+    .nullable()
+    .describe(
+      'When that look was seen; of one named since, when it was named; none without either'
+    ),
+  since: z.string().optional().describe('Of one missing, the first look that missed it'),
+  why: z
+    .enum(['uncovered', 'special', 'equipment', 'forwarded', 'cut', 'named'])
+    .optional()
+    .describe(
+      'Of one unknown. uncovered: no complete look covers its rarity; special, equipment: the menu does not list its kind, or not all of it; forwarded: known by a forwarded creation alone; cut: a label cut short could be its own; named: the bot named it after the look'
+    ),
+});
+/** Whether the ingredient menu lists a name (`presenceOf`, src/looks.ts). */
+export type Presence = z.infer<typeof presenceSchema>;
+
+export const saysSchema = z.object({
+  what: z
+    .enum(['renamed', 'two', 'gone', 'unknown'])
+    .describe(
+      'renamed: probably one item, renamed; two: two items; gone: neither is in the game any more; unknown: the data does not tell yet'
+    ),
+  reasons: z
+    .array(z.string())
+    .describe('Why, in plain words; of `unknown`, what is not known and what would tell'),
+});
+/** What the data kept says of a pair still open: a suggestion, which settles nothing. */
+export type Says = z.infer<typeof saysSchema>;
+
+const DAY = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Rome',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+const EVIDENCE: Readonly<Record<NameEvidence['rule'], string>> = {
+  created: 'the newer name has a creation of its own, which an item renamed has not',
+  together: 'one message of the bot names both',
+  after: 'the bot named the older after the newer had appeared',
+};
+
+/** What a name's presence not known asks for: what would tell, or that nothing does. */
+function unknownWords(p: Presence, which: string, rarity: string): string | undefined {
+  if (p.is !== 'unknown') return undefined;
+  if (p.why === 'special')
+    return `the menu does not list every item of [${rarity}]: it cannot tell`;
+  if (p.why === 'equipment') return 'the menu lists no equipment: it cannot tell';
+  return p.why === 'cut'
+    ? `a name the menu cuts short could be the ${which}: select it there, and it is read whole`
+    : `a complete menu that lists [${rarity}] would tell: every page of it, nothing selected`;
+}
+
+/**
+ * What the data says of the pair `p`, open, by whether the menu lists each name (`menu`), when the
+ * bot last named each (`last`), whether the newer has a creation of its own (`made`), and whether
+ * other answers of the owner's rule out that the two are one (`refused`).
+ */
+export function saysOf(
+  p: ItemPair,
+  {
+    menu,
+    last,
+    made,
+    refused,
+  }: {
+    menu: { old: Presence; new: Presence };
+    last: { old: string | null };
+    made: boolean;
+    refused: boolean;
+  }
+): Says {
+  const day = (at: string): string => DAY.format(Date.parse(at));
+  const two = (reason: string): Says => ({ what: 'two', reasons: [reason] });
+  if (p.evidence !== null) return two(`${EVIDENCE[p.evidence.rule]}, on ${day(p.evidence.at)}`);
+  if (p.recreated !== null)
+    return two(`a new item was made under the older name on ${day(p.recreated.at)}`);
+  const { old, new: newer } = menu;
+  if (old.is === 'unknown' || newer.is === 'unknown') {
+    const words = [
+      unknownWords(old, 'older', p.rarity),
+      unknownWords(newer, 'newer', p.rarity),
+    ].flatMap((w) => w ?? []);
+    return { what: 'unknown', reasons: [...new Set(words)] };
+  }
+  if (old.is === 'listed')
+    return two(
+      newer.is === 'listed' ? 'the menu lists both names' : 'the menu still lists the older name'
+    );
+  if (newer.is === 'missing') return { what: 'gone', reasons: ['the menu lists neither name'] };
+  if (made) return two(EVIDENCE.created);
+  if (last.old !== null && Date.parse(last.old) >= Date.parse(p.since.new))
+    return two(`${EVIDENCE.after}, on ${day(last.old)}`);
+  if (refused)
+    return { what: 'unknown', reasons: ['your other answers already say what one of them is'] };
+  return {
+    what: 'renamed',
+    reasons: [
+      'the menu lists the newer name alone',
+      'no creation of the newer name is known, and an item renamed has none',
+      ...(last.old === null
+        ? []
+        : [
+            `the bot last named the older on ${day(last.old)}, before the newer first appeared, on ${day(p.since.new)}`,
+          ]),
+    ],
+  };
+}
+
 /** A pair as its reader sees it: with when each name was first and last seen. */
 export const itemPairViewSchema = itemPairSchema.omit({ since: true }).extend({
+  menu: z
+    .object({ old: presenceSchema, new: presenceSchema })
+    .optional()
+    .describe('Whether the ingredient menu lists each name; absent for a pair joined for good'),
+  says: saysSchema
+    .optional()
+    .describe('What the data says of a pair still open: a suggestion, for the owner to answer'),
+  settled: z
+    .enum(['links', 'missing'])
+    .optional()
+    .describe(
+      'The pair itself is not answered, and its `status` follows from other answers of the owner’s, for as long as they stand. links: both names are one item’s already; missing: they said what became of the older name (answerMissingItem), so the newer is another item'
+    ),
   seen: z
     .object({
       old: z.object({ first: z.string(), last: z.string().nullable() }),

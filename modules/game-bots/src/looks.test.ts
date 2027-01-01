@@ -5,11 +5,15 @@ import { announce, reduce as reduceOne } from '#test/refs.ts';
 import { likeness, lookText, type MissingStatus } from './looks.ts';
 import {
   catalogueNow,
+  holdsUnreadLook,
   initialState,
   itemNamesOf,
   latestFound,
   type LoreState,
   menuLooksOf,
+  MENUS_LOG_EVENT,
+  menusInLog,
+  missingAnswersOf,
   missingItemsOf,
   missingRefused,
   namesRefused,
@@ -421,6 +425,215 @@ describe('a pair of names a complete look tells apart no more', () => {
   });
 });
 
+describe('what the data says of a pair of names', () => {
+  const OLD = 'la torta di @alice';
+  const NEW = 'la torta di alice';
+  const pair = (s: LoreState, old = OLD) => itemNamesOf(s).find((p) => p.old === old);
+  const raised = (rarity = 'B1') =>
+    run(names(0, `${OLD} [${rarity}]`), names(24, `${NEW} [${rarity}]`));
+  /** A menu of one page seen at `h`, its own message. */
+  const menu = (h: number, items: string[], m: Menu = {}) =>
+    page(h, [1, 1], items, { message: `m${h}`, ...m });
+  const unknownOf = (s: LoreState, side: 'old' | 'new' = 'old') => pair(s)?.menu?.[side];
+
+  it('is renamed where the menu lists the newer alone, which nothing made, the older named before', () => {
+    const s = from(raised(), menu(30, [NEW]), menu(50, [NEW]));
+    expect(pair(s)).toMatchObject({
+      status: 'open',
+      by: null,
+      menu: {
+        old: { is: 'missing', at: iso(50), since: iso(30) },
+        new: { is: 'listed', at: iso(50) },
+      },
+      says: {
+        what: 'renamed',
+        reasons: [
+          'the menu lists the newer name alone',
+          'no creation of the newer name is known, and an item renamed has none',
+          'the bot last named the older on 6 Nov 2026, before the newer first appeared, on 7 Nov 2026',
+        ],
+      },
+    });
+    // It settles nothing, nor is it said once the owner has answered.
+    expect(s.names.pairs[0]?.status).toBe('open');
+    const same = pair(from(s, links(51, OLD, NEW)));
+    expect(same).toMatchObject({ status: 'same', menu: { old: { is: 'missing' } } });
+    expect(same).not.toHaveProperty('says');
+    // A creation of the newer, after it was first seen: another item's.
+    expect(pair(from(s, made(51, { name: NEW })))?.says).toEqual({
+      what: 'two',
+      reasons: ['the newer name has a creation of its own, which an item renamed has not'],
+    });
+    // Another answer says already what the older is.
+    const other = from(s, names(52, 'la crostata [B1]'), links(53, OLD, 'la crostata'));
+    expect(pair(other)?.says?.what).toBe('unknown');
+    // A newer name an older item was renamed to: that item's creation is none of its own.
+    const third = run(made(-9, { name: 'il dolce' }), names(-8, 'il dolce [B1]'));
+    const joined = from(
+      from(third, names(0, `${OLD} [B1]`), names(24, `${NEW} [B1]`), menu(30, [NEW])),
+      links(31, 'il dolce', NEW)
+    );
+    expect(pair(joined)?.says?.what).toBe('renamed');
+  });
+
+  it('is two where the menu lists both: settled at once by a menu sent since the newer appeared', () => {
+    const pages = [
+      page(30, [1, 2], [OLD], { message: 'm' }),
+      page(30.1, [2, 2], [NEW], { message: 'm', sent: 30 }),
+    ];
+    expect(pair(from(raised(), ...pages))).toMatchObject({
+      status: 'different',
+      by: 'evidence',
+      evidence: { rule: 'after' },
+      menu: { old: { is: 'listed' }, new: { is: 'listed' } },
+    });
+    // The newer first seen in that very menu: it proves nothing, and says so much.
+    const first = from(run(names(0, `${OLD} [B1]`)), ...pages);
+    expect(pair(first)).toMatchObject({
+      status: 'open',
+      says: { what: 'two', reasons: ['the menu lists both names'] },
+    });
+    // The next one settles it.
+    expect(pair(from(first, menu(40, [OLD, NEW])))?.status).toBe('different');
+  });
+
+  it('is two by what the game said, once the owner asks again', () => {
+    const s = from(raised(), names(25, `${OLD} [B1]`), links(26, OLD, NEW, 'open'));
+    expect(pair(s)?.says).toEqual({
+      what: 'two',
+      reasons: ['the bot named the older after the newer had appeared, on 7 Nov 2026'],
+    });
+    const anew = from(raised(), made(48, { name: OLD }));
+    expect(pair(anew)?.says?.reasons).toEqual([
+      'a new item was made under the older name on 8 Nov 2026',
+    ]);
+  });
+
+  it('is that both are gone where the menu lists neither', () => {
+    const s = from(raised(), menu(30, ['un vaso']));
+    expect(pair(s)?.says).toEqual({ what: 'gone', reasons: ['the menu lists neither name'] });
+  });
+
+  it('is not known where no look tells, with what would', () => {
+    const tells = (rarity: string) =>
+      `a complete menu that lists [${rarity}] would tell: every page of it, nothing selected`;
+    expect(pair(raised())).toMatchObject({
+      menu: {
+        old: { is: 'unknown', at: null, why: 'uncovered' },
+        new: { is: 'unknown', at: null, why: 'uncovered' },
+      },
+      says: { what: 'unknown', reasons: [tells('B1')] },
+    });
+    // The newer appeared since the look: the older alone is known to be gone.
+    const since = from(
+      run(names(0, `${OLD} [B1]`)),
+      menu(10, ['un vaso']),
+      names(24, `${NEW} [B1]`)
+    );
+    expect(pair(since)).toMatchObject({
+      menu: { old: { is: 'missing' }, new: { is: 'unknown', why: 'named', at: iso(24) } },
+      says: { what: 'unknown', reasons: [tells('B1')] },
+    });
+    // A look at another rarity tells nothing of it.
+    expect(unknownOf(from(raised(), menu(30, ['un pesce [M2]'])))?.why).toBe('uncovered');
+    const cut = from(raised(), menu(30, [NEW], { cut: ['la torta di @al'] }));
+    expect(unknownOf(cut)).toEqual({ is: 'unknown', at: iso(30), why: 'cut' });
+    expect(pair(cut)?.says?.reasons).toEqual([
+      'a name the menu cuts short could be the older: select it there, and it is read whole',
+    ]);
+    // Edited since, its menu sent before the older was last named.
+    expect(unknownOf(from(raised(), menu(30, [NEW], { sent: -1 })))).toMatchObject({
+      why: 'named',
+      at: iso(0),
+    });
+    const special = from(raised('X'), menu(30, [`${NEW} [X]`]));
+    expect(unknownOf(special)?.why).toBe('special');
+    expect(pair(special)?.says?.reasons).toEqual([
+      'the menu does not list every item of [X]: it cannot tell',
+    ]);
+    const worn = run(
+      names(0, `${OLD} [B1] [equipaggiabile 🗡]`),
+      names(24, `${NEW} [B1] [equipaggiabile 🗡]`),
+      menu(30, ['un vaso'])
+    );
+    expect(unknownOf(worn)?.why).toBe('equipment');
+    expect(pair(worn)?.says?.reasons).toEqual(['the menu lists no equipment: it cannot tell']);
+    const forwarded = run(
+      event('forwarded', 0, { item: OLD, rarity: 'B1', at: iso(-5) }),
+      names(24, `${NEW} [B1]`),
+      menu(30, [NEW])
+    );
+    expect(unknownOf(forwarded)?.why).toBe('forwarded');
+  });
+
+  it('is not asked where other answers say it: both names one item’s, until one is undone', () => {
+    const LAST = 'La torta di alice';
+    const three = from(raised(), names(48, `${LAST} [B1]`));
+    const open = (s: LoreState) => itemNamesOf(s, { status: 'open' }).map((p) => [p.old, p.new]);
+    expect(open(three)).toEqual([
+      [OLD, NEW],
+      [OLD, LAST],
+      [NEW, LAST],
+    ]);
+    const one = from(three, links(49, OLD, NEW), links(50, NEW, LAST));
+    expect(open(one)).toEqual([]);
+    expect(itemNamesOf(one, { status: 'same' })).toHaveLength(3);
+    const settled = itemNamesOf(one).find((p) => p.old === OLD && p.new === LAST);
+    expect(settled).toMatchObject({ status: 'same', by: 'owner', at: iso(50), settled: 'links' });
+    expect(settled).not.toHaveProperty('says');
+    // Kept as it was: derived when read.
+    expect(one.names.pairs[1]).toMatchObject({ status: 'open', by: null });
+    expect(open(from(one, links(51, NEW, LAST, 'open')))).toEqual([
+      [OLD, LAST],
+      [NEW, LAST],
+    ]);
+    // A look asks of none of them, nor is a name like theirs raised as news.
+    const e = menu(60, [LAST]);
+    expect(latestFound(from(one, e))?.pairs).toEqual([]);
+  });
+
+  it('is not asked where the owner said what became of the older, until that is undone', () => {
+    const s = from(raised(), menu(30, [NEW]));
+    for (const answer of ['removed', 'exists'] as const) {
+      const gone = from(s, answers(31, OLD, answer, s));
+      expect(itemNamesOf(gone, { status: 'open' })).toEqual([]);
+      expect(pair(gone)).toMatchObject({
+        status: 'different',
+        by: 'owner',
+        at: iso(31),
+        settled: 'missing',
+      });
+      expect(latestFound(gone)?.pairs).toEqual([]);
+      const back = from(gone, answers(32, OLD, 'open', gone));
+      expect(pair(back)).toMatchObject({ status: 'open', says: { what: 'renamed' } });
+    }
+  });
+
+  it('is told of a look kept without what it listed, once the log is read for it', () => {
+    const menuPages = [
+      page(30, [1, 2], [NEW], { message: 'm' }),
+      page(30.1, [2, 2], ['un vaso'], { message: 'm', sent: 30, cut: ['una lunga sc'] }),
+    ];
+    const s = from(raised(), ...menuPages);
+    if (s.looks === undefined) throw new Error('no look');
+    expect(holdsUnreadLook(s)).toBe(false);
+    const { look, listed } = s.looks.coverage['B1'] as NonNullable<
+      (typeof s.looks.coverage)[string]
+    >;
+    const old: LoreState = { ...s, looks: { ...s.looks, coverage: { B1: { look, listed } } } };
+    expect(stateSchema.safeParse(old).success).toBe(true);
+    expect(holdsUnreadLook(old)).toBe(true);
+    expect(unknownOf(old)?.why).toBe('uncovered');
+    const read = (entries: BusEvent[]) =>
+      from(old, { type: MENUS_LOG_EVENT, t: T, menus: menusInLog(old, entries) } as BusEvent);
+    const log = [names(1, 'x [B1]'), ...menuPages, menu(20, ['un vaso'])];
+    expect(read(log).looks).toEqual(s.looks);
+    expect(pair(read(log))?.says?.what).toBe('renamed');
+    // Not whole in the log: not told.
+    expect(read(menuPages.slice(1)).looks).toEqual(old.looks);
+  });
+});
+
 describe('the owner’s answer on an item missing', () => {
   const MENU = ['un vaso', 'un sasso'];
   const LAMP = 'una lampada';
@@ -541,6 +754,43 @@ describe('the owner’s answer on an item missing', () => {
     expect(why('un orso')).toContain('no catalogued item');
     expect(why('un vaso')).toContain('no complete look');
     expect(why(LAMP, from(s, links(4, LAMP, 'un lume')))).toContain('“un lume” now');
+  });
+
+  it('may be of several at once: one event, told as one', () => {
+    const s = run(KNOWN, page(1, [1, 1], ['un vaso']));
+    const asked = [
+      { item: LAMP, answer: 'exists' as const },
+      { item: 'un sasso', answer: 'removed' as const },
+      { item: 'un vaso', answer: 'removed' as const },
+      { item: LAMP, answer: 'removed' as const },
+    ];
+    const { facts, same, refused } = missingAnswersOf(s, asked);
+    // Of an item answered twice, the last.
+    expect(facts.map((f) => [f.item, f.answer])).toEqual([
+      [LAMP, 'removed'],
+      ['un sasso', 'removed'],
+    ]);
+    expect(same).toEqual([]);
+    expect(refused).toMatchObject([{ item: 'un vaso' }]);
+    const e = event('missing', 2, { answers: facts });
+    expect(told(s, e)).toMatchObject([
+      {
+        type: 'missingItemsAnswered',
+        payload: {
+          items: [
+            { item: 'un sasso', status: 'removed', before: 'open' },
+            { item: LAMP, status: 'removed', before: 'open' },
+          ],
+        },
+      },
+    ]);
+    const gone = from(s, e);
+    expect(missing(gone, 'removed')).toEqual(['un sasso', LAMP]);
+    expect(missingAnswersOf(gone, asked.slice(3))).toEqual({
+      facts: [],
+      same: [LAMP],
+      refused: [],
+    });
   });
 
   it('is kept by a rebuild that finds no look', () => {

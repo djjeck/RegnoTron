@@ -457,7 +457,8 @@ answer: nothing kept is joined, only read together, so that every query answers 
 its current name and takes any name it had (`state.get` alone gives the records as kept). A
 consumer:
 
-- shows the pairs to the owner from `state.itemNames({ status: 'open' })`, and hears
+- shows the pairs to the owner from `state.itemNames({ status: 'open' })`, each with whether the
+  ingredient menu lists its names (`menu`) and what the data says of it (`says`), and hears
   `loregame-state.itemNamesRaised`, `itemNamesSettled` and `itemNamesAnswered`;
 - holds, if it reports discoveries, a `loregame-state.discovery` that says `maybe` (the older names
   it may be) until its pairs are told;
@@ -476,11 +477,14 @@ and turn every page, under one filter, or none. A consumer:
   may be called now), and the names to be read whole, by selecting them in the menu, from
   `state.menuLooks()`'s `unknown`;
 - answers with `actions.answerMissingItem({ item, answer })` (`removed`, `exists` or `open`), or, of
-  an item renamed, `actions.answerItemNames({ old: item, new, answer: 'same' })`;
-- hears `loregame-state.menuLookFound`, `missingItemAnswered` and `missingItemFound`;
+  an item renamed, `actions.answerItemNames({ old: item, new, answer: 'same' })`; of several at
+  once, `actions.answerMissingItems({ answers })`, one change whatever their number;
+- asks once of an item that is the older name of an open pair: an answer on it settles the pair;
+- hears `loregame-state.menuLookFound`, `missingItemAnswered`, `missingItemsAnswered` and
+  `missingItemFound`;
 - offers no item whose entry in `state.catalogue()` says `removed`;
 - finds the schemas in `@regnotron/game-bots/looks.ts` (`missingItemSchema`, `missingAnswerSchema`,
-  `menuLooksSchema`, `lookFoundSchema`).
+  `missingAnswersSchema`, `menuLooksSchema`, `lookFoundSchema`).
 
 It keeps **who discovered what** this season (the section `discoveries`, docs/game-bots.md §6.6):
 **an item is discovered by its first owner**, whatever its rarity: its first drop for anyone, first

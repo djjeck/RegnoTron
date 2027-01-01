@@ -2391,6 +2391,22 @@ normalised, and **no two names are made one but by the owner's answer for that v
   a circle, two names that other answers tell different, or one whose old name was given to a new
   item since. Names may chain (renamed twice). Any two catalogued names may be answered of, alike or
   not.
+- **What the data says** of a pair still open (`says`) is a suggestion beside it, with its reasons
+  in plain words: the owner's answer alone settles it. It is read from whether the ingredient menu
+  lists each name (`menu`, §6.11), and when each was named:
+  - `renamed`: the menu lists the newer name and not the older, no creation of the newer is known,
+    and the bot last named the older before the newer was first seen.
+  - `two`: the menu lists both, or the older still; or the game's words tell them apart, where the
+    owner asks again. A menu sent after the newer name was first seen that lists the older settles
+    the pair by itself (`after`): only one that first showed the newer leaves both listed and the
+    pair open, since a rename between two of its pages would look the same.
+  - `gone`: the menu lists neither.
+  - `unknown`: no look tells of one of them, with what would.
+- **A pair whose answer follows from the owner's others is not asked** (`settled`), for as long as
+  they stand: `links`, both names are one item's already (`same`); `missing`, they said what became
+  of the older name (§6.11: removed, or still there), so the newer is another item (`different`). It
+  is worked out at each read, and the pair is kept as it was: undo the other answer, and it is open
+  again.
 - **A link joins nothing kept.** Each record stays under the name it was seen with, and is joined
   when read (`src/linked.ts`), so a link undone gives each name exactly what it had. Every query
   answers so, every item under the name it has now, and takes any name it had: its creation is the
@@ -2450,7 +2466,10 @@ answers. Nothing is linked, merged or marked otherwise, and no name is normalise
   it lists any (a name cut short counts there). **Never of a special rarity** (`isSpecialRarity`,
   §6.6): the menu leaves out the game's own `X` items beside players' (§5.14), and whether it does
   those of the others is not known. `state.menuLooks()` gives the latest at each rarity
-  (`coverage`), with how many items it listed.
+  (`coverage`), with how many items it listed. What it listed is kept too, so that any name may be
+  asked about since: a name of a pair (§6.10) is `listed`; `missing`, by the rules below, each name
+  for itself; or `unknown`, and why. A start that finds a look kept without it (by game-bots 0.87.6)
+  reads the menu's pages in the log once.
 - **An item is missing** if it is of such a rarity and the menu lists none of its names (§6.10). It
   is not where anything else may explain it:
   - it is equipment, by its tags or its creation; or an item only forwarded, whose tags are not
@@ -2473,7 +2492,9 @@ answers. Nothing is linked, merged or marked otherwise, and no name is normalise
   again; or `open`. **One renamed is answered with `answerItemNames`** (§6.10), and leaves the list
   while the two are linked. Refused, with why: a name the catalogue does not list, one linked to
   another, and an item no look misses. It is a dated fact of the node's own log, with the looks that
-  missed the item, so a rebuild keeps it, whatever looks it finds.
+  missed the item, so a rebuild keeps it, whatever looks it finds. **Several at once** are
+  `actions.answerMissingItems({ answers })`: one fact, one change of the state, and one
+  announcement, one refused stopping none of the others.
 - **A removed item stays** in the catalogue, the holdings, the history and the creations. Its entry
   in `state.catalogue()` says when the owner answered (`removed`), for a consumer to offer it no
   more.
@@ -2486,9 +2507,9 @@ answers. Nothing is linked, merged or marked otherwise, and no name is normalise
     one, it is a new question.
   - `label`: a later look lists a label that may be its own. Only one still open.
 - **Announced**, live: `loregame-state.menuLookFound` (what a look found new: `items`, `unknown`,
-  `pairs`), `missingItemAnswered` (with the status `before`) and `missingItemFound` (with the status
-  it had). **The owner is told** (`ctx.notify`) in one short notice per look (how many by rarity,
-  five names at most), and only of what they were not told: never of a look that history completes,
-  whose findings the next live look tells if it finds them still.
-- **An event that says no page is of no look,** and none is worked out from it: nothing is read back
-  from the log.
+  `pairs`), `missingItemAnswered` (with the status `before`), `missingItemsAnswered` (the `items` of
+  several answers given at once, each so) and `missingItemFound` (with the status it had). **The
+  owner is told** (`ctx.notify`) in one short notice per look (how many by rarity, five names at
+  most), and only of what they were not told: never of a look that history completes, whose findings
+  the next live look tells if it finds them still.
+- **An event that says no page is of no look,** and none is worked out from it.

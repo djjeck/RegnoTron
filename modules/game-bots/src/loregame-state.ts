@@ -70,8 +70,9 @@
  *   What reads the state reads it with the links applied (`linked`, src/linked.ts).
  *
  * - **The looks at the ingredient menu** (`looks`, docs/game-bots.md §6.11, src/looks.ts): the items a
- *   complete look did not list, each a question the owner answers (`loregame.missing`, the node's);
- *   absent until a page of the menu is seen.
+ *   complete look did not list, each a question the owner answers (`loregame.missing`, the node's,
+ *   of one or of several at once), and what the latest at each rarity did list; absent until a page of
+ *   the menu is seen.
  *
  * Any other outcome (a "too soon", a fight lost, the item lost) changes nothing: the state records
  * facts, and the parser has already read the reply. An item or a player may be named anything
@@ -156,11 +157,14 @@ import {
   itemNamesSchema,
   type ItemPair,
   type ItemPairView,
+  lookSchema,
   type Made,
   type Making,
   nameAnswerSchema,
   type NamesAnswered,
   pairOf,
+  type Presence,
+  saysOf,
   type Stated,
   withAnswer,
   withForwardedMade,
@@ -193,20 +197,26 @@ import {
 import {
   type Asked,
   CANDIDATES,
+  coverageOf,
   foundAs,
   initialLooks,
   isExplained,
   isUnasked,
   likeness,
+  type Look,
   type LookFound,
+  type Looks,
   looksSchema,
   type MenuLooks,
   type Missing,
   type MissingAnswered,
+  type MissingFact,
   missingFactSchema,
   type MissingItem,
+  presenceOf,
   type Said,
   sameLook,
+  type SeenPage,
   type UnknownLabel,
   withLook,
   withMissingAnswer,
@@ -398,8 +408,9 @@ export const NAMES_RECORD = `${LOREGAME_STATE}.names`;
 
 /**
  * The owner's answer on an item the ingredient menu did not list (docs/game-bots.md §6.11): the
- * node's `actions.answerMissingItem`, written to its own log as `MISSING_RECORD` and handed to the
- * reducer as this, as `NAMES_EVENT` is.
+ * node's `actions.answerMissingItem`, or several at once (`answers`), its `answerMissingItems`:
+ * written to its own log as one `MISSING_RECORD` and handed to the reducer as this, as `NAMES_EVENT`
+ * is.
  */
 export const MISSING_EVENT = `${LOREGAME_PARSER}.missing`;
 /** The dated fact of an answer on an item missing, read back as `MISSING_EVENT`. */
@@ -411,6 +422,12 @@ export const MISSING_RECORD = `${LOREGAME_STATE}.missing`;
  * handed to the reducer by the node at a start.
  */
 export const NAMES_LOG_EVENT = `${LOREGAME_PARSER}.namesSeen`;
+
+/**
+ * What the event log tells of the complete looks kept without what they listed (`menusInLog`).
+ * Never published, handed to the reducer by the node at a start.
+ */
+export const MENUS_LOG_EVENT = `${LOREGAME_PARSER}.menusSeen`;
 
 /**
  * The parser's events it applies: the owner's turns, the bans, the accumulo, the trainings, the
@@ -483,6 +500,7 @@ export const CONSUMES: readonly string[] = [
   NAMES_EVENT,
   NAMES_LOG_EVENT,
   MISSING_EVENT,
+  MENUS_LOG_EVENT,
 ];
 
 /**
@@ -2699,6 +2717,77 @@ const saidIn = (s: LoreState, e: BusEvent): Said => ({ stated: statedIn(e), made
 const foundBy = (s: LoreState, item: string): readonly string[] =>
   nameLinksOf(s.names).now.has(item) ? [item] : namesHad(s, item);
 
+/** The page of the ingredient menu an event shows, with nothing selected; none if it shows none. */
+function pageIn(e: BusEvent): SeenPage | undefined {
+  const p = e.type === INGREDIENTS_EVENT ? pickerPageSchema.safeParse(e).data : undefined;
+  if (p === undefined || p.page.selected > 0 || filteredBy(p.page.filter) === undefined)
+    return undefined;
+  const { number, of, filter, cut } = p.page;
+  const sent = asIso(typeof e['sent'] === 'number' ? e['sent'] : e.t);
+  const { chat, message, items } = p;
+  return { chat, message, sent, at: asIso(e.t), number, of, filter, items, cut };
+}
+
+/** The answers on items missing an event gives: one, or several at once. */
+function missingFactsIn(e: BusEvent): MissingFact[] {
+  const several = z.looseObject({ answers: z.array(missingFactSchema) }).safeParse(e).data;
+  if (several !== undefined) return several.answers;
+  const one = missingFactSchema.safeParse(e).data;
+  return one === undefined ? [] : [one];
+}
+
+const menusLogSchema = z.looseObject({
+  menus: z.record(
+    z.string(),
+    z.object({ look: lookSchema, names: z.array(z.string()), cut: z.array(z.string()) })
+  ),
+});
+
+/** The looks kept without what they listed (a state kept by game-bots 0.87.6), by rarity. */
+const unreadLooks = (s: LoreState): [string, Look][] =>
+  Object.entries(s.looks?.coverage ?? {}).flatMap(([rarity, c]) =>
+    c.names === undefined && !isSpecialRarity(rarity) ? [[rarity, c.look] as [string, Look]] : []
+  );
+/** Whether the state keeps a look without what it listed (§6.11). */
+export const holdsUnreadLook = (s: LoreState): boolean => unreadLooks(s).length > 0;
+
+/**
+ * What the looks `s` keeps without it listed, by rarity, as the log's `entries` tell: the very looks,
+ * completed again by the same rules. One the log does not hold whole is not told.
+ */
+export function menusInLog(
+  s: LoreState,
+  entries: readonly BusEvent[]
+): z.infer<typeof menusLogSchema>['menus'] {
+  const unread = unreadLooks(s);
+  const found = new Map<string, z.infer<typeof menusLogSchema>['menus'][string]>();
+  let looks = initialLooks();
+  for (const e of [...entries].sort((a, b) => a.t - b.t)) {
+    const p = pageIn(e);
+    if (p === undefined) continue;
+    const page = withPage(looks, p);
+    looks = page.looks;
+    const { done } = page;
+    if (done === undefined) continue;
+    const covered = coverageOf(done, (name) => ownOf(s.catalogue, name)?.rarity ?? '');
+    for (const [rarity, look] of unread)
+      if (sameLook(look, done.look))
+        found.set(rarity, { look, names: covered.get(rarity) ?? [], cut: [...done.cut] });
+  }
+  return Object.fromEntries(found);
+}
+
+/** `looks` with what the log told of those kept without what they listed. */
+function withMenusRead(looks: Looks, e: BusEvent): Looks {
+  const coverage = { ...looks.coverage };
+  for (const [rarity, m] of Object.entries(menusLogSchema.safeParse(e).data?.menus ?? {})) {
+    const kept = ownOf(coverage, rarity);
+    if (kept !== undefined && kept.names === undefined && sameLook(kept.look, m.look))
+      coverage[rarity] = { ...kept, names: m.names, cut: m.cut };
+  }
+  return { ...looks, coverage };
+}
+
 /**
  * What an event tells of the items the ingredient menu lists (§6.11), once the rest is applied: the
  * owner's answer, an item missing that the game names again, and a page of the menu.
@@ -2707,22 +2796,17 @@ function reduceLooks(state: LoreState, e: BusEvent): LoreState {
   const was = state.looks ?? initialLooks();
   let looks = was;
   let { names } = state;
-  if (e.type === MISSING_EVENT) {
-    const f = missingFactSchema.safeParse(e).data;
-    if (f !== undefined) looks = withMissingAnswer(looks, f, asIso(e.t));
-  }
+  if (e.type === MISSING_EVENT)
+    for (const f of missingFactsIn(e)) looks = withMissingAnswer(looks, f, asIso(e.t));
+  if (e.type === MENUS_LOG_EVENT) looks = withMenusRead(looks, e);
   if (Object.keys(looks.missing).length > 0)
     looks = withoutFound(looks, saidIn(state, e), (item) => foundBy(state, item));
-  const p = e.type === INGREDIENTS_EVENT ? pickerPageSchema.safeParse(e).data : undefined;
-  if (p !== undefined && p.page.selected === 0 && filteredBy(p.page.filter) !== undefined) {
-    const { number, of, filter, cut } = p.page;
-    const sent = asIso(typeof e['sent'] === 'number' ? e['sent'] : e.t);
-    const { chat, message, items } = p;
-    const at = asIso(e.t);
-    const page = withPage(looks, { chat, message, sent, at, number, of, filter, items, cut });
+  const p = pageIn(e);
+  if (p !== undefined) {
+    const page = withPage(looks, p);
     looks = page.looks;
     if (page.done !== undefined) {
-      const after = withLook(looks, names.pairs, page.done, at, {
+      const after = withLook(looks, names.pairs, page.done, p.at, {
         items: Object.entries(linked(state).catalogue).map(([item, c]) =>
           askedOf(state, namesHad(state, item), c)
         ),
@@ -5594,14 +5678,64 @@ export function announce(was: LoreState, now: LoreState, e: BusEvent): Announcem
   ];
 }
 
-/** A pair of item names as its reader sees it: with when each was first and last seen. */
+/** What a pair not answered itself is by the owner's other answers, while they stand (§6.10). */
+type Settled = Pick<ItemPair, 'status' | 'by' | 'at'> & Required<Pick<ItemPairView, 'settled'>>;
+function settledBy(s: LoreState, p: ItemPair): Settled | undefined {
+  if (p.status !== 'open' || p.joined !== null) return undefined;
+  const links = nameLinksOf(s.names);
+  const old = nameNow(links, p.old);
+  if (old === nameNow(links, p.new)) {
+    const times = s.names.pairs.flatMap((q) =>
+      q.status === 'same' && nameNow(links, q.old) === old ? [q.at] : []
+    );
+    const at = times.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a), p.at);
+    return { status: 'same', by: 'owner', at, settled: 'links' };
+  }
+  const m = ownOf(s.looks?.missing ?? {}, old);
+  return m === undefined || m.status === 'open'
+    ? undefined
+    : { status: 'different', by: 'owner', at: m.at, settled: 'missing' };
+}
+/** Whether the owner is still to say of the pair `p`. */
+const isAsked = (s: LoreState, p: ItemPair): boolean =>
+  p.status === 'open' && p.joined === null && settledBy(s, p) === undefined;
+
+/** Whether the ingredient menu lists the name `name`, alone, of a pair of `rarity` (§6.11). */
+function listedNow(s: LoreState, name: string, rarity: string): Presence {
+  // Under the links, the catalogue gives an old name's entry as its current one's.
+  const entry = ownOf(s.catalogue, name) ?? ownOf(s.catalogue, nameNow(nameLinksOf(s.names), name));
+  return presenceOf(s.looks, { ...askedOf(s, [name], entry), rarity });
+}
+
+/**
+ * A pair of item names as its reader sees it: with when each was first and last seen, whether the
+ * menu lists each, and what the data says of one still open.
+ */
 function pairView(s: LoreState, p: ItemPair): ItemPairView {
   const { since, look, ...pair } = p;
   // A name kept from before the state recorded when it was last named: when the game first did.
   const last = (name: string): string | null =>
     ownOf(s.last_seen, name) ?? ownOf(s.catalogue, name)?.seen ?? null;
+  const settled = settledBy(s, p);
+  const menu =
+    p.joined === null
+      ? { old: listedNow(s, p.old, p.rarity), new: listedNow(s, p.new, p.rarity) }
+      : undefined;
+  const says =
+    menu === undefined || p.status !== 'open' || settled !== undefined
+      ? undefined
+      : saysOf(p, {
+          menu,
+          last: { old: last(p.old) },
+          // Under the links, an item's creation is its older name's: no creation of this one.
+          made: namesHad(s, p.new).length === 1 && madeOf(s, p.new).length > 0,
+          refused: answerRefused(s.names, { old: p.old, new: p.new, answer: 'same' }) !== undefined,
+        });
   return {
     ...pair,
+    ...settled,
+    ...(menu === undefined ? {} : { menu }),
+    ...(says === undefined ? {} : { says }),
     // No look speaks of a special rarity: a state kept by game-bots 0.87.4 may hold one that did.
     ...(look === undefined || isSpecialRarity(p.rarity) ? {} : { look }),
     seen: {
@@ -5622,7 +5756,7 @@ export function itemNamesOf(s: LoreState, filter: ItemNamesFilter = {}): ItemPai
   return s.names.pairs
     .filter(
       (p) =>
-        (filter.status === undefined || p.status === filter.status) &&
+        (filter.status === undefined || (settledBy(s, p)?.status ?? p.status) === filter.status) &&
         (filter.name === undefined || p.old === filter.name || p.new === filter.name)
     )
     .map((p) => pairView(s, p));
@@ -5681,7 +5815,8 @@ function announceNames(before: LoreState, after: LoreState, e: BusEvent): Announ
         },
       ];
     if (was?.status === p.status) return [];
-    if (p.status === 'open') return [{ type: 'itemNamesRaised', payload: pairView(after, p) }];
+    if (p.status === 'open')
+      return isAsked(after, p) ? [{ type: 'itemNamesRaised', payload: pairView(after, p) }] : [];
     return p.by === 'evidence' ? [{ type: 'itemNamesSettled', payload: pairView(after, p) }] : [];
   });
 }
@@ -5759,7 +5894,7 @@ export const menuLooksOf = (s: LoreState): MenuLooks => ({
   coverage: Object.entries(s.looks?.coverage ?? {})
     // A state kept by game-bots 0.87.4 may hold one.
     .filter(([rarity]) => !isSpecialRarity(rarity))
-    .map(([rarity, c]) => ({ rarity, ...c }))
+    .map(([rarity, { look, listed }]) => ({ rarity, look, listed }))
     .sort((a, b) => Date.parse(b.look.sent) - Date.parse(a.look.sent)),
   unknown: unknownIn(s),
 });
@@ -5774,6 +5909,28 @@ export function catalogueNow(
     if (entry !== undefined) all = withKey(all, m.item, { ...entry, removed: m.at });
   }
   return all;
+}
+
+/**
+ * What the owner's `answers` on items missing come to (§6.11): the facts to keep of those taken, each
+ * with the looks that missed its item, the last one where an item is answered twice; the items that
+ * have their answer already; and why each other is refused.
+ */
+export function missingAnswersOf(
+  s: LoreState,
+  answers: readonly MissingAnswered[]
+): { facts: MissingFact[]; same: string[]; refused: { item: string; error: string }[] } {
+  const facts: MissingFact[] = [];
+  const same: string[] = [];
+  const refused: { item: string; error: string }[] = [];
+  for (const a of new Map(answers.map((x) => [x.item, x])).values()) {
+    const error = missingRefused(s, a);
+    const m = ownOf(s.looks?.missing ?? {}, a.item);
+    if (error !== undefined) refused.push({ item: a.item, error });
+    else if (m === undefined || m.status === a.answer) same.push(a.item);
+    else facts.push({ ...a, rarity: m.rarity, first: m.first, last: m.last });
+  }
+  return { facts, same, refused };
 }
 
 /** Why the owner's answer `a` on an item missing is not taken (§6.11); none if it is. */
@@ -5798,9 +5955,7 @@ export function latestFound(s: LoreState): LookFound | null {
     look,
     items: missingItemsOf(s, { status: 'open' }).filter((m) => its(m.last)),
     unknown: unknownIn(s).filter((u) => its(u.look)),
-    pairs: s.names.pairs
-      .filter((p) => p.status === 'open' && p.joined === null && its(p.look))
-      .map((p) => pairView(s, p)),
+    pairs: s.names.pairs.filter((p) => isAsked(s, p) && its(p.look)).map((p) => pairView(s, p)),
   };
 }
 
@@ -5809,13 +5964,15 @@ function announceLooks(before: LoreState, after: LoreState, e: BusEvent): Announ
   if (before.looks === after.looks) return [];
   const was = before.looks?.missing ?? {};
   const all = missingIn(after);
-  if (e.type === MISSING_EVENT)
-    return all
+  if (e.type === MISSING_EVENT) {
+    const items = all
       .filter((m) => m !== ownOf(was, m.item))
-      .map((m) => ({
-        type: 'missingItemAnswered',
-        payload: { ...missingView(after, m), before: ownOf(was, m.item)?.status ?? null },
-      }));
+      .map((m) => ({ ...missingView(after, m), before: ownOf(was, m.item)?.status ?? null }));
+    // Several answered at once are one piece of news.
+    return Array.isArray(e['answers'])
+      ? [{ type: 'missingItemsAnswered', payload: { items } }]
+      : items.map((payload) => ({ type: 'missingItemAnswered', payload }));
+  }
   const said = saidIn(after, keyed(after, e)[1]);
   const found = missingIn(before)
     .filter((m) => !Object.hasOwn(after.looks?.missing ?? {}, m.item))
@@ -5845,7 +6002,7 @@ function announceLooks(before: LoreState, after: LoreState, e: BusEvent): Announ
 function mayBe(s: LoreState, name: string): string[] {
   const links = nameLinksOf(s.names);
   const older = s.names.pairs.flatMap((p) =>
-    p.status === 'open' && nameNow(links, p.new) === name ? [nameNow(links, p.old)] : []
+    isAsked(s, p) && nameNow(links, p.new) === name ? [nameNow(links, p.old)] : []
   );
   return [...new Set(older)].filter((n) => n !== name);
 }
